@@ -10,7 +10,7 @@ import { api } from "@/lib/api/client";
 import { useToast } from "@/components/shared/Toast";
 import type { ApiResponse } from "@/types/api";
 import type { LabInventoryListItem } from "@/types/lab-inventory";
-import { newLoanSchema, type NewLoanFormValues } from "@/lib/validations/loan";
+import { loanDateAfter, newLoanSchema, type NewLoanFormValues } from "@/lib/validations/loan";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/useAuth";
 
@@ -112,7 +112,7 @@ export function NewLoanForm() {
   }
 
   return (
-    <form
+    <form noValidate
       onSubmit={handleSubmit(onSubmit)}
       className="mx-auto flex max-w-lg flex-col gap-5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-6 shadow-sm"
     >
@@ -186,7 +186,7 @@ export function NewLoanForm() {
         <p className="-mt-3 text-sm text-[var(--color-danger)]">{errors.quantity.message}</p>
       ) : null}
 
-      <Input label="Devolução prevista" type="date" {...register("dueDate")} />
+      <Input label="Devolução prevista (7 a 30 dias após o pedido)" type="date" min={loanDateAfter(7)} max={loanDateAfter(30)} {...register("dueDate")} />
       {errors.dueDate ? (
         <p className="-mt-3 text-sm text-[var(--color-danger)]">{errors.dueDate.message}</p>
       ) : null}

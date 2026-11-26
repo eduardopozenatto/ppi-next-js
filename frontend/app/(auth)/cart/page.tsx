@@ -7,6 +7,7 @@ import { Button } from "@/components/Button/Button";
 import { api } from "@/lib/api/client";
 import { useToast } from "@/components/shared/Toast";
 import { useCart } from "@/contexts/CartContext";
+import { loanDateAfter } from "@/lib/validations/loan";
 import Link from "next/link";
 
 export default function CartPage() {
@@ -30,16 +31,13 @@ export default function CartPage() {
     }
     setMessageError(false);
     try {
-      const defaultDueDate = new Date();
-      defaultDueDate.setDate(defaultDueDate.getDate() + 7);
-
       await api.post("/loans", {
         items: lines.map((l) => ({
           inventoryItemId: String(l.id),
           quantity: l.quantity,
         })),
         notes: message,
-        dueDate: defaultDueDate.toISOString(),
+        dueDate: new Date(loanDateAfter(7) + "T12:00:00Z").toISOString(),
       });
       setShowModal(false);
       setMessage("");
