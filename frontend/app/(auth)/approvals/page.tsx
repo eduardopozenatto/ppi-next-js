@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminGate } from "@/components/layout/AdminGate";
 import { useCallback, useEffect, useState } from "react";
 import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
 import { PageHeader } from "@/components/shared/PageHeader";
@@ -14,6 +15,10 @@ import type { ApiResponse } from "@/types/api";
 import type { Loan } from "@/types/loan";
 
 export default function ApprovalsPage() {
+  return <AdminGate><ApprovalsQueue /></AdminGate>;
+}
+
+function ApprovalsQueue() {
   const { user: currentUser } = useAuth();
   const [loans, setLoans] = useState<Loan[]>([]);
   const [loading, setLoading] = useState(true);

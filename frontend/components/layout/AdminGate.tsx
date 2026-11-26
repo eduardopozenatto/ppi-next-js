@@ -1,9 +1,9 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { isLabAdmin } from "@/lib/navigation";
+import { canOpenAdminPage } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
 export interface AdminGateProps {
@@ -14,14 +14,17 @@ export function AdminGate({ children }: AdminGateProps) {
   const { user, status } = useAuth();
   const router = useRouter();
 
+  const path = usePathname();
+  const allowed = !!user && canOpenAdminPage(path, user);
+
   useEffect(() => {
     if (status !== "authenticated" || !user) return;
-    if (!isLabAdmin(user)) {
+    if (!allowed) {
       router.replace("/dashboard");
     }
-  }, [status, user, router]);
+  }, [status, user, router, allowed]);
 
-  if (status !== "authenticated" || !user || !isLabAdmin(user)) {
+  if (status !== "authenticated" || !user || !allowed) {
     return (
       <div
         className={cn(

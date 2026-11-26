@@ -105,9 +105,7 @@ export async function createLoan(
     let borrowerId = req.user.id;
 
     if (data.borrowerEmail) {
-      const hasAdminRights =
-        req.user.role === 'admin' ||
-        req.user.userPermissions.aprovar_emprestimos;
+      const hasAdminRights = req.user.userPermissions.aprovar_emprestimos === true;
       if (!hasAdminRights) {
         throw new AppError(
           'Você não tem permissão para registrar empréstimos para outros usuários',
