@@ -12,6 +12,15 @@ import type { Prisma } from '../generated/prisma/client';
 import { z } from 'zod';
 import { LoanStatus } from '../generated/prisma/enums';
 
+const campusDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' });
+
+function pastDue(dueDate: Date, now: Date): boolean {
+  // A aprovação também aceita datas de calendário gravadas à meia-noite UTC.
+  const iso = dueDate.toISOString();
+  const dueDay = iso.endsWith('T00:00:00.000Z') ? iso.slice(0, 10) : campusDay.format(dueDate);
+  return dueDay < campusDay.format(now);
+}
+
 /**
  * Helper to safely extract a single string param from Express 5 params.
  */
@@ -74,6 +83,7 @@ export async function listLoans(
       notes: l.notes,
       labObservation: l.labObservation,
       returnedLate: l.returnedLate,
+      pastDue: l.status === LoanStatus.active && pastDue(l.dueDate, new Date()),
       createdAt: l.createdAt.toISOString(),
       updatedAt: l.updatedAt.toISOString(),
     }));
@@ -304,6 +314,20 @@ export async function updateLoanStatus(
         throw new AppError('Este empréstimo foi cancelado', 409);
       }
 
+      const transitions: Record<LoanStatus, LoanStatus[]> = {
+        pending: [LoanStatus.active, LoanStatus.cancelled],
+        active: [LoanStatus.overdue, LoanStatus.returned],
+        overdue: [LoanStatus.returned],
+        returned: [],
+        cancelled: [],
+      };
+      if (!transitions[loan.status].includes(status)) {
+        throw new AppError('Transição inválida para este empréstimo.', 409);
+      }
+      if (status === LoanStatus.overdue && !pastDue(loan.dueDate, new Date())) {
+        throw new AppError('O prazo de devolução ainda não terminou.', 409);
+      }
+
       const updatePayload: Prisma.LoanUpdateManyMutationInput = { status, labObservation };
 
       // Se aprovando e dueDate fornecida pelo admin, atualizar a data de devolução
@@ -317,7 +341,7 @@ export async function updateLoanStatus(
       ) {
         const returnedDate = new Date();
         updatePayload.returnedDate = returnedDate;
-        if (loan.dueDate < returnedDate) updatePayload.returnedLate = true;
+        updatePayload.returnedLate = pastDue(loan.dueDate, returnedDate);
       }
 
       // Disputa a transição antes de movimentar o estoque, inclusive contra cancelamento pelo titular.
@@ -339,7 +363,7 @@ export async function updateLoanStatus(
           }
         }
         // Se pending -> rejected/cancelled: readiciona a availableQuantity retida (desmarca reserva)
-        else if (status === LoanStatus.cancelled || status === LoanStatus.returned) {
+        else if (status === LoanStatus.cancelled) {
           await releaseReservation(tx, loan.items);
         }
       } else if (loan.status === LoanStatus.active || loan.status === LoanStatus.overdue) {
@@ -355,18 +379,7 @@ export async function updateLoanStatus(
             });
           }
         }
-        // Se active -> cancelled: como não houve retirada no meio do caminho ou desistiu
-        else if (status === LoanStatus.cancelled) {
-          for (const item of loan.items) {
-            await tx.inventoryItem.update({
-              where: { id: item.inventoryItemId },
-              data: {
-                availableQuantity: { increment: item.quantity },
-                loanedQuantity: { decrement: item.quantity },
-              },
-            });
-          }
-        }
+
       }
 
       // Fase 8: Notificações
