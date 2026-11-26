@@ -20,6 +20,24 @@ export function AuthFormBody() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const cpfPattern = /^(\d{3})(\d{3})(\d{3})(\d{2})$/;
+  const showingCpf = tipo !== "local" && cpfPattern.test(email);
+  const displayedIdentifier = showingCpf ? email.replace(cpfPattern, "$1.$2.$3-$4") : email;
+
+  function updateIdentifier(value: string) {
+    const pastedCpf = /^\d{3}\.\d{3}\.\d{3}-\d{2}$/.test(value.trim());
+    if (showingCpf && value.startsWith(displayedIdentifier)) {
+      setEmail(email + value.slice(displayedIdentifier.length));
+      return;
+    }
+    const editingMask = showingCpf && /^[\d.-]*$/.test(value);
+    if (tipo !== "local" && (pastedCpf || editingMask)) {
+      setEmail(value.replace(/[.-]/g, "").trim());
+    } else {
+      setEmail(value);
+    }
+  }
+
   const inputPlaceholder =
     tipo === "local" ? "E-mail ou Usuário local" : "CPF / Matrícula";
 
@@ -96,8 +114,8 @@ export function AuthFormBody() {
           <Input
             type="text"
             placeholder={inputPlaceholder}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            value={displayedIdentifier}
+            onChange={(e) => updateIdentifier(e.target.value)}
           />
           <Input
             type="password"
