@@ -9,6 +9,7 @@ import { Input } from "@/components/Input/Input";
 import { CollapsibleNotice } from "@/components/shared/CollapsibleNotice";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
+import { validCpf } from "@/lib/validations/cpf";
 import Link from "next/link";
 
 export function AuthFormBody() {
@@ -39,11 +40,16 @@ export function AuthFormBody() {
   }
 
   const inputPlaceholder =
-    tipo === "local" ? "E-mail ou Usuário local" : "CPF / Matrícula";
+    tipo === "local" ? "E-mail ou Usuário local" : tipo === "S" ? "CPF" : "CPF / Matrícula";
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
+
+    if (tipo === "S" && !validCpf(email)) {
+      setError("Informe um CPF válido para acessar pelo SIGAA.");
+      return;
+    }
 
     if (!email.trim()) {
       setError(tipo === "local" ? "Informe o e-mail ou usuário." : "Informe o CPF ou matrícula.");
@@ -139,7 +145,9 @@ export function AuthFormBody() {
         {tipo !== "local" && (
           <CollapsibleNotice title="Primeiro acesso no LabControl?">
             <p>
-              Alunos, professores e servidores efetuam login diretamente com o CPF e a senha institucional (SIGAA/LDAP). Seu cadastro é criado e ativado automaticamente no seu primeiro acesso.
+              {tipo === "S"
+                ? "Use seu CPF e a senha do SIGAA. Se o laboratório precisar confirmar o vínculo com uma conta anterior, você verá um aviso ao entrar."
+                : "Use seu CPF ou matrícula e a senha institucional para entrar pelo LDAP."}
             </p>
           </CollapsibleNotice>
         )}

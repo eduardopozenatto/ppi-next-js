@@ -53,12 +53,21 @@ model User {
   tag   Tag?    @relation(fields: [tagId], references: [id])
   tagId String?
 
+  sigaaIdentity       SigaaIdentity?
   loans               Loan[]
   notifications       Notification[]
   permissionOverrides UserPermissionOverride[]
   passwordResetCodes  PasswordResetCode[]
 
   @@map("users")
+}
+
+model SigaaIdentity {
+  cpf    String @id @db.VarChar(11)
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sigaa_identities")
 }
 
 /// Tag/Role — maps to frontend/types/settings.ts Tag interface
