@@ -1,5 +1,6 @@
 "use client";
 
+import { canOpenAdminPage } from "@/lib/navigation";
 import { useState } from "react";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/Button/Button";
@@ -33,15 +34,15 @@ interface TabConfig {
   id: SettingsTab;
   label: string;
   icon: string;
-  adminOnly: boolean;
+  path?: string;
 }
 
 const TABS: TabConfig[] = [
-  { id: "perfil", label: "Perfil", icon: "", adminOnly: false },
-  { id: "notificacoes", label: "Notificações", icon: "", adminOnly: false },
-  { id: "tags", label: "Tags", icon: "", adminOnly: true },
-  { id: "categorias", label: "Categorias", icon: "", adminOnly: true },
-  { id: "permissoes", label: "Permissões", icon: "", adminOnly: true },
+  { id: "perfil", label: "Perfil", icon: "" },
+  { id: "notificacoes", label: "Notificações", icon: "" },
+  { id: "tags", label: "Tags", icon: "", path: "/admin/settings/tags" },
+  { id: "categorias", label: "Categorias", icon: "", path: "/admin/settings/categories" },
+  { id: "permissoes", label: "Permissões", icon: "", path: "/admin/settings/permissions" },
 ];
 
 export default function SettingsPage() {
@@ -50,9 +51,8 @@ export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState<SettingsTab>("perfil");
   const [prefs, setPrefs] = useState(INITIAL_PREFS);
 
-  const isAdmin = user?.tag?.name?.toLowerCase() === "laboratorista";
-
-  const visibleTabs = TABS.filter((tab) => !tab.adminOnly || isAdmin);
+  const visibleTabs = TABS.filter(tab => !tab.path || (user && canOpenAdminPage(tab.path, user)));
+  const tabVisible = visibleTabs.some(tab => tab.id === activeTab);
 
   function toggle(id: string) {
     setPrefs((prev) => prev.map((p) => (p.id === id ? { ...p, enabled: !p.enabled } : p)));
@@ -102,7 +102,7 @@ export default function SettingsPage() {
 
       {/* Tab Content */}
       <div role="tabpanel">
-        {activeTab === "perfil" && <ProfileSummary />}
+        {(activeTab === "perfil" || !tabVisible) && <ProfileSummary />}
 
         {activeTab === "notificacoes" && (
           <div className="space-y-4">
@@ -180,7 +180,7 @@ export default function SettingsPage() {
           </div>
         )}
 
-        {activeTab === "tags" && isAdmin && (
+        {activeTab === "tags" && tabVisible && (
           <div className="space-y-6">
             <div className="mb-2">
               <h2 className="text-lg font-semibold text-[var(--color-text)]">Gerenciamento de tags</h2>
@@ -190,7 +190,7 @@ export default function SettingsPage() {
           </div>
         )}
 
-        {activeTab === "categorias" && isAdmin && (
+        {activeTab === "categorias" && tabVisible && (
           <div className="space-y-6">
             <div className="mb-2">
               <h2 className="text-lg font-semibold text-[var(--color-text)]">Gerenciamento de categorias</h2>
@@ -200,7 +200,7 @@ export default function SettingsPage() {
           </div>
         )}
 
-        {activeTab === "permissoes" && isAdmin && (
+        {activeTab === "permissoes" && tabVisible && (
           <div className="space-y-6">
             <div className="mb-2">
               <h2 className="text-lg font-semibold text-[var(--color-text)]">Permissões individuais</h2>

@@ -94,12 +94,20 @@ export const NAV_ITEMS: NavItemConfig[] = [
   },
 ];
 
-export function isLabAdmin(user: LabSessionUser): boolean {
-  return user.tag?.name?.toLowerCase() === "laboratorista";
+export function navVisible(item: NavItemConfig, user: LabSessionUser): boolean {
+  return !item.permission || user.userPermissions[item.permission] === true;
 }
 
-export function navVisible(item: NavItemConfig, user: LabSessionUser): boolean {
-  if (item.permission && !user.userPermissions[item.permission]) return false;
-  if (item.section === "admin" && !isLabAdmin(user)) return false;
-  return true;
+export function canOpenAdminPage(path: string, user: LabSessionUser): boolean {
+  const permissions = user.userPermissions;
+  switch (path) {
+    case "/admin/settings/categories": return permissions.gerenciar_categorias === true;
+    case "/admin/settings/tags": return permissions.gerenciar_roles === true;
+    case "/admin/settings/permissions":
+      return permissions.gerenciar_roles === true && permissions.gerenciar_usuarios === true;
+    case "/admin/settings":
+      return permissions.gerenciar_categorias === true || permissions.gerenciar_roles === true;
+    default:
+      return NAV_ITEMS.some(item => item.section === "admin" && item.href === path && navVisible(item, user));
+  }
 }

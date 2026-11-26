@@ -28,7 +28,7 @@ export function NewLoanForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { addToast } = useToast();
   const { user } = useAuth();
-  const isAdmin = user?.tag?.name?.toLowerCase() === "laboratorista" || user?.userPermissions?.aprovar_emprestimos;
+  const isAdmin = user?.userPermissions?.aprovar_emprestimos === true;
 
   const {
     control,

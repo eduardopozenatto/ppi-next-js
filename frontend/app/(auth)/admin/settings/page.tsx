@@ -1,3 +1,7 @@
+"use client";
+
+import { canOpenAdminPage } from "@/lib/navigation";
+import { useAuth } from "@/hooks/useAuth";
 import { PageHeader } from "@/components/shared/PageHeader";
 import Link from "next/link";
 
@@ -42,6 +46,7 @@ const settingsCards = [
 ];
 
 export default function AdminSystemSettingsPage() {
+  const { user } = useAuth();
   return (
     <div>
       <PageHeader
@@ -49,7 +54,7 @@ export default function AdminSystemSettingsPage() {
         description="Gerencie tags, categorias e permissões individuais do LabControl."
       />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 mt-2">
-        {settingsCards.map((card) => (
+        {settingsCards.filter(card => user && canOpenAdminPage(card.href, user)).map((card) => (
           <Link
             key={card.href}
             href={card.href}
