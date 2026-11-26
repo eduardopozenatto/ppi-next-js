@@ -3,6 +3,17 @@ import { LoanStatus } from '../generated/prisma/enums';
 
 const campusDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' });
 
+export function loanCalendarDay(date: Date): string {
+  const iso = date.toISOString();
+  // Aprovações antigas representam datas civis à meia-noite UTC.
+  return iso.endsWith('T00:00:00.000Z') ? iso.slice(0, 10) : campusDate.format(date);
+}
+
+export function isWeekdayDueDate(date: Date): boolean {
+  const day = new Date(loanCalendarDay(date)).getUTCDay();
+  return day >= 1 && day <= 5;
+}
+
 export const createLoanSchema = z.object({
   items: z
     .array(
@@ -18,10 +29,11 @@ export const createLoanSchema = z.object({
       const selected = new Date(val);
       if (Number.isNaN(selected.getTime())) return;
       // Compara dias civis do campus, independentemente do horário do pedido.
-      const days = (Date.parse(campusDate.format(selected)) - Date.parse(campusDate.format(new Date()))) / 86_400_000;
+      const days = (Date.parse(loanCalendarDay(selected)) - Date.parse(campusDate.format(new Date()))) / 86_400_000;
       if (days < 0) ctx.addIssue({ code: 'custom', message: 'A devolução não pode ser anterior à data do pedido' });
       else if (days < 7) ctx.addIssue({ code: 'custom', message: 'A devolução deve ser pelo menos 7 dias após o pedido' });
       if (days > 30) ctx.addIssue({ code: 'custom', message: 'O período de empréstimo não pode exceder 30 dias' });
+      if (!isWeekdayDueDate(selected)) ctx.addIssue({ code: 'custom', message: 'Escolha uma data de devolução de segunda a sexta-feira' });
     }),
   notes: z.string().optional(),
   borrowerEmail: z.string().email('E-mail do solicitante inválido').optional(),
