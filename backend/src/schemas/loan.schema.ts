@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { LoanStatus } from '../generated/prisma/enums';
 
+const campusDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' });
+
 export const createLoanSchema = z.object({
   items: z
     .array(
@@ -10,20 +12,17 @@ export const createLoanSchema = z.object({
       })
     )
     .min(1, 'Você deve solicitar ao menos um item'),
-  dueDate: z.string().datetime({ message: 'Data de devolução inválida' })
-    .refine((val) => {
+  dueDate: z.string({ error: 'Informe a data de devolução' }).min(1, 'Informe a data de devolução')
+    .pipe(z.iso.datetime({ error: 'Data de devolução inválida' }))
+    .superRefine((val, ctx) => {
       const selected = new Date(val);
-      const now = new Date();
-      now.setHours(0, 0, 0, 0); // tolerância para início do dia
-      return selected >= now;
-    }, 'A data de devolução não pode ser no passado')
-    .refine((val) => {
-      const selected = new Date(val);
-      const maxDate = new Date();
-      maxDate.setDate(maxDate.getDate() + 30);
-      maxDate.setHours(23, 59, 59, 999);
-      return selected <= maxDate;
-    }, 'O período de empréstimo não pode exceder 30 dias'),
+      if (Number.isNaN(selected.getTime())) return;
+      // Compara dias civis do campus, independentemente do horário do pedido.
+      const days = (Date.parse(campusDate.format(selected)) - Date.parse(campusDate.format(new Date()))) / 86_400_000;
+      if (days < 0) ctx.addIssue({ code: 'custom', message: 'A devolução não pode ser anterior à data do pedido' });
+      else if (days < 7) ctx.addIssue({ code: 'custom', message: 'A devolução deve ser pelo menos 7 dias após o pedido' });
+      if (days > 30) ctx.addIssue({ code: 'custom', message: 'O período de empréstimo não pode exceder 30 dias' });
+    }),
   notes: z.string().optional(),
   borrowerEmail: z.string().email('E-mail do solicitante inválido').optional(),
 });
