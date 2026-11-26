@@ -79,26 +79,19 @@ export async function register(
   }
 }
 
-interface InstitutionalAuthResult {
-  authenticated: boolean;
-  matricula?: string;
-  name?: string;
-  email?: string;
-}
-
 async function authenticateInstitutional(
   userStr: string,
   passStr: string,
   tipoStr: 'L' | 'S'
-): Promise<InstitutionalAuthResult> {
+): Promise<boolean> {
   try {
     if (!userStr || !userStr.trim() || !passStr || !passStr.trim()) {
-      return { authenticated: false };
+      return false;
     }
 
     const params = new URLSearchParams();
     params.append('user', userStr.trim());
-    params.append('pass', passStr.trim());
+    params.append('pass', passStr);
     params.append('tipo', tipoStr);
 
     const response = await fetch('https://www3.fw.iffarroupilha.edu.br/auth/index.php', {
@@ -113,81 +106,21 @@ async function authenticateInstitutional(
 
     if (!response.ok) {
       console.warn('[authenticateInstitutional] HTTP error:', response.status);
-      return { authenticated: false };
+      return false;
     }
 
-    const responseText = await response.text();
-
-    // Tentar interpretar resposta como JSON
-    try {
-      const json = JSON.parse(responseText);
-
-      if (json.status !== undefined) {
-        const statusLower = String(json.status).toLowerCase();
-        if (
-          statusLower === 'fail' ||
-          statusLower === 'error' ||
-          statusLower === 'false' ||
-          statusLower === '0'
-        ) {
-          return { authenticated: false };
-        }
-        if (
-          statusLower === 'success' ||
-          statusLower === 'ok' ||
-          statusLower === 'true' ||
-          statusLower === '1'
-        ) {
-          return {
-            authenticated: true,
-            name: json.name || json.nome,
-            email: json.email,
-            matricula: typeof json.matricula === 'string' ? json.matricula.trim() : undefined,
-          };
-        }
-      }
-
-      if (json.success === false) {
-        return { authenticated: false };
-      }
-      if (json.success === true) {
-        return {
-          authenticated: true,
-          name: json.name || json.nome,
-          email: json.email,
-          matricula: typeof json.matricula === 'string' ? json.matricula.trim() : undefined,
-        };
-      }
-    } catch {
-      // Se não for JSON, aplica verificação estrita por substring no texto
-    }
-
-    const lower = responseText.toLowerCase();
-    if (tipoStr === 'S') {
-      return { authenticated: ['ok', 'success', 'true', '1'].includes(lower.trim()) };
-    }
-    const isFailure =
-      lower.includes('fail') ||
-      lower.includes('error') ||
-      lower.includes('erro') ||
-      lower.includes('inválid') ||
-      lower.includes('invalid') ||
-      lower.includes('incorret') ||
-      lower.includes('falha');
-
-    return { authenticated: !isFailure && responseText.trim().length > 0 };
+    const result = await response.json().catch(() => null);
+    return z.object({ status: z.literal('sucess') }).safeParse(result).success;
   } catch (error) {
     console.error('[authenticateInstitutional] Connection error:', error);
-    return { authenticated: false };
+    return false;
   }
 }
 
-async function resolveSigaaUser(userIdentifier: string, authResult: InstitutionalAuthResult) {
+async function resolveInstitutionalUser(userIdentifier: string, tipo: 'S' | 'L') {
   const identity = await prisma.sigaaIdentity.findUnique({ where: { cpf: userIdentifier }, include: { user: true } });
   if (identity) return identity.user;
-  const matricula = authResult.matricula;
-  const conflict = 'O vínculo com o SIGAA precisa ser confirmado pelo laboratório.';
-  if (!matricula) throw new AppError(conflict, 409);
+  const conflict = 'O vínculo institucional precisa ser confirmado pelo laboratório.';
   const formattedCpf = userIdentifier.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
   const legacy = await prisma.user.findFirst({
     where: { matricula: { in: [userIdentifier, formattedCpf] } },
@@ -198,12 +131,16 @@ async function resolveSigaaUser(userIdentifier: string, authResult: Institutiona
     if (linked) return linked.user;
     throw new AppError(conflict, 409);
   }
-  const email = authResult.email || `${matricula}@iffarroupilha.edu.br`;
-  const tag = await prisma.tag.findFirst({ where: { name: { equals: 'Aluno', mode: 'insensitive' } } });
+  const tagName = tipo === 'S' ? 'Aluno' : 'Professor';
+  let tag = await prisma.tag.findFirst({ where: { name: { equals: tagName, mode: 'insensitive' } } });
+  if (!tag && tipo === 'L') {
+    tag = await prisma.tag.findFirst({ where: { name: { equals: 'Docente', mode: 'insensitive' } } });
+  }
   try {
     return await prisma.user.create({ data: {
-      name: authResult.name || 'Aluno SIGAA',
-      matricula, email, password: await hashPassword(randomUUID()),
+      name: '',
+      email: `${randomUUID()}@primeiro-acesso.invalid`,
+      password: await hashPassword(randomUUID()),
       tagId: tag?.id, mustCompleteProfile: true,
       sigaaIdentity: { create: { cpf: userIdentifier } },
     } });
@@ -229,80 +166,10 @@ export async function login(
     let user;
 
     if (tipo === 'L' || tipo === 'S') {
-      const authResult = await authenticateInstitutional(
-        userIdentifier,
-        passwordInput,
-        tipo
-      );
-
-      if (!authResult.authenticated) {
-        throw new AppError('CPF/Matrícula ou senha incorretos no portal institucional', 401);
+      if (!(await authenticateInstitutional(userIdentifier, passwordInput, tipo))) {
+        throw new AppError('CPF ou senha incorretos no portal institucional', 401);
       }
-
-      const generatedEmail = authResult.email || (userIdentifier.includes('@')
-        ? userIdentifier
-        : `${userIdentifier}@iffarroupilha.edu.br`);
-
-      if (tipo === 'S') {
-        user = await resolveSigaaUser(userIdentifier, authResult);
-      } else {
-        // Se autenticado com sucesso no portal institucional, busca ou auto-provisiona no PostgreSQL local
-        user = await prisma.user.findFirst({
-          where: {
-            OR: [
-              { matricula: userIdentifier },
-              { email: userIdentifier },
-              { email: generatedEmail },
-            ],
-          },
-        });
-
-        if (!user) {
-          const targetTagName = 'Professor';
-          let defaultTag = await prisma.tag.findFirst({
-            where: { name: { equals: targetTagName, mode: 'insensitive' } },
-          });
-
-          if (!defaultTag) {
-            defaultTag = await prisma.tag.findFirst({
-              where: { name: { equals: 'Docente', mode: 'insensitive' } },
-            });
-          }
-
-          const randomPassword = await hashPassword(
-            Math.random().toString(36).slice(-8) + Date.now().toString()
-          );
-
-          try {
-            user = await prisma.user.create({
-              data: {
-                name: authResult.name || `Usuário ${userIdentifier}`,
-                email: generatedEmail,
-                matricula: userIdentifier,
-                password: randomPassword,
-                role: 'user',
-                tagId: defaultTag?.id,
-                isActive: true,
-                mustChangePassword: false,
-                mustCompleteProfile: true,
-              },
-            });
-          } catch (createErr) {
-            console.warn('[login] Auto-provisioning fallback triggered:', createErr);
-            user = await prisma.user.findFirst({
-              where: {
-                OR: [
-                  { matricula: userIdentifier },
-                  { email: generatedEmail },
-                ],
-              },
-            });
-            if (!user) {
-              throw new AppError('Não foi possível finalizar o auto-cadastro da sua conta no banco de dados local.', 500);
-            }
-          }
-        }
-      }
+      user = await resolveInstitutionalUser(userIdentifier, tipo);
     } else {
       // Login local tradicional (Conta Local / Admin)
       const sanitizedIdentifier = userIdentifier.trim();

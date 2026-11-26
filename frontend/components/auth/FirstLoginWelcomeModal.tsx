@@ -13,7 +13,7 @@ export function FirstLoginWelcomeModal() {
   const { addToast } = useToast();
 
   const [name, setName] = useState(user?.name || "");
-  const [email, setEmail] = useState(user?.email || "");
+  const [email, setEmail] = useState(user?.email?.endsWith("@primeiro-acesso.invalid") ? "" : user?.email || "");
   const [phone, setPhone] = useState(user?.phone || "");
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(

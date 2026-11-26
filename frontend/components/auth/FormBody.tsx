@@ -40,14 +40,14 @@ export function AuthFormBody() {
   }
 
   const inputPlaceholder =
-    tipo === "local" ? "E-mail ou Usuário local" : tipo === "S" ? "CPF" : "CPF / Matrícula";
+    tipo === "local" ? "E-mail ou Usuário local" : "CPF";
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
 
-    if (tipo === "S" && !validCpf(email)) {
-      setError("Informe um CPF válido para acessar pelo SIGAA.");
+    if (tipo !== "local" && !validCpf(email)) {
+      setError("Informe um CPF válido para o acesso institucional.");
       return;
     }
 
@@ -145,9 +145,7 @@ export function AuthFormBody() {
         {tipo !== "local" && (
           <CollapsibleNotice title="Primeiro acesso no LabControl?">
             <p>
-              {tipo === "S"
-                ? "Use seu CPF e a senha do SIGAA. Se o laboratório precisar confirmar o vínculo com uma conta anterior, você verá um aviso ao entrar."
-                : "Use seu CPF ou matrícula e a senha institucional para entrar pelo LDAP."}
+              Use o CPF e a senha institucional. No primeiro acesso, complete seu perfil com nome e e-mail.
             </p>
           </CollapsibleNotice>
         )}
