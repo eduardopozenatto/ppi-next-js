@@ -11,7 +11,7 @@ import { api } from "@/lib/api/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/components/shared/Toast";
 import { cn } from "@/lib/utils";
-import type { ApiResponse } from "@/types/api";
+import type { PaginatedResponse } from "@/types/api";
 import type { Loan } from "@/types/loan";
 
 export default function ApprovalsPage() {
@@ -32,24 +32,43 @@ function ApprovalsQueue() {
   const [dueDateError, setDueDateError] = useState(false);
   const [reasonError, setReasonError] = useState(false);
 
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(0);
+  const [returning, setReturning] = useState<string | null>(null);
+
   const pending = loans.filter((l) => l.status === "pending");
   const approved = loans.filter((l) => l.status === "active" || l.status === "overdue");
   const rejected = loans.filter((l) => l.status === "cancelled");
 
   const fetchLoans = useCallback(() => (
-    api.get<ApiResponse<Loan[]>>("/loans")
+    api.get<PaginatedResponse<Loan>>(`/loans?page=${page}`)
       .then((res) => {
         setLoans(res.data ?? []);
+        setTotalPages(res.totalPages);
       })
       .catch(() => {
         addToast({ title: "Erro", message: "Falha ao carregar empréstimos", variant: "error" });
       })
       .finally(() => setLoading(false))
-  ), [addToast]);
+  ), [addToast, page]);
 
   useEffect(() => {
     void fetchLoans();
   }, [fetchLoans]);
+
+  async function registerReturn(loan: Loan) {
+    if (returning || !window.confirm(`Confirmar a devolução de todos os itens de ${loan.borrowerName}?`)) return;
+    setReturning(loan.id);
+    try {
+      await api.put(`/loans/${loan.id}/status`, { status: "returned" });
+      addToast({ title: "Devolução registrada", message: "Os itens voltaram ao estoque.", variant: "success" });
+      await fetchLoans();
+    } catch (err) {
+      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao registrar devolução", variant: "error" });
+    } finally {
+      setReturning(null);
+    }
+  }
 
   async function handleApprove() {
     if (!dueDate) { setDueDateError(true); return; }
@@ -117,8 +136,8 @@ function ApprovalsQueue() {
         <div className="p-8 text-center text-sm text-[var(--color-text-subtle)]">Carregando solicitações...</div>
       ) : pending.length === 0 ? (
         <EmptyState
-          title="Nenhum empréstimo encontrado"
-          description="Nenhum usuário solicitou empréstimo até o momento."
+          title="Nenhum pedido pendente"
+          description="Não há pedidos pendentes nesta página."
         />
       ) : (
         <ul className="space-y-4">
@@ -185,6 +204,31 @@ function ApprovalsQueue() {
             );
           })}
         </ul>
+      )}
+
+      {approved.length > 0 && (
+        <section className="mt-6">
+          <h2 className="mb-3 font-semibold">Aguardando devolução</h2>
+          <ul className="space-y-2">
+            {approved.map(loan => (
+              <li key={loan.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-border)] p-3">
+                <div>
+                  <strong>{loan.borrowerName}</strong>
+                  <p>{loan.items.map(item => `${item.quantity} × ${item.inventoryItemName}`).join(", ")}</p>
+                  <LoanStatusBadge status={loan.pastDue ? "overdue" : loan.status} />
+                </div>
+                <Button variant="secondary" disabled={returning !== null} onClick={() => registerReturn(loan)}>Registrar devolução</Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {totalPages > 1 && (
+        <nav aria-label="Páginas de empréstimos" className="mt-4 flex items-center gap-3">
+          <Button variant="secondary" disabled={page <= 1 || returning !== null} onClick={() => setPage(page - 1)}>Anterior</Button>
+          {page} / {totalPages}
+          <Button variant="secondary" disabled={page >= totalPages || returning !== null} onClick={() => setPage(page + 1)}>Próxima</Button>
+        </nav>
       )}
 
       {/* Detail Modal */}

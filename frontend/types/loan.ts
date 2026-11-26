@@ -18,6 +18,7 @@ export interface Loan {
   returnedDate?: string;
   notes?: string;
   labObservation?: string;
+  pastDue?: boolean;
   returnedLate?: boolean;
   createdAt: string;
   updatedAt: string;
