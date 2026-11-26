@@ -327,8 +327,19 @@ export async function updateLoanStatus(
         throw new AppError('O prazo de devolução ainda não terminou.', 409);
       }
 
-      if (status === LoanStatus.active && !isWeekdayDueDate(dueDate ? new Date(dueDate) : loan.dueDate)) {
-        throw new AppError('Escolha uma data de devolução de segunda a sexta-feira', 400);
+      if (status === LoanStatus.active) {
+        const effectiveDate = dueDate ? new Date(dueDate) : loan.dueDate;
+        const day = loanCalendarDay(effectiveDate);
+        if (day <= campusDay.format(new Date())) {
+          throw new AppError('A data de devolução deve ser posterior a hoje. Escolha outra data.', 400);
+        }
+        const daysFromRequest = (Date.parse(day) - Date.parse(campusDay.format(loan.loanDate))) / 86_400_000;
+        if (daysFromRequest < 7) {
+          throw new AppError('A devolução deve ser pelo menos 7 dias após o pedido.', 400);
+        }
+        if (!isWeekdayDueDate(effectiveDate)) {
+          throw new AppError('Escolha uma data de devolução de segunda a sexta-feira', 400);
+        }
       }
 
       const updatePayload: Prisma.LoanUpdateManyMutationInput = { status, labObservation };

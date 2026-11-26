@@ -6,7 +6,7 @@ import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/Button/Button";
-import { isWeekday, loanDateAfter } from "@/lib/validations/loan";
+import { approvalDateError, requestedReturnDay } from "@/lib/validations/loan";
 import { formatDate } from "@/lib/utils";
 import { api } from "@/lib/api/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -71,15 +71,17 @@ function ApprovalsQueue() {
     }
   }
 
+  const requestedDay = approveModal ? requestedReturnDay(approveModal.dueDate) : "";
+  const requestedError = approveModal ? approvalDateError(requestedDay, approveModal.loanDate) : "";
+
   async function handleApprove() {
-    if (!dueDate || dueDate <= loanDateAfter(0)) { setDueDateError("Informe uma data futura válida"); return; }
-    if (!isWeekday(dueDate)) { setDueDateError("Escolha uma data de segunda a sexta-feira"); return; }
-    const d = new Date(dueDate + "T12:00:00Z");
     if (!approveModal) return;
+    const error = approvalDateError(dueDate, approveModal.loanDate);
+    if (error) { setDueDateError(error); return; }
     try {
       await api.put(`/loans/${approveModal.id}/status`, {
         status: "active",
-        dueDate: d.toISOString(),
+        dueDate: dueDate === requestedDay ? undefined : new Date(dueDate + "T12:00:00Z").toISOString(),
         labObservation: observation || undefined,
       });
       addToast({ title: "Aprovado", message: "Empréstimo aprovado com sucesso", variant: "success" });
@@ -186,6 +188,8 @@ function ApprovalsQueue() {
                       disabled={isSelf}
                       onClick={() => {
                         if (isSelf) return;
+                        setDueDate("");
+                        setObservation("");
                         setApproveModal(loan);
                         setDueDateError("");
                       }}
@@ -267,6 +271,12 @@ function ApprovalsQueue() {
             )}
             <div className="mt-4 space-y-4">
               <div>
+                <p className="mb-1 text-sm">Data solicitada: {requestedDay.split("-").reverse().join("/")}</p>
+                <button type="button" disabled={Boolean(requestedError)} className="mb-2 text-sm text-[var(--color-primary)] underline disabled:opacity-50"
+                  onClick={() => { setDueDate(requestedDay); setDueDateError(""); }}>
+                  Usar data solicitada
+                </button>
+                {requestedError && <p className="mb-2 text-sm text-[var(--color-text-subtle)]">{requestedError}</p>}
                 <label htmlFor="approve-date" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Data de devolução *</label>
                 <input id="approve-date" type="date" value={dueDate} onChange={(e) => { setDueDate(e.target.value); setDueDateError(""); }}
                   className={`w-full rounded-lg border px-4 py-2.5 text-sm focus:outline-none focus:ring-1 ${dueDateError ? "border-[var(--color-danger)] focus:ring-[var(--color-danger)]" : "border-[var(--color-border)] focus:border-[var(--color-primary)] focus:ring-[var(--color-primary)]"}`}
