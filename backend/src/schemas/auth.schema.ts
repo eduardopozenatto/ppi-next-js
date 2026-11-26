@@ -19,10 +19,10 @@ export const loginSchema = z.object({
 }, {
   message: 'Informe o usuário/CPF e senha para autenticação',
 }).transform((data, ctx) => {
-  if (data.tipo !== 'S') return data;
+  if (data.tipo !== 'S' && data.tipo !== 'L') return data;
   const cpf = (data.user || data.email || '').trim();
   if (!validCpf(cpf)) {
-    ctx.addIssue({ code: 'custom', path: ['user'], message: 'Informe um CPF válido para acessar pelo SIGAA.' });
+    ctx.addIssue({ code: 'custom', path: ['user'], message: 'Informe um CPF válido para o acesso institucional.' });
     return z.NEVER;
   }
   return { ...data, user: cpf.replace(/[.-]/g, '') };
