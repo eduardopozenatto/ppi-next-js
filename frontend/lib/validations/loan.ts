@@ -2,8 +2,8 @@ import { z } from "zod";
 
 const campusDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" });
 
-export function loanDateAfter(days: number) {
-  const date = new Date(campusDate.format(new Date()) + "T00:00:00Z");
+export function loanDateAfter(days: number, from = new Date()) {
+  const date = new Date(campusDate.format(from) + "T00:00:00Z");
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
 }
@@ -11,6 +11,18 @@ export function loanDateAfter(days: number) {
 export function isWeekday(date: string): boolean {
   const day = new Date(date + "T12:00:00Z").getUTCDay();
   return day >= 1 && day <= 5;
+}
+
+export function requestedReturnDay(iso: string) {
+  return iso.endsWith("T00:00:00.000Z") ? iso.slice(0, 10) : campusDate.format(new Date(iso));
+}
+
+export function approvalDateError(day: string, loanDate: string) {
+  if (!day) return "Informe a data de devolução.";
+  if (day <= loanDateAfter(0)) return "A data deve ser posterior a hoje. Escolha outra data.";
+  if (day < loanDateAfter(7, new Date(loanDate))) return "A devolução deve ser pelo menos 7 dias após o pedido.";
+  if (!isWeekday(day)) return "Escolha uma data de segunda a sexta-feira.";
+  return "";
 }
 
 export function cartDueDate(): Date {
