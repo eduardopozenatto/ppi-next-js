@@ -47,8 +47,7 @@ export function ProfileSummary() {
   const [requestingPhone, setRequestingPhone] = useState(false);
   const [confirmingPhone, setConfirmingPhone] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
-  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
-  const [avatarLoadError, setAvatarLoadError] = useState(false);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   if (!user) return null;
@@ -189,7 +188,7 @@ export function ProfileSummary() {
       return;
     }
 
-    setAvatarPreview(URL.createObjectURL(file));
+    e.target.value = "";
     setUploadingAvatar(true);
     try {
       const formData = new FormData();
@@ -209,7 +208,6 @@ export function ProfileSummary() {
       await refreshUser();
       addToast({ variant: "success", title: "Foto atualizada", message: "Foto de perfil atualizada com sucesso." });
     } catch (err) {
-      setAvatarPreview(null);
       addToast({ variant: "error", title: "Erro", message: err instanceof Error ? err.message : "Falha ao enviar foto" });
     } finally {
       setUploadingAvatar(false);
@@ -245,7 +243,7 @@ export function ProfileSummary() {
     }
   }
 
-  const avatarSrc = avatarPreview || getStaticUrl(user.avatarUrl);
+  const avatarSrc = getStaticUrl(user.avatarUrl);
 
   return (
     <div className="w-full space-y-6">
@@ -253,13 +251,13 @@ export function ProfileSummary() {
       <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-6 shadow-sm">
         <h3 className="mb-4 font-semibold text-[var(--color-text)]">Foto de perfil</h3>
         <div className="flex items-center gap-5">
-          {avatarSrc && !avatarLoadError ? (
+          {avatarSrc && avatarSrc !== failedAvatarUrl ? (
             <Image
               src={avatarSrc}
               width={80}
               height={80}
               alt={user.name}
-              onError={() => setAvatarLoadError(true)}
+              onError={() => setFailedAvatarUrl(avatarSrc)}
               className="h-20 w-20 shrink-0 rounded-full object-cover border-2 border-[var(--color-border)]"
             />
           ) : (

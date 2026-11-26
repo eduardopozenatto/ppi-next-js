@@ -31,22 +31,22 @@ export class StorageService {
    * Upload de foto de perfil (Avatar)
    */
   public async uploadAvatar(file: Express.Multer.File): Promise<string> {
-    if (this.isCloudStorageEnabled()) {
-      try {
-        const cloudUrl = await this.uploadToSupabase(file, this.avatarsBucket, `avatars/${file.filename}`);
-        // Remove arquivo temporário local após upload com sucesso para a nuvem
-        if (file.path && fs.existsSync(file.path)) {
-          fs.unlink(file.path, () => {});
-        }
-        return cloudUrl;
-      } catch (err) {
-        console.error('[StorageService] Erro ao enviar avatar para o Supabase Storage:', err);
-        // Fallback para arquivo local já salvo pelo multer
-        return `uploads/avatars/${file.filename}`;
-      }
+    if (!this.isCloudStorageEnabled() && env.NODE_ENV !== 'production') {
+      return `uploads/avatars/${file.filename}`;
     }
 
-    return `uploads/avatars/${file.filename}`;
+    try {
+      if (!this.isCloudStorageEnabled()) {
+        throw new AppError('O armazenamento de fotos de perfil não está configurado.', 503);
+      }
+      return await this.uploadToSupabase(file, this.avatarsBucket, `avatars/${file.filename}`);
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      console.error('[StorageService] Erro ao enviar avatar para o Supabase Storage:', err);
+      throw new AppError('Não foi possível salvar a foto de perfil. Tente novamente.', 502);
+    } finally {
+      if (file.path) await fs.promises.unlink(file.path).catch(() => {});
+    }
   }
 
   /**
