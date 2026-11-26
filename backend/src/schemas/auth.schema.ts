@@ -1,3 +1,4 @@
+import { validCpf } from '../utils/cpf';
 import { z } from 'zod';
 
 export const registerSchema = z.object({
@@ -17,6 +18,14 @@ export const loginSchema = z.object({
   return Boolean((data.user && data.pass) || (data.email && data.password));
 }, {
   message: 'Informe o usuário/CPF e senha para autenticação',
+}).transform((data, ctx) => {
+  if (data.tipo !== 'S') return data;
+  const cpf = (data.user || data.email || '').trim();
+  if (!validCpf(cpf)) {
+    ctx.addIssue({ code: 'custom', path: ['user'], message: 'Informe um CPF válido para acessar pelo SIGAA.' });
+    return z.NEVER;
+  }
+  return { ...data, user: cpf.replace(/[.-]/g, '') };
 });
 
 export const changePasswordSchema = z.object({

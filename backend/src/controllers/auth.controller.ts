@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/database';
 import { AppError } from '../middlewares/errorHandler';
@@ -80,6 +81,7 @@ export async function register(
 
 interface InstitutionalAuthResult {
   authenticated: boolean;
+  matricula?: string;
   name?: string;
   email?: string;
 }
@@ -140,6 +142,7 @@ async function authenticateInstitutional(
             authenticated: true,
             name: json.name || json.nome,
             email: json.email,
+            matricula: typeof json.matricula === 'string' ? json.matricula.trim() : undefined,
           };
         }
       }
@@ -152,6 +155,7 @@ async function authenticateInstitutional(
           authenticated: true,
           name: json.name || json.nome,
           email: json.email,
+          matricula: typeof json.matricula === 'string' ? json.matricula.trim() : undefined,
         };
       }
     } catch {
@@ -159,6 +163,9 @@ async function authenticateInstitutional(
     }
 
     const lower = responseText.toLowerCase();
+    if (tipoStr === 'S') {
+      return { authenticated: ['ok', 'success', 'true', '1'].includes(lower.trim()) };
+    }
     const isFailure =
       lower.includes('fail') ||
       lower.includes('error') ||
@@ -172,6 +179,39 @@ async function authenticateInstitutional(
   } catch (error) {
     console.error('[authenticateInstitutional] Connection error:', error);
     return { authenticated: false };
+  }
+}
+
+async function resolveSigaaUser(userIdentifier: string, authResult: InstitutionalAuthResult) {
+  const identity = await prisma.sigaaIdentity.findUnique({ where: { cpf: userIdentifier }, include: { user: true } });
+  if (identity) return identity.user;
+  const matricula = authResult.matricula;
+  const conflict = 'O vínculo com o SIGAA precisa ser confirmado pelo laboratório.';
+  if (!matricula) throw new AppError(conflict, 409);
+  const formattedCpf = userIdentifier.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+  const legacy = await prisma.user.findFirst({
+    where: { matricula: { in: [userIdentifier, formattedCpf] } },
+    select: { id: true },
+  });
+  if (legacy) {
+    const linked = await prisma.sigaaIdentity.findUnique({ where: { cpf: userIdentifier }, include: { user: true } });
+    if (linked) return linked.user;
+    throw new AppError(conflict, 409);
+  }
+  const email = authResult.email || `${matricula}@iffarroupilha.edu.br`;
+  const tag = await prisma.tag.findFirst({ where: { name: { equals: 'Aluno', mode: 'insensitive' } } });
+  try {
+    return await prisma.user.create({ data: {
+      name: authResult.name || 'Aluno SIGAA',
+      matricula, email, password: await hashPassword(randomUUID()),
+      tagId: tag?.id, mustCompleteProfile: true,
+      sigaaIdentity: { create: { cpf: userIdentifier } },
+    } });
+  } catch (err) {
+    if (!(err && typeof err === 'object' && 'code' in err && err.code === 'P2002')) throw err;
+    const winner = await prisma.sigaaIdentity.findUnique({ where: { cpf: userIdentifier }, include: { user: true } });
+    if (!winner) throw new AppError(conflict, 409);
+    return winner.user;
   }
 }
 
@@ -203,60 +243,63 @@ export async function login(
         ? userIdentifier
         : `${userIdentifier}@iffarroupilha.edu.br`);
 
-      // Se autenticado com sucesso no portal institucional, busca ou auto-provisiona no PostgreSQL local
-      user = await prisma.user.findFirst({
-        where: {
-          OR: [
-            { matricula: userIdentifier },
-            { email: userIdentifier },
-            { email: generatedEmail },
-          ],
-        },
-      });
-
-      if (!user) {
-        const isLdap = tipo === 'L';
-        const targetTagName = isLdap ? 'Professor' : 'Aluno';
-        let defaultTag = await prisma.tag.findFirst({
-          where: { name: { equals: targetTagName, mode: 'insensitive' } },
+      if (tipo === 'S') {
+        user = await resolveSigaaUser(userIdentifier, authResult);
+      } else {
+        // Se autenticado com sucesso no portal institucional, busca ou auto-provisiona no PostgreSQL local
+        user = await prisma.user.findFirst({
+          where: {
+            OR: [
+              { matricula: userIdentifier },
+              { email: userIdentifier },
+              { email: generatedEmail },
+            ],
+          },
         });
 
-        if (!defaultTag && isLdap) {
-          defaultTag = await prisma.tag.findFirst({
-            where: { name: { equals: 'Docente', mode: 'insensitive' } },
+        if (!user) {
+          const targetTagName = 'Professor';
+          let defaultTag = await prisma.tag.findFirst({
+            where: { name: { equals: targetTagName, mode: 'insensitive' } },
           });
-        }
 
-        const randomPassword = await hashPassword(
-          Math.random().toString(36).slice(-8) + Date.now().toString()
-        );
+          if (!defaultTag) {
+            defaultTag = await prisma.tag.findFirst({
+              where: { name: { equals: 'Docente', mode: 'insensitive' } },
+            });
+          }
 
-        try {
-          user = await prisma.user.create({
-            data: {
-              name: authResult.name || `Usuário ${userIdentifier}`,
-              email: generatedEmail,
-              matricula: userIdentifier,
-              password: randomPassword,
-              role: 'user',
-              tagId: defaultTag?.id,
-              isActive: true,
-              mustChangePassword: false,
-              mustCompleteProfile: true,
-            },
-          });
-        } catch (createErr) {
-          console.warn('[login] Auto-provisioning fallback triggered:', createErr);
-          user = await prisma.user.findFirst({
-            where: {
-              OR: [
-                { matricula: userIdentifier },
-                { email: generatedEmail },
-              ],
-            },
-          });
-          if (!user) {
-            throw new AppError('Não foi possível finalizar o auto-cadastro da sua conta no banco de dados local.', 500);
+          const randomPassword = await hashPassword(
+            Math.random().toString(36).slice(-8) + Date.now().toString()
+          );
+
+          try {
+            user = await prisma.user.create({
+              data: {
+                name: authResult.name || `Usuário ${userIdentifier}`,
+                email: generatedEmail,
+                matricula: userIdentifier,
+                password: randomPassword,
+                role: 'user',
+                tagId: defaultTag?.id,
+                isActive: true,
+                mustChangePassword: false,
+                mustCompleteProfile: true,
+              },
+            });
+          } catch (createErr) {
+            console.warn('[login] Auto-provisioning fallback triggered:', createErr);
+            user = await prisma.user.findFirst({
+              where: {
+                OR: [
+                  { matricula: userIdentifier },
+                  { email: generatedEmail },
+                ],
+              },
+            });
+            if (!user) {
+              throw new AppError('Não foi possível finalizar o auto-cadastro da sua conta no banco de dados local.', 500);
+            }
           }
         }
       }
