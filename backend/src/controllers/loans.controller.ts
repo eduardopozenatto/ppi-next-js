@@ -4,6 +4,8 @@ import { AppError } from '../middlewares/errorHandler';
 import { sendPaginated, sendSuccess, sendCreated } from '../utils/response';
 import {
   createLoanSchema,
+  isWeekdayDueDate,
+  loanCalendarDay,
   updateLoanStatusSchema,
   updateOwnLoanSchema,
   loanQuerySchema,
@@ -15,10 +17,7 @@ import { LoanStatus } from '../generated/prisma/enums';
 const campusDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' });
 
 function pastDue(dueDate: Date, now: Date): boolean {
-  // A aprovação também aceita datas de calendário gravadas à meia-noite UTC.
-  const iso = dueDate.toISOString();
-  const dueDay = iso.endsWith('T00:00:00.000Z') ? iso.slice(0, 10) : campusDay.format(dueDate);
-  return dueDay < campusDay.format(now);
+  return loanCalendarDay(dueDate) < campusDay.format(now);
 }
 
 /**
@@ -326,6 +325,10 @@ export async function updateLoanStatus(
       }
       if (status === LoanStatus.overdue && !pastDue(loan.dueDate, new Date())) {
         throw new AppError('O prazo de devolução ainda não terminou.', 409);
+      }
+
+      if (status === LoanStatus.active && !isWeekdayDueDate(dueDate ? new Date(dueDate) : loan.dueDate)) {
+        throw new AppError('Escolha uma data de devolução de segunda a sexta-feira', 400);
       }
 
       const updatePayload: Prisma.LoanUpdateManyMutationInput = { status, labObservation };

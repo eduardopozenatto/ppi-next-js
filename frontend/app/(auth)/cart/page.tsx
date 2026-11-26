@@ -7,7 +7,7 @@ import { Button } from "@/components/Button/Button";
 import { api } from "@/lib/api/client";
 import { useToast } from "@/components/shared/Toast";
 import { useCart } from "@/contexts/CartContext";
-import { loanDateAfter } from "@/lib/validations/loan";
+import { cartDueDate } from "@/lib/validations/loan";
 import Link from "next/link";
 
 export default function CartPage() {
@@ -37,7 +37,7 @@ export default function CartPage() {
           quantity: l.quantity,
         })),
         notes: message,
-        dueDate: new Date(loanDateAfter(7) + "T12:00:00Z").toISOString(),
+        dueDate: cartDueDate().toISOString(),
       });
       setShowModal(false);
       setMessage("");
