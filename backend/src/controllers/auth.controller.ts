@@ -118,21 +118,20 @@ async function authenticateInstitutional(
     } catch {
       format = !body ? 'vazio' : body.startsWith('<') ? 'marcação' : 'texto';
     }
-    const parsed = z.object({ status: z.enum(['sucess', 'fail']) }).safeParse(result);
-    if (!parsed.success || (!response.ok && parsed.data.status === 'sucess')) {
-      const status = result && typeof result === 'object' && 'status' in result ? result.status : undefined;
-      const knownTokens = ['success', 'sucess', 'fail', 'ok', 'error', 'true', 'false', '1', '0'];
-      const token = typeof status === 'string' ? status.trim().toLowerCase() : '';
-      console.warn('[authenticateInstitutional] Resposta inesperada', {
-        http: response.status,
-        formato: format,
-        redirecionado: response.redirected,
-        tipoStatus: typeof status,
-        statusReconhecivel: knownTokens.includes(token) ? token : undefined,
-      });
-      throw new AppError('O portal institucional retornou uma resposta inesperada.', 502);
-    }
-    return parsed.data.status === 'sucess';
+    const status = result && typeof result === 'object' && 'status' in result ? result.status : undefined;
+    const token = typeof status === 'string' ? status.trim().toLowerCase() : '';
+    if (token === 'fail') return false;
+    if (response.ok && (token === 'success' || token === 'sucess')) return true;
+
+    const knownTokens = ['success', 'sucess', 'fail', 'ok', 'error', 'true', 'false', '1', '0'];
+    console.warn('[authenticateInstitutional] Resposta inesperada', {
+      http: response.status,
+      formato: format,
+      redirecionado: response.redirected,
+      tipoStatus: typeof status,
+      statusReconhecivel: knownTokens.includes(token) ? token : undefined,
+    });
+    throw new AppError('O portal institucional retornou uma resposta inesperada.', 502);
   } catch (error) {
     if (error instanceof AppError) throw error;
     if (error instanceof Error && error.name === 'TimeoutError') {
