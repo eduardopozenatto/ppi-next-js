@@ -6,6 +6,7 @@ import { sendCreated, sendSuccess } from '../utils/response';
 import { hashPassword, comparePassword } from '../utils/crypto';
 import { signToken } from '../utils/jwt';
 import {
+  completeProfileSchema,
   registerSchema,
   loginSchema,
   changePasswordSchema,
@@ -21,6 +22,7 @@ import { sendResetCodeEmail } from '../utils/email';
 import { sendSmsCode } from '../utils/sms';
 import { z } from 'zod';
 import { env } from '../config/env';
+import { confirmContactEmail, requestContactCode } from '../services/email-verification';
 import { storageService } from '../services/storage.service';
 
 export async function register(
@@ -287,36 +289,11 @@ export async function completeProfile(
       throw new AppError('Usuário não autenticado', 401);
     }
 
-    const { name, email, phone, avatarUrl } = req.body;
-
-    const dataToUpdate: Record<string, any> = {
-      mustCompleteProfile: false,
-    };
-
-    if (typeof name === 'string' && name.trim()) {
-      dataToUpdate.name = name.trim();
-    }
-    if (typeof email === 'string' && email.trim()) {
-      dataToUpdate.email = email.trim().toLowerCase();
-    }
-    if (typeof phone === 'string') {
-      dataToUpdate.phone = phone.trim();
-    }
-    if (typeof avatarUrl === 'string' && avatarUrl.trim()) {
-      dataToUpdate.avatarUrl = avatarUrl.trim();
-    }
-
-    const updatedUser = await prisma.user.update({
-      where: { id: req.user.id },
-      data: dataToUpdate,
-      select: { id: true, name: true, email: true, phone: true, avatarUrl: true, mustCompleteProfile: true },
-    });
-
-    sendSuccess(res, updatedUser, 'Perfil atualizado com sucesso');
+    const { email, code, ...profile } = completeProfileSchema.parse(req.body);
+    const updated = await confirmContactEmail(req.user.id, email, code, profile);
+    sendSuccess(res, updated, 'Perfil atualizado com sucesso');
   } catch (err) {
-    if (err && typeof err === 'object' && 'code' in err && err.code === 'P2002') {
-      return next(new AppError('Este e-mail já está sendo utilizado.', 409));
-    }
+    if (err instanceof z.ZodError) return next(new AppError('Informe nome, e-mail válido e código de 6 dígitos.', 400));
     next(err);
   }
 }
@@ -581,42 +558,8 @@ export async function requestEmailChange(
 
     const data = requestEmailChangeSchema.parse(req.body);
 
-    const existing = await prisma.user.findUnique({
-      where: { email: data.newEmail },
-    });
-
-    if (existing && existing.id !== req.user.id) {
-      throw new AppError('Este e-mail já está em uso por outra conta', 400);
-    }
-
-    await prisma.passwordResetCode.updateMany({
-      where: { userId: req.user.id, used: false },
-      data: { used: true },
-    });
-
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
-
-    await prisma.passwordResetCode.create({
-      data: {
-        code,
-        userId: req.user.id,
-        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
-      },
-    });
-
-    try {
-      await sendResetCodeEmail(data.newEmail, code);
-    } catch (emailErr) {
-      console.log(`[requestEmailChange] Código para ${data.newEmail}: ${code}`);
-    }
-
-    const isTestEnv = env.NODE_ENV !== 'production' && (!env.SMTP_PASS || !env.SMTP_USER);
-
-    sendSuccess(
-      res,
-      isTestEnv ? { devCode: code } : null,
-      'Código de verificação enviado para o novo e-mail'
-    );
+    await requestContactCode(req.user.id, data.newEmail);
+    sendSuccess(res, null, 'Código enviado ao endereço informado.');
   } catch (err) {
     if (err instanceof z.ZodError) {
       next(new AppError('Dados inválidos', 400, err.flatten().fieldErrors as any));
@@ -638,34 +581,8 @@ export async function confirmEmailChange(
 
     const data = confirmEmailChangeSchema.parse(req.body);
 
-    const resetCode = await prisma.passwordResetCode.findFirst({
-      where: {
-        code: data.code,
-        userId: req.user.id,
-        used: false,
-        expiresAt: { gte: new Date() },
-      },
-    });
-
-    if (!resetCode) {
-      throw new AppError('Código inválido ou expirado', 400);
-    }
-
-    await prisma.passwordResetCode.update({
-      where: { id: resetCode.id },
-      data: { used: true },
-    });
-
-    const updatedUser = await prisma.user.update({
-      where: { id: req.user.id },
-      data: { email: data.newEmail },
-    });
-
-    sendSuccess(
-      res,
-      { email: updatedUser.email },
-      'E-mail alterado com sucesso'
-    );
+    const updated = await confirmContactEmail(req.user.id, data.newEmail, data.code);
+    sendSuccess(res, { email: updated.email }, 'E-mail confirmado com sucesso.');
   } catch (err) {
     if (err instanceof z.ZodError) {
       next(new AppError('Dados inválidos', 400, err.flatten().fieldErrors as any));

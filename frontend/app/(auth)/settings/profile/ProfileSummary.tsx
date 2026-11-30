@@ -81,23 +81,17 @@ export function ProfileSummary() {
       return;
     }
 
-    if (email.trim() === user?.email) {
-      addToast({ variant: "info", title: "Sem alterações", message: "O e-mail informado é o mesmo e-mail atual." });
-      return;
-    }
-
     setRequestingEmail(true);
     try {
-      const res = await api.post<ApiResponse<{ devCode?: string }>>("/auth/request-email-change", { newEmail: email.trim() });
+      await api.post("/auth/request-email-change", { newEmail: email.trim() });
       setPendingEmail(email.trim());
       setEmailCode("");
       setEmailModalOpen(true);
       
-      const devCodeMessage = res.data?.devCode ? ` [Código DEV: ${res.data.devCode}]` : "";
       addToast({
         variant: "info",
         title: "Código enviado",
-        message: `Código de verificação de 6 dígitos enviado para ${email.trim()}.${devCodeMessage}`,
+        message: `Código de verificação de 6 dígitos enviado para ${email.trim()}.`,
       });
     } catch (err) {
       addToast({ variant: "error", title: "Erro", message: err instanceof Error ? err.message : "Falha ao enviar código" });
@@ -327,7 +321,7 @@ export function ProfileSummary() {
             />
           </div>
           <Button type="button" variant="secondary" onClick={handleRequestEmailChange} disabled={requestingEmail} className="sm:w-auto">
-            {requestingEmail ? "Enviando código..." : "Validar Novo E-mail"}
+            {requestingEmail ? "Enviando código..." : "Verificar e-mail"}
           </Button>
         </div>
 
