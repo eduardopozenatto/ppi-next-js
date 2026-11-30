@@ -309,10 +309,14 @@ export async function completeProfile(
     const updatedUser = await prisma.user.update({
       where: { id: req.user.id },
       data: dataToUpdate,
+      select: { id: true, name: true, email: true, phone: true, avatarUrl: true, mustCompleteProfile: true },
     });
 
     sendSuccess(res, updatedUser, 'Perfil atualizado com sucesso');
   } catch (err) {
+    if (err && typeof err === 'object' && 'code' in err && err.code === 'P2002') {
+      return next(new AppError('Este e-mail já está em uso por outra conta.', 409));
+    }
     next(err);
   }
 }
