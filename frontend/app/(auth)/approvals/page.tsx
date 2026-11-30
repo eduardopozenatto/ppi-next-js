@@ -30,6 +30,7 @@ function ApprovalsQueue() {
   const [action, setAction] = useState<"review" | "approve" | "reject">("review");
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const [actionError, setActionError] = useState("");
   const [saving, setSaving] = useState(false);
   const approveModal = action === "approve" ? selected : null;
   const rejectModal = action === "reject" ? selected : null;
@@ -95,14 +96,15 @@ function ApprovalsQueue() {
 
   async function registerReturn(loan: Loan) {
     if (saving || !window.confirm(`Confirmar a devolução de todos os itens de ${loan.borrowerName}?`)) return;
+    setActionError("");
     setSaving(true);
     try {
       await api.put(`/loans/${loan.id}/status`, { status: "returned" });
       setSelected(null);
-      addToast({ title: "Devolução registrada", message: "Os itens voltaram ao estoque.", variant: "success" });
+      if (loanPopupsEnabled(currentUser?.id)) addToast({ title: "Devolução registrada", message: "Os itens voltaram ao estoque.", variant: "success" });
       setRevision(n => n + 1);
     } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao registrar devolução", variant: "error" });
+      setActionError(err instanceof Error ? err.message : "Falha ao registrar devolução");
     } finally {
       setSaving(false);
     }
@@ -116,6 +118,7 @@ function ApprovalsQueue() {
     const day = parseReturnDay(dueDate);
     const error = dueDate && !day ? "Informe uma data válida no formato DD/MM/AAAA." : approvalDateError(day, approveModal.loanDate);
     if (error) { setDueDateError(error); return; }
+    setActionError("");
     setSaving(true);
     try {
       await api.put(`/loans/${approveModal.id}/status`, {
@@ -129,7 +132,7 @@ function ApprovalsQueue() {
       setObservation("");
       setRevision(n => n + 1);
     } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao aprovar", variant: "error" });
+      setActionError(err instanceof Error ? err.message : "Falha ao aprovar");
     } finally {
       setSaving(false);
     }
@@ -138,6 +141,7 @@ function ApprovalsQueue() {
   async function handleReject() {
     if (!rejectReason.trim()) { setReasonError(true); return; }
     if (!rejectModal || saving) return;
+    setActionError("");
     setSaving(true);
     try {
       await api.put(`/loans/${rejectModal.id}/status`, {
@@ -149,7 +153,7 @@ function ApprovalsQueue() {
       setRejectReason("");
       setRevision(n => n + 1);
     } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao rejeitar", variant: "error" });
+      setActionError(err instanceof Error ? err.message : "Falha ao rejeitar");
     } finally {
       setSaving(false);
     }
@@ -187,6 +191,7 @@ function ApprovalsQueue() {
               <button type="button" aria-haspopup="dialog"
                 onClick={event => {
                   trigger.current = event.currentTarget;
+                  setActionError("");
                   setAction("review");
                   setDueDate("");
                   setDueDateError("");
@@ -310,6 +315,7 @@ function ApprovalsQueue() {
               </div>
             </div>
           )}
+          {actionError && <p role="alert" className="mt-3 text-sm text-[var(--color-danger)]">{actionError}</p>}
         </dialog>
       )}
     </div>
