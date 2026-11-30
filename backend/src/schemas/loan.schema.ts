@@ -55,6 +55,11 @@ export const loanQuerySchema = z.object({
   limit: z.union([z.string(), z.number()]).transform(Number).default(10),
 });
 
+export const loanSearchSchema = z.object({
+  search: z.string().trim().min(1).max(254),
+  page: z.number().int().min(1).max(1_000_000).default(1),
+});
+
 export type CreateLoanInput = z.infer<typeof createLoanSchema>;
 export type UpdateLoanStatusInput = z.infer<typeof updateLoanStatusSchema>;
 export type LoanQueryInput = z.infer<typeof loanQuerySchema>;

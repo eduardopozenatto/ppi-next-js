@@ -13,6 +13,7 @@ const router: RouterType = Router();
 router.use(requireAuth);
 
 router.get('/', listLoans);
+router.post('/search', requirePermission('aprovar_emprestimos'), listLoans);
 router.post('/', requirePermission('pedir_emprestimos'), createLoan);
 router.patch('/:id', editOwnPendingLoan);
 router.post('/:id/cancel', cancelOwnPendingLoan);

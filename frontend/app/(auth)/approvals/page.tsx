@@ -2,7 +2,7 @@
 
 import { loanPopupsEnabled } from "@/lib/loan-popups";
 import { AdminGate } from "@/components/layout/AdminGate";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -35,6 +35,9 @@ function ApprovalsQueue() {
   const [reasonError, setReasonError] = useState(false);
 
   const [page, setPage] = useState(1);
+  const [term, setTerm] = useState("");
+  const [search, setSearch] = useState("");
+  const [revision, setRevision] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
   const [returning, setReturning] = useState<string | null>(null);
 
@@ -42,21 +45,31 @@ function ApprovalsQueue() {
   const approved = loans.filter((l) => l.status === "active" || l.status === "overdue");
   const rejected = loans.filter((l) => l.status === "cancelled");
 
-  const fetchLoans = useCallback(() => (
-    api.get<PaginatedResponse<Loan>>(`/loans?page=${page}`)
-      .then((res) => {
-        setLoans(res.data ?? []);
-        setTotalPages(res.totalPages);
-      })
-      .catch(() => {
-        addToast({ title: "Erro", message: "Falha ao carregar empréstimos", variant: "error" });
-      })
-      .finally(() => setLoading(false))
-  ), [addToast, page]);
-
   useEffect(() => {
-    void fetchLoans();
-  }, [fetchLoans]);
+    let current = true;
+    const request = search
+      ? api.post<PaginatedResponse<Loan>>("/loans/search", { search, page })
+      : api.get<PaginatedResponse<Loan>>(`/loans?page=${page}`);
+    request.then(res => {
+      if (!current) return;
+      setLoans(res.data);
+      setTotalPages(res.totalPages);
+    }).catch(() => {
+      if (!current) return;
+      setLoans([]);
+      setTotalPages(0);
+      addToast({ title: "Erro", message: "Falha ao carregar empréstimos", variant: "error" });
+    }).finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [addToast, page, search, revision]);
+
+  function applySearch(value: string) {
+    setTerm(value);
+    setSearch(value.trim());
+    setPage(1);
+    setLoading(true);
+    setRevision(n => n + 1);
+  }
 
   async function registerReturn(loan: Loan) {
     if (returning || !window.confirm(`Confirmar a devolução de todos os itens de ${loan.borrowerName}?`)) return;
@@ -64,7 +77,7 @@ function ApprovalsQueue() {
     try {
       await api.put(`/loans/${loan.id}/status`, { status: "returned" });
       addToast({ title: "Devolução registrada", message: "Os itens voltaram ao estoque.", variant: "success" });
-      await fetchLoans();
+      setRevision(n => n + 1);
     } catch (err) {
       addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao registrar devolução", variant: "error" });
     } finally {
@@ -89,7 +102,7 @@ function ApprovalsQueue() {
       setApproveModal(null);
       setDueDate("");
       setObservation("");
-      await fetchLoans();
+      setRevision(n => n + 1);
     } catch (err) {
       addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao aprovar", variant: "error" });
     }
@@ -106,7 +119,7 @@ function ApprovalsQueue() {
       if (loanPopupsEnabled(currentUser?.id)) addToast({ title: "Rejeitado", message: "Empréstimo rejeitado", variant: "info" });
       setRejectModal(null);
       setRejectReason("");
-      await fetchLoans();
+      setRevision(n => n + 1);
     } catch (err) {
       addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao rejeitar", variant: "error" });
     }
@@ -118,6 +131,17 @@ function ApprovalsQueue() {
         title="Aprovações"
         description="Pedidos de empréstimo aguardando decisão do laboratório."
       />
+
+      <form role="search" className="mb-5 flex flex-wrap items-end gap-2"
+        onSubmit={event => { event.preventDefault(); applySearch(term); }}>
+        <label className="flex flex-1 flex-col gap-1 text-sm">
+          Nome, e-mail ou CPF do solicitante
+          <input type="search" value={term} maxLength={254} onChange={event => setTerm(event.target.value)}
+            className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2" />
+        </label>
+        <Button type="submit">Buscar</Button>
+        {search && <Button variant="secondary" onClick={() => applySearch("")}>Limpar busca</Button>}
+      </form>
 
       {/* Counter Cards */}
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
@@ -140,8 +164,8 @@ function ApprovalsQueue() {
         <div className="p-8 text-center text-sm text-[var(--color-text-subtle)]">Carregando solicitações...</div>
       ) : pending.length === 0 ? (
         <EmptyState
-          title="Nenhum pedido pendente"
-          description="Não há pedidos pendentes nesta página."
+          title={search && !loans.length ? "Nenhum empréstimo encontrado" : "Nenhum pedido pendente"}
+          description={search && !loans.length ? "Confira o nome, o e-mail ou o CPF informado." : "Não há pedidos pendentes nesta página."}
         />
       ) : (
         <ul className="space-y-4">
@@ -212,7 +236,7 @@ function ApprovalsQueue() {
         </ul>
       )}
 
-      {approved.length > 0 && (
+      {!loading && approved.length > 0 && (
         <section className="mt-6">
           <h2 className="mb-3 font-semibold">Aguardando devolução</h2>
           <ul className="space-y-2">
@@ -224,6 +248,20 @@ function ApprovalsQueue() {
                   <LoanStatusBadge status={loan.pastDue ? "overdue" : loan.status} />
                 </div>
                 <Button variant="secondary" disabled={returning !== null} onClick={() => registerReturn(loan)}>Registrar devolução</Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {!loading && search && loans.some(loan => loan.status === "returned" || loan.status === "cancelled") && (
+        <section className="mt-6">
+          <h2 className="mb-3 font-semibold">Empréstimos encerrados</h2>
+          <ul className="space-y-2">
+            {loans.filter(loan => loan.status === "returned" || loan.status === "cancelled").map(loan => (
+              <li key={loan.id} className="flex flex-wrap items-center gap-3">
+                <span>{loan.borrowerName} · {formatDate(loan.loanDate)}</span>
+                <LoanStatusBadge status={loan.status} />
+                <Button variant="secondary" onClick={() => setDetailModal(loan)}>Detalhes</Button>
               </li>
             ))}
           </ul>
