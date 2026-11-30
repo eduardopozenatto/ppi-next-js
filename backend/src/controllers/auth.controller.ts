@@ -315,7 +315,12 @@ export async function completeProfile(
     sendSuccess(res, updatedUser, 'Perfil atualizado com sucesso');
   } catch (err) {
     if (err && typeof err === 'object' && 'code' in err && err.code === 'P2002') {
-      return next(new AppError('Este e-mail já está em uso por outra conta.', 409));
+      const email = req.body.email.trim().toLowerCase();
+      const owner = await prisma.user.findUnique({ where: { email }, select: { role: true } });
+      const message = owner?.role === 'admin'
+        ? 'Este e-mail pertence a uma conta de administrador. Informe outro e-mail para concluir seu cadastro.'
+        : 'Este e-mail já está em uso por outra conta. Informe outro e-mail para concluir seu cadastro.';
+      return next(new AppError(message, 409));
     }
     next(err);
   }
