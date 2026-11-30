@@ -34,6 +34,18 @@ export async function sendResetCodeEmail(to: string, code: string): Promise<void
   });
 }
 
+export async function sendContactCodeEmail(to: string, code: string): Promise<void> {
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    throw new Error('SMTP indisponível');
+  }
+  await transporter.sendMail({
+    from: process.env.SMTP_FROM || '"LabControl" <noreply@labcontrol.app>',
+    to,
+    subject: 'LabControl — Confirme seu e-mail',
+    text: `Seu código de confirmação é ${code}. Ele expira em 15 minutos. Se você não solicitou a confirmação, ignore esta mensagem.`,
+  });
+}
+
 export async function sendNewAccountEmail(to: string, name: string, tempPassword: string): Promise<void> {
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
     console.log('[SMTP] Envio de e-mail de boas-vindas ignorado: SMTP_USER ou SMTP_PASS não configurado.');

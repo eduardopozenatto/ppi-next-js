@@ -54,13 +54,17 @@ export const updateProfileSchema = z.object({
   phone: z.string().optional(),
 });
 
-export const requestEmailChangeSchema = z.object({
-  newEmail: z.string().email('E-mail inválido'),
-});
+const contactEmail = z.string().trim().toLowerCase().email('E-mail inválido');
+const verificationCode = z.string().regex(/^\d{6}$/, 'Informe o código de 6 dígitos recebido por e-mail.');
 
-export const confirmEmailChangeSchema = z.object({
-  newEmail: z.string().email('E-mail inválido'),
-  code: z.string().length(6, 'O código deve ter 6 dígitos'),
+export const requestEmailChangeSchema = z.object({ newEmail: contactEmail });
+export const confirmEmailChangeSchema = requestEmailChangeSchema.extend({ code: verificationCode });
+export const completeProfileSchema = z.object({
+  name: z.string().trim().min(1, 'Informe seu nome.'),
+  email: contactEmail,
+  code: verificationCode,
+  phone: z.string().trim().optional(),
+  avatarUrl: z.string().trim().min(1).optional(),
 });
 
 export const requestPhoneChangeSchema = z.object({

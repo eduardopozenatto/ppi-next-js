@@ -14,6 +14,10 @@ export function FirstLoginWelcomeModal() {
 
   const [name, setName] = useState(user?.name || "");
   const [email, setEmail] = useState(user?.email?.endsWith("@primeiro-acesso.invalid") ? "" : user?.email || "");
+  const [sentTo, setSentTo] = useState("");
+  const [code, setCode] = useState("");
+  const [sending, setSending] = useState(false);
+  const address = email.trim().toLowerCase();
   const [phone, setPhone] = useState(user?.phone || "");
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(
@@ -35,6 +39,24 @@ export function FirstLoginWelcomeModal() {
     }
   }
 
+  async function requestCode() {
+    setError("");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+      setError("Informe um e-mail válido para receber o código.");
+      return;
+    }
+    setSending(true);
+    try {
+      await api.post("/auth/request-email-change", { newEmail: address });
+      setSentTo(address);
+      setCode("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Falha ao enviar código.");
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
@@ -44,8 +66,8 @@ export function FirstLoginWelcomeModal() {
       return;
     }
 
-    if (!email.trim() || !email.includes("@")) {
-      setError("Por favor, informe um endereço de e-mail válido.");
+    if (address !== sentTo || !/^\d{6}$/.test(code)) {
+      setError("Solicite o código para este e-mail e informe os 6 dígitos recebidos.");
       return;
     }
 
@@ -70,7 +92,8 @@ export function FirstLoginWelcomeModal() {
       // 2. Atualiza os dados de contato e desativa mustCompleteProfile
       await api.post("/auth/complete-profile", {
         name: name.trim(),
-        email: email.trim(),
+        email: address,
+        code,
         phone: phone.trim(),
       });
 
@@ -90,7 +113,7 @@ export function FirstLoginWelcomeModal() {
   }
 
   return (
-    <div className="fixed inset-0 z-[999] flex items-center justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm sm:p-6">
+    <div className="fixed inset-0 z-[999] flex items-start justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm sm:p-6">
       <FormCard className="my-8 w-full max-w-lg shadow-2xl transition-all">
         <div className="flex w-full flex-col gap-6">
           <div className="text-center">
@@ -154,6 +177,15 @@ export function FirstLoginWelcomeModal() {
               disabled={loading}
             />
 
+            <Button type="button" variant="secondary" disabled={sending || loading} onClick={requestCode}>
+              {sending ? "Enviando..." : sentTo && sentTo === address ? "Reenviar código" : "Enviar código por e-mail"}
+            </Button>
+            {sentTo && sentTo === address && (
+              <Input label="Código recebido por e-mail" inputMode="numeric" autoComplete="one-time-code"
+                maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ""))}
+                required disabled={loading || sending} />
+            )}
+
             <Input
               type="tel"
               label="Telefone / WhatsApp (Opcional)"
@@ -163,7 +195,7 @@ export function FirstLoginWelcomeModal() {
               disabled={loading}
             />
 
-            <Button type="submit" className="mt-2 w-full py-3" disabled={loading}>
+            <Button type="submit" className="mt-2 w-full py-3" disabled={loading || sending || !sentTo || sentTo !== address || code.length !== 6}>
               {loading ? "Salvando perfil..." : "Concluir e Acessar o LabControl"}
             </Button>
           </form>

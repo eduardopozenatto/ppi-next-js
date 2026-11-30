@@ -54,6 +54,8 @@ model User {
   tag   Tag?    @relation(fields: [tagId], references: [id])
   tagId String?
 
+  emailVerifiedAt     DateTime?
+  emailVerification   EmailVerification?
   sigaaIdentity       SigaaIdentity?
   loans               Loan[]
   notifications       Notification[]
@@ -206,4 +208,16 @@ model PasswordResetCode {
   userId String
 
   @@map("password_reset_codes")
+}
+
+model EmailVerification {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email     String
+  digest    String
+  issuedAt  DateTime
+  expiresAt DateTime
+  attempts  Int
+
+  @@map("email_verifications")
 }

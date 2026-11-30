@@ -111,11 +111,17 @@ export const updateUser = async (req: Request, res: Response) => {
       validatedData.matricula = normalizedMatricula;
     }
 
-    const user = await prisma.user.update({
-      where: { id },
-      data: validatedData,
-      include: { tag: true },
-    });
+    const { email, ...changes } = validatedData;
+    const update = prisma.user.update({ where: { id }, data: changes, include: { tag: true } });
+    const user = email
+      ? (await prisma.$transaction([
+          prisma.user.updateMany({
+            where: { id, email: { not: email } },
+            data: { email, emailVerifiedAt: null },
+          }),
+          update,
+        ]))[1]
+      : await update;
 
     const { password, ...sanitizedUser } = user;
     return res.json({ success: true, message: 'Usuário atualizado com sucesso', data: sanitizedUser });
