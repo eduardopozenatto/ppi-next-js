@@ -112,14 +112,24 @@ async function authenticateInstitutional(
     const body = (await response.text()).trim();
     if (body === 'fail') return false;
     let result: unknown;
+    let format = 'json';
     try {
       result = JSON.parse(body);
     } catch {
-      result = null;
+      format = !body ? 'vazio' : body.startsWith('<') ? 'marcação' : 'texto';
     }
     const parsed = z.object({ status: z.enum(['sucess', 'fail']) }).safeParse(result);
     if (!parsed.success || (!response.ok && parsed.data.status === 'sucess')) {
-      console.warn('[authenticateInstitutional] Resposta inesperada do portal. HTTP', response.status);
+      const status = result && typeof result === 'object' && 'status' in result ? result.status : undefined;
+      const knownTokens = ['success', 'sucess', 'fail', 'ok', 'error', 'true', 'false', '1', '0'];
+      const token = typeof status === 'string' ? status.trim().toLowerCase() : '';
+      console.warn('[authenticateInstitutional] Resposta inesperada', {
+        http: response.status,
+        formato: format,
+        redirecionado: response.redirected,
+        tipoStatus: typeof status,
+        statusReconhecivel: knownTokens.includes(token) ? token : undefined,
+      });
       throw new AppError('O portal institucional retornou uma resposta inesperada.', 502);
     }
     return parsed.data.status === 'sucess';
