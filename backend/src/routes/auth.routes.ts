@@ -18,6 +18,7 @@ import {
 import { requireAuth } from '../middlewares/auth';
 import multer from 'multer';
 import path from 'path';
+import { AppError } from '../middlewares/errorHandler';
 
 const router: RouterType = Router();
 
@@ -43,7 +44,7 @@ const uploadAvatar = multer({
     if (AVATAR_MIME_TYPES.includes(file.mimetype)) {
       cb(null, true);
     } else {
-      cb(new Error('Tipo de arquivo não permitido. Use JPEG, PNG ou WebP.'));
+      cb(new AppError('Tipo de arquivo não permitido. Use JPEG, PNG ou WebP.', 400));
     }
   },
 });
