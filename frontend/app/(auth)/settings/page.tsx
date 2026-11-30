@@ -1,5 +1,6 @@
 "use client";
 
+import { setLoanPopups, useLoanPopups } from "@/lib/loan-popups";
 import { canOpenAdminPage } from "@/lib/navigation";
 import { useState } from "react";
 import { PageHeader } from "@/components/shared/PageHeader";
@@ -25,7 +26,6 @@ const INITIAL_PREFS: NotifPref[] = [
   { id: "email-loans", label: "Novos empréstimos", description: "Receba e-mail quando um empréstimo for aprovado.", enabled: true, channel: "email" },
   { id: "email-reminders", label: "Lembretes de devolução", description: "Receba lembretes próximos à data de devolução (ex: 3 dias antes).", enabled: true, channel: "email" },
   { id: "email-items", label: "Novos itens", description: "Receba e-mail quando novos itens forem adicionados ao sistema.", enabled: false, channel: "email" },
-  { id: "push-enable", label: "Ativar notificações", description: "Receba notificações em tempo real no sistema (WebSocket/Push).", enabled: true, channel: "push" },
 ];
 
 type SettingsTab = "perfil" | "notificacoes" | "tags" | "categorias" | "permissoes";
@@ -68,7 +68,7 @@ export default function SettingsPage() {
   }
 
   const emailPrefs = prefs.filter((p) => p.channel === "email");
-  const pushPrefs = prefs.filter((p) => p.channel === "push");
+  const popupsEnabled = useLoanPopups(user?.id);
 
   return (
     <div>
@@ -140,43 +140,19 @@ export default function SettingsPage() {
               </ul>
             </section>
 
-            {/* Push notifications */}
-            <section className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-5 shadow-sm sm:p-6">
-              <h2 className="font-semibold text-[var(--color-text)]">Notificações push</h2>
-              <p className="mt-1 text-sm text-[var(--color-text-subtle)]">
-                Controle as notificações em tempo real dentro do sistema.
-              </p>
-              <ul className="mt-4 space-y-3">
-                {pushPrefs.map((pref) => (
-                  <li key={pref.id} className="flex items-center justify-between gap-4 rounded-xl bg-[var(--color-bg-subtle)] px-4 py-3">
-                    <div>
-                      <span className="text-sm font-medium text-[var(--color-text)]">{pref.label}</span>
-                      <p className="text-xs text-[var(--color-text-subtle)]">{pref.description}</p>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={pref.enabled}
-                      aria-label={pref.label}
-                      onClick={() => toggle(pref.id)}
-                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] focus:ring-offset-2 ${
-                        pref.enabled ? "bg-[var(--color-primary)]" : "bg-gray-300"
-                      }`}
-                    >
-                      <span
-                        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                          pref.enabled ? "translate-x-5" : "translate-x-0"
-                        }`}
-                      />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-
             <Button type="button" onClick={handleSaveNotifications}>
-              Salvar preferências
+              Salvar preferências de e-mail
             </Button>
+            <section className="rounded-2xl border border-[var(--color-border)] p-5">
+              <label className="flex items-center justify-between gap-4">
+                <span>
+                  <strong>Avisos de aprovação e rejeição</strong>
+                  <span className="block text-sm text-[var(--color-text-subtle)]">Exibir pop-ups neste navegador. As decisões ficam disponíveis em Notificações.</span>
+                </span>
+                <input type="checkbox" role="switch" checked={popupsEnabled}
+                  onChange={event => user && setLoanPopups(user.id, event.target.checked)} />
+              </label>
+            </section>
           </div>
         )}
 

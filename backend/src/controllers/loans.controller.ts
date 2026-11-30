@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import { notifyLoanDecision } from '../services/loan-notifications';
 import { prisma } from '../config/database';
 import { AppError } from '../middlewares/errorHandler';
 import { sendPaginated, sendSuccess, sendCreated } from '../utils/response';
@@ -293,7 +294,7 @@ export async function updateLoanStatus(
     const id = getParam(req.params.id);
     const { status, labObservation, dueDate } = updateLoanStatusSchema.parse(req.body);
 
-    await prisma.$transaction(async (tx) => {
+    const decision = await prisma.$transaction(async (tx) => {
       const loan = await tx.loan.findUnique({
         where: { id },
         include: { items: true },
@@ -396,31 +397,26 @@ export async function updateLoanStatus(
 
       }
 
-      // Fase 8: Notificações
-      if (status === LoanStatus.active) {
-        await tx.notification.create({
+      if (loan.status === LoanStatus.pending && (status === LoanStatus.active || status === LoanStatus.cancelled)) {
+        const approved = status === LoanStatus.active;
+        return tx.notification.create({
           data: {
-            title: 'Empréstimo Aprovado',
-            body: `Seu pedido de empréstimo (ID: ${loan.id.slice(0, 8)}) foi aprovado.`,
-            type: 'approval',
+            title: approved ? 'Empréstimo Aprovado' : 'Empréstimo Rejeitado',
+            body: approved
+              ? `Seu pedido de empréstimo (ID: ${loan.id.slice(0, 8)}) foi aprovado.`
+              : `Seu pedido de empréstimo (ID: ${loan.id.slice(0, 8)}) foi rejeitado. Observação: ${labObservation || 'Nenhuma'}`,
+            type: approved ? 'approval' : 'rejection',
             userId: loan.borrowerId,
           },
+          select: { userId: true, type: true },
         });
-      } else if (status === LoanStatus.cancelled || status === LoanStatus.returned) {
-        // Here LoanStatus.cancelled from pending means rejected
-        if (loan.status === LoanStatus.pending && status === LoanStatus.cancelled) {
-           await tx.notification.create({
-            data: {
-              title: 'Empréstimo Rejeitado',
-              body: `Seu pedido de empréstimo (ID: ${loan.id.slice(0, 8)}) foi rejeitado. Observação: ${labObservation || 'Nenhuma'}`,
-              type: 'rejection',
-              userId: loan.borrowerId,
-            },
-          });
-        }
       }
+      return null;
     });
 
+    if (decision && (decision.type === 'approval' || decision.type === 'rejection')) {
+      notifyLoanDecision(decision.userId, decision.type);
+    }
     sendSuccess(res, null, 'Status do empréstimo atualizado');
   } catch (err) {
     if (err instanceof z.ZodError) {

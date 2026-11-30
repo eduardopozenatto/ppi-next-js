@@ -1,5 +1,6 @@
 "use client";
 
+import { loanPopupsEnabled } from "@/lib/loan-popups";
 import { AdminGate } from "@/components/layout/AdminGate";
 import { useCallback, useEffect, useState } from "react";
 import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
@@ -84,7 +85,7 @@ function ApprovalsQueue() {
         dueDate: dueDate === requestedDay ? undefined : new Date(dueDate + "T12:00:00Z").toISOString(),
         labObservation: observation || undefined,
       });
-      addToast({ title: "Aprovado", message: "Empréstimo aprovado com sucesso", variant: "success" });
+      if (loanPopupsEnabled(currentUser?.id)) addToast({ title: "Aprovado", message: "Empréstimo aprovado com sucesso", variant: "success" });
       setApproveModal(null);
       setDueDate("");
       setObservation("");
@@ -102,7 +103,7 @@ function ApprovalsQueue() {
         status: "cancelled",
         labObservation: rejectReason,
       });
-      addToast({ title: "Rejeitado", message: "Empréstimo rejeitado", variant: "info" });
+      if (loanPopupsEnabled(currentUser?.id)) addToast({ title: "Rejeitado", message: "Empréstimo rejeitado", variant: "info" });
       setRejectModal(null);
       setRejectReason("");
       await fetchLoans();
