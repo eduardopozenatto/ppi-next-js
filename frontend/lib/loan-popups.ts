@@ -1,7 +1,12 @@
 import { useSyncExternalStore } from "react";
 
 export function loanPopupsEnabled(id?: number) {
-  return id != null && localStorage.getItem(`labcontrol.loan-popups.${id}`) !== "off";
+  if (id == null) return false;
+  try {
+    return localStorage.getItem(`labcontrol.loan-popups.${id}`) !== "off";
+  } catch {
+    return true;
+  }
 }
 
 export function setLoanPopups(id: number, enabled: boolean) {

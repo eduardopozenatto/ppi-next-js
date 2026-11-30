@@ -51,7 +51,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {/* Toast container */}
       <div className="fixed bottom-6 right-6 z-[100] flex flex-col gap-3 pointer-events-none">
         {toasts.map((t) => (
-          <ToastItem key={t.id} toast={t} onDismiss={() => remove(t.id)} />
+          <ToastItem key={t.id} toast={t} onDismiss={remove} />
         ))}
       </div>
     </ToastContext.Provider>
@@ -112,17 +112,19 @@ const variantConfig: Record<
   },
 };
 
-function ToastItem({ toast, onDismiss }: { toast: ToastData; onDismiss: () => void }) {
+function ToastItem({ toast, onDismiss }: { toast: ToastData; onDismiss: (id: number) => void }) {
   const [show, setShow] = useState(false);
 
   useEffect(() => {
-    requestAnimationFrame(() => setShow(true));
-    const timer = setTimeout(() => {
-      setShow(false);
-      setTimeout(onDismiss, 300);
-    }, 4000);
-    return () => clearTimeout(timer);
-  }, [onDismiss]);
+    const frame = requestAnimationFrame(() => setShow(true));
+    const fade = setTimeout(() => setShow(false), 4000);
+    const dismiss = setTimeout(() => onDismiss(toast.id), 4300);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(fade);
+      clearTimeout(dismiss);
+    };
+  }, [onDismiss, toast.id]);
 
   const config = variantConfig[toast.variant];
   const IconComponent = config.Icon;
@@ -145,7 +147,7 @@ function ToastItem({ toast, onDismiss }: { toast: ToastData; onDismiss: () => vo
       </div>
       <button
         type="button"
-        onClick={() => { setShow(false); setTimeout(onDismiss, 300); }}
+        onClick={() => onDismiss(toast.id)}
         className="shrink-0 rounded-lg p-1 text-[var(--color-text-subtle)] transition-colors hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
         aria-label="Fechar notificação"
       >

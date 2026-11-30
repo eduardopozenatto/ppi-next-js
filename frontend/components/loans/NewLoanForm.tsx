@@ -13,6 +13,7 @@ import type { ApiResponse } from "@/types/api";
 import type { LabInventoryListItem } from "@/types/lab-inventory";
 import { loanDateAfter, newLoanSchema, type NewLoanFormValues } from "@/lib/validations/loan";
 import { cn } from "@/lib/utils";
+import { loanPopupsEnabled } from "@/lib/loan-popups";
 import { useAuth } from "@/hooks/useAuth";
 
 export function NewLoanForm() {
@@ -103,7 +104,7 @@ export function NewLoanForm() {
         dueDate: new Date(data.dueDate + "T12:00:00Z").toISOString(),
         borrowerEmail: isAdmin ? data.borrowerEmail : undefined,
       });
-      addToast({ title: "Sucesso", message: "Empréstimo registrado com sucesso.", variant: "success" });
+      if (loanPopupsEnabled(user?.id)) addToast({ title: "Pedido enviado", message: "Seu pedido aguarda análise.", variant: "success" });
       router.push("/loans");
     } catch (err) {
       addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao registrar empréstimo", variant: "error" });

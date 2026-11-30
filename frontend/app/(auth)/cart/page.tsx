@@ -6,6 +6,8 @@ import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/Button/Button";
 import { api } from "@/lib/api/client";
 import { useToast } from "@/components/shared/Toast";
+import { loanPopupsEnabled } from "@/lib/loan-popups";
+import { useAuth } from "@/hooks/useAuth";
 import { useCart } from "@/contexts/CartContext";
 import { cartDueDate } from "@/lib/validations/loan";
 import Link from "next/link";
@@ -16,6 +18,8 @@ export default function CartPage() {
   const [message, setMessage] = useState("");
   const [messageError, setMessageError] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [sending, setSending] = useState(false);
+  const { user } = useAuth();
   const { addToast } = useToast();
 
   function updateQty(id: string, delta: number) {
@@ -25,11 +29,13 @@ export default function CartPage() {
   }
 
   async function handleConfirm() {
+    if (sending) return;
     if (!message.trim()) {
       setMessageError(true);
       return;
     }
     setMessageError(false);
+    setSending(true);
     try {
       await api.post("/loans", {
         items: lines.map((l) => ({
@@ -43,9 +49,11 @@ export default function CartPage() {
       setMessage("");
       clearCart();
       setSubmitted(true);
-      addToast({ title: "Sucesso", message: "Empréstimo criado com sucesso", variant: "success" });
+      if (loanPopupsEnabled(user?.id)) addToast({ title: "Pedido enviado", message: "Seu pedido aguarda análise.", variant: "success" });
     } catch (err) {
       addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao criar empréstimo", variant: "error" });
+    } finally {
+      setSending(false);
     }
   }
 
@@ -167,7 +175,7 @@ export default function CartPage() {
 
       {/* Confirmation Modal */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setShowModal(false)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => { if (!sending) setShowModal(false); }}>
           <div
             className="w-full max-w-lg rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl"
             onClick={(e) => e.stopPropagation()}
@@ -213,11 +221,11 @@ export default function CartPage() {
             </div>
 
             <div className="mt-6 flex justify-end gap-3">
-              <Button type="button" variant="secondary" onClick={() => setShowModal(false)}>
+              <Button type="button" variant="secondary" disabled={sending} onClick={() => setShowModal(false)}>
                 Cancelar
               </Button>
-              <Button type="button" onClick={handleConfirm}>
-                Confirmar
+              <Button type="button" disabled={sending} onClick={handleConfirm}>
+                {sending ? "Enviando..." : "Confirmar"}
               </Button>
             </div>
           </div>

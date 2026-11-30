@@ -146,8 +146,8 @@ export default function SettingsPage() {
             <section className="rounded-2xl border border-[var(--color-border)] p-5">
               <label className="flex items-center justify-between gap-4">
                 <span>
-                  <strong>Avisos de aprovação e rejeição</strong>
-                  <span className="block text-sm text-[var(--color-text-subtle)]">Exibir pop-ups neste navegador. As decisões ficam disponíveis em Notificações.</span>
+                  <strong>Avisos de empréstimos</strong>
+                  <span className="block text-sm text-[var(--color-text-subtle)]">Exibir pop-ups de pedido, aprovação, rejeição e devolução neste navegador. As decisões ficam disponíveis em Notificações.</span>
                 </span>
                 <input type="checkbox" role="switch" checked={popupsEnabled}
                   onChange={event => user && setLoanPopups(user.id, event.target.checked)} />
