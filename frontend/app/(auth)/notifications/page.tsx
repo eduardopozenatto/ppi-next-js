@@ -62,6 +62,12 @@ const TYPE_CONFIG: Record<
     label: string;
   }
 > = {
+  loan_request: {
+    Icon: ReminderIcon,
+    borderColor: "border-l-blue-500",
+    iconBg: "bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800",
+    label: "Novo pedido",
+  },
   approval: {
     Icon: ApprovalIcon,
     borderColor: "border-l-emerald-500",
@@ -123,7 +129,7 @@ export default function NotificationsPage() {
       case "unread":
         return notifications.filter((n) => !n.read);
       case "loans":
-        return notifications.filter((n) => ["approval", "rejection", "reminder", "overdue"].includes(n.type));
+        return notifications.filter((n) => ["loan_request", "approval", "rejection", "reminder", "overdue"].includes(n.type));
       case "system":
         return notifications.filter((n) => n.type === "new_item");
       case "all":
