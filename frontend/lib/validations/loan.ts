@@ -17,6 +17,17 @@ export function requestedReturnDay(iso: string) {
   return iso.endsWith("T00:00:00.000Z") ? iso.slice(0, 10) : campusDate.format(new Date(iso));
 }
 
+export function displayReturnDay(day: string) {
+  return day.split("-").reverse().join("/");
+}
+
+export function parseReturnDay(value: string) {
+  const parts = /^(\d{2})(\/?)(\d{2})\2(\d{4})$/.exec(value);
+  if (!parts) return "";
+  const day = parts[4] + "-" + parts[3] + "-" + parts[1];
+  return z.iso.date().safeParse(day).success ? day : "";
+}
+
 export function approvalDateError(day: string, loanDate: string) {
   if (!day) return "Informe a data de devolução.";
   if (day <= loanDateAfter(0)) return "A data deve ser posterior a hoje. Escolha outra data.";
@@ -39,7 +50,8 @@ export const newLoanSchema = z.object({
   itemId: z.string().min(1, "Selecione um item"),
   quantity: z.number().int().min(1).max(99),
   dueDate: z.string({ error: "Informe a data de devolução" }).min(1, "Informe a data de devolução")
-    .pipe(z.iso.date({ error: "Informe uma data de devolução válida" }))
+    .transform(parseReturnDay)
+    .pipe(z.iso.date({ error: "Informe uma data válida no formato DD/MM/AAAA." }))
     .refine((val) => val >= loanDateAfter(0), { message: "A devolução não pode ser anterior à data do pedido", abort: true })
     .refine((val) => val >= loanDateAfter(7), "A devolução deve ser pelo menos 7 dias após o pedido")
     .refine((val) => val <= loanDateAfter(30), "O período de empréstimo não pode exceder 30 dias")
