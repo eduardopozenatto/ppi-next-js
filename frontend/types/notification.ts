@@ -1,5 +1,5 @@
 /** Tipos de notificação suportados pelo sistema. */
-export type NotificationType = "approval" | "reminder" | "rejection" | "new_item" | "overdue";
+export type NotificationType = "loan_request" | "approval" | "reminder" | "rejection" | "new_item" | "overdue";
 
 /** Notificação do laboratório retornada pela API. */
 export interface LabNotification {

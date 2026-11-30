@@ -24,6 +24,7 @@ enum LoanStatus {
 }
 
 enum NotificationType {
+  loan_request
   approval
   reminder
   rejection

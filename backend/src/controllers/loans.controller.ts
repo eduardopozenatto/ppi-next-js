@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import { effectivePermissions } from '../utils/permissions';
 import { notifyLoanDecision } from '../services/loan-notifications';
 import { prisma } from '../config/database';
 import { AppError } from '../middlewares/errorHandler';
@@ -208,6 +209,32 @@ export async function createLoan(
         },
       });
 
+      const approvalGrant = { path: ['aprovar_emprestimos'], equals: true };
+      const candidates = await tx.user.findMany({
+        where: {
+          isActive: true,
+          id: { not: borrowerId },
+          OR: [
+            { tag: { permissions: approvalGrant } },
+            { permissionOverrides: { some: { customOverrides: approvalGrant } } },
+          ],
+        },
+        select: {
+          id: true, tagId: true, tag: { select: { permissions: true } },
+          permissionOverrides: { select: { tagId: true, customOverrides: true } },
+        },
+      });
+      const approvers = candidates.filter(user => effectivePermissions(user).aprovar_emprestimos === true);
+      if (approvers.length) {
+        await tx.notification.createMany({
+          data: approvers.map(user => ({
+            userId: user.id,
+            type: 'loan_request',
+            title: 'Novo pedido de empréstimo',
+            body: `O pedido ${newLoan.id.slice(0, 8)} aguarda análise na aba Aprovações.`,
+          })),
+        });
+      }
       return newLoan;
     });
 

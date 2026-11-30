@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import { effectivePermissions } from '../utils/permissions';
 import { verifyToken } from '../utils/jwt';
 import { prisma } from '../config/database';
 import { AppError } from './errorHandler';
@@ -66,26 +67,6 @@ export async function requireAuth(
       );
     }
 
-    // 4. Montar o dicionário final de permissões
-    // Começa com as da tag se existir, e mescla com qualquer override de permissão que o usuário tiver.
-    let resolvedPermissions: Record<string, boolean> = {};
-
-    if (currentUser.tag) {
-      const basePerms = currentUser.tag.permissions as Record<string, boolean>;
-      resolvedPermissions = { ...basePerms };
-
-      const overrideRecord = currentUser.permissionOverrides.find(
-        (o) => o.tagId === currentUser.tagId
-      );
-      if (overrideRecord) {
-        const overrides = overrideRecord.customOverrides as Record<
-          string,
-          boolean
-        >;
-        resolvedPermissions = { ...resolvedPermissions, ...overrides };
-      }
-    }
-
     // 5. Injetar req.user
     req.user = {
       id: currentUser.id,
@@ -101,7 +82,7 @@ export async function requireAuth(
             colorClass: currentUser.tag.color,
           }
         : null,
-      userPermissions: resolvedPermissions,
+      userPermissions: effectivePermissions(currentUser),
       mustChangePassword: currentUser.mustChangePassword,
       mustCompleteProfile: currentUser.mustCompleteProfile,
     };
