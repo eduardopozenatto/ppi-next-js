@@ -11,6 +11,7 @@ import {
   updateLoanStatusSchema,
   updateOwnLoanSchema,
   loanQuerySchema,
+  loanSearchSchema,
 } from '../schemas/loan.schema';
 import type { Prisma } from '../generated/prisma/client';
 import { z } from 'zod';
@@ -36,9 +37,21 @@ export async function listLoans(
   next: NextFunction
 ): Promise<void> {
   try {
-    const { status, page, limit } = loanQuerySchema.parse(req.query);
-
-    const whereClause: any = {};
+    const searchInput = req.method === 'POST' ? loanSearchSchema.parse(req.body) : undefined;
+    const { status, page, limit } = loanQuerySchema.parse(searchInput ?? req.query);
+    const whereClause: Prisma.LoanWhereInput = {};
+    if (searchInput) {
+      const term = searchInput.search;
+      if (/^(?:\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/.test(term)) {
+        whereClause.borrower = { sigaaIdentity: { cpf: term.replace(/[.-]/g, '') } };
+      } else {
+        const literal = term.replace(/[\\%_]/g, '\\$&');
+        whereClause.borrower = { OR: [
+          { name: { contains: literal, mode: 'insensitive' } },
+          { email: { contains: literal, mode: 'insensitive' } },
+        ] };
+      }
+    }
 
     // Se o usuário não tem permissão para gerenciar empréstimos de todos, ele só vê os dele.
     if (
@@ -63,7 +76,7 @@ export async function listLoans(
       },
       skip: (page - 1) * limit,
       take: limit,
-      orderBy: { loanDate: 'desc' },
+      orderBy: [{ loanDate: 'desc' }, { id: 'desc' }],
     });
 
     // Formatar de acordo com Loan no Frontend (O frontend espera arrays de `items`, `borrowerName` string root).
