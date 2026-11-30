@@ -3,11 +3,12 @@
 import { loanPopupsEnabled } from "@/lib/loan-popups";
 import { AdminGate } from "@/components/layout/AdminGate";
 import { useEffect, useRef, useState } from "react";
+import { ReturnDateInput } from "@/components/loans/ReturnDateInput";
 import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/Button/Button";
-import { approvalDateError, requestedReturnDay } from "@/lib/validations/loan";
+import { approvalDateError, displayReturnDay, parseReturnDay, requestedReturnDay } from "@/lib/validations/loan";
 import { formatDate } from "@/lib/utils";
 import { api } from "@/lib/api/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -112,13 +113,14 @@ function ApprovalsQueue() {
 
   async function handleApprove() {
     if (!approveModal || saving) return;
-    const error = approvalDateError(dueDate, approveModal.loanDate);
+    const day = parseReturnDay(dueDate);
+    const error = dueDate && !day ? "Informe uma data válida no formato DD/MM/AAAA." : approvalDateError(day, approveModal.loanDate);
     if (error) { setDueDateError(error); return; }
     setSaving(true);
     try {
       await api.put(`/loans/${approveModal.id}/status`, {
         status: "active",
-        dueDate: dueDate === requestedDay ? undefined : new Date(dueDate + "T12:00:00Z").toISOString(),
+        dueDate: day === requestedDay ? undefined : new Date(day + "T12:00:00Z").toISOString(),
         labObservation: observation || undefined,
       });
       if (loanPopupsEnabled(currentUser?.id)) addToast({ title: "Aprovado", message: "Empréstimo aprovado com sucesso", variant: "success" });
@@ -259,17 +261,14 @@ function ApprovalsQueue() {
               )}
               <div className="mt-4 space-y-4">
                 <div>
-                  <p className="mb-1 text-sm">Data solicitada: {requestedDay.split("-").reverse().join("/")}</p>
+                  <p className="mb-1 text-sm">Data solicitada: {displayReturnDay(requestedDay)}</p>
                   <button type="button" disabled={Boolean(requestedError)} className="mb-2 text-sm text-[var(--color-primary)] underline disabled:opacity-50"
-                    onClick={() => { setDueDate(requestedDay); setDueDateError(""); }}>
+                    onClick={() => { setDueDate(displayReturnDay(requestedDay)); setDueDateError(""); }}>
                     Usar data solicitada
                   </button>
                   {requestedError && <p className="mb-2 text-sm text-[var(--color-text-subtle)]">{requestedError}</p>}
-                  <label htmlFor="approve-date" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Data de devolução *</label>
-                  <input id="approve-date" type="date" value={dueDate} onChange={(e) => { setDueDate(e.target.value); setDueDateError(""); }}
-                    className={`w-full rounded-lg border px-4 py-2.5 text-sm focus:outline-none focus:ring-1 ${dueDateError ? "border-[var(--color-danger)] focus:ring-[var(--color-danger)]" : "border-[var(--color-border)] focus:border-[var(--color-primary)] focus:ring-[var(--color-primary)]"}`}
-                  />
-                  {dueDateError && <p className="mt-1 text-xs text-[var(--color-danger)]">{dueDateError}</p>}
+                  <ReturnDateInput id="approve-date" label="Data de devolução *" value={dueDate} error={dueDateError}
+                    onChange={value => { setDueDate(value); setDueDateError(""); }} />
                 </div>
                 <div>
                   <label htmlFor="approve-obs" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Observação (opcional)</label>
