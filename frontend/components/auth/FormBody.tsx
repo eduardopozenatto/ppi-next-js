@@ -26,17 +26,7 @@ export function AuthFormBody() {
   const displayedIdentifier = showingCpf ? email.replace(cpfPattern, "$1.$2.$3-$4") : email;
 
   function updateIdentifier(value: string) {
-    const pastedCpf = /^\d{3}\.\d{3}\.\d{3}-\d{2}$/.test(value.trim());
-    if (showingCpf && value.startsWith(displayedIdentifier)) {
-      setEmail(email + value.slice(displayedIdentifier.length));
-      return;
-    }
-    const editingMask = showingCpf && /^[\d.-]*$/.test(value);
-    if (tipo !== "local" && (pastedCpf || editingMask)) {
-      setEmail(value.replace(/[.-]/g, "").trim());
-    } else {
-      setEmail(value);
-    }
+    setEmail(tipo === "local" ? value : value.trim().replace(/[.-]/g, ""));
   }
 
   const inputPlaceholder =
@@ -63,7 +53,8 @@ export function AuthFormBody() {
 
     setLoading(true);
 
-    const err = await login(email, password, tipo);
+    const identifier = tipo === "local" ? email : email.trim().replace(/[.-]/g, "");
+    const err = await login(identifier, password, tipo);
     if (err) {
       setError(err);
       setLoading(false);
