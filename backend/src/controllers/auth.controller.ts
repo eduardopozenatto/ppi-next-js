@@ -104,16 +104,31 @@ async function authenticateInstitutional(
       signal: AbortSignal.timeout(10000),
     });
 
-    if (!response.ok) {
-      console.warn('[authenticateInstitutional] HTTP error:', response.status);
-      return false;
+    if (!response.ok && response.status !== 401) {
+      console.warn('[authenticateInstitutional] HTTP', response.status);
+      throw new AppError('O portal institucional está indisponível. Tente novamente.', 502);
     }
 
-    const result = await response.json().catch(() => null);
-    return z.object({ status: z.literal('sucess') }).safeParse(result).success;
+    const body = (await response.text()).trim();
+    if (body === 'fail') return false;
+    let result: unknown;
+    try {
+      result = JSON.parse(body);
+    } catch {
+      result = null;
+    }
+    const parsed = z.object({ status: z.enum(['sucess', 'fail']) }).safeParse(result);
+    if (!parsed.success || (!response.ok && parsed.data.status === 'sucess')) {
+      console.warn('[authenticateInstitutional] Resposta inesperada do portal. HTTP', response.status);
+      throw new AppError('O portal institucional retornou uma resposta inesperada.', 502);
+    }
+    return parsed.data.status === 'sucess';
   } catch (error) {
-    console.error('[authenticateInstitutional] Connection error:', error);
-    return false;
+    if (error instanceof AppError) throw error;
+    if (error instanceof Error && error.name === 'TimeoutError') {
+      throw new AppError('O portal institucional demorou para responder. Tente novamente.', 504);
+    }
+    throw new AppError('Não foi possível conectar ao portal institucional. Tente novamente.', 502);
   }
 }
 
