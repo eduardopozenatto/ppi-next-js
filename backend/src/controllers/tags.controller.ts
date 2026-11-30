@@ -140,20 +140,28 @@ export const deleteTag = async (req: Request, res: Response) => {
     const id = getParam(req.params.id);
     if (!id) return res.status(400).json({ success: false, message: 'ID não fornecido' });
 
-    const userCount = await prisma.user.count({
-      where: { tagId: id },
+    const userCount = await prisma.$transaction(async tx => {
+      // Bloqueia novas referências à tag até terminar a verificação e a exclusão.
+      const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM tags WHERE id = ${id} FOR UPDATE`;
+      if (!rows.length) return null;
+
+      const count = await tx.user.count({ where: { tagId: id } });
+      if (count > 0) return count;
+
+      await tx.userPermissionOverride.deleteMany({ where: { tagId: id } });
+      await tx.tag.delete({ where: { id } });
+      return 0;
     });
 
+    if (userCount === null) {
+      return res.status(404).json({ success: false, message: 'Tag não encontrada' });
+    }
     if (userCount > 0) {
       return res.status(409).json({
         success: false,
         message: `Não é possível excluir: existem ${userCount} usuário(s) vinculados a esta tag. Altere ou remova a tag desses usuários antes de excluí-la.`,
       });
     }
-
-    await prisma.tag.delete({
-      where: { id },
-    });
 
     return res.json({ success: true, message: 'Tag excluída com sucesso' });
   } catch (error: any) {
