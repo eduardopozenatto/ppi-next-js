@@ -175,27 +175,30 @@ function AdminUsersContent() {
       <PageHeader
         title="Usuários"
         description="Gerencie as contas com acesso ao LabControl."
-        actions={<Button type="button" onClick={() => setFormModal({ mode: "create", user: { ...EMPTY_USER } })}>+ Novo Usuário</Button>}
+        actions={<Button type="button" onClick={() => setFormModal({ mode: "create", user: { ...EMPTY_USER } })}>Novo usuário</Button>}
       />
 
       {/* Search & Filter */}
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row">
-        <input type="search" placeholder="Buscar por nome, e-mail ou matrícula..." value={search} onChange={(e) => setSearch(e.target.value)}
-          className="flex-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2 text-sm text-[var(--color-text)] placeholder-[var(--color-text-subtle)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-        />
-        <select value={filterTag} onChange={(e) => setFilterTag(e.target.value)}
-          className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
-        >
-          <option value="all">Todos os perfis</option>
-          <option value="none">Sem perfil / Sem tag</option>
-          {tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </select>
+      <div role="search" aria-label="Busca de usuários" className="mb-5 grid gap-3 border-b border-[var(--color-border)] pb-4 sm:grid-cols-[minmax(0,1fr)_minmax(11rem,16rem)]">
+        <label className="flex flex-col gap-1.5 text-sm font-medium">
+          Usuário
+          <input type="search" placeholder="Nome, e-mail ou matrícula" value={search} onChange={(e) => setSearch(e.target.value)}
+            className="min-h-11 w-full rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg)] px-3 py-2 text-sm font-normal text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]" />
+        </label>
+        <label className="flex flex-col gap-1.5 text-sm font-medium">
+          Perfil
+          <select value={filterTag} onChange={(e) => setFilterTag(e.target.value)} className="min-h-11 w-full rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg)] px-3 py-2 text-sm font-normal text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+            <option value="all">Todos os perfis</option>
+            <option value="none">Sem perfil / Sem tag</option>
+            {tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </label>
       </div>
 
       {/* Table */}
-      <div className="overflow-x-auto rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-sm">
-        <table className="w-full min-w-[50rem] text-left text-sm">
-          <thead className="border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)] text-xs font-semibold uppercase tracking-wide text-[var(--color-text-subtle)]">
+      <div className="overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
+        <table className="w-full min-w-[40rem] lg:min-w-[48rem] text-left text-sm">
+          <thead className="border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)]">
             <tr>
               <th className="px-4 py-3">Usuário</th>
               <th className="px-4 py-3">Matrícula</th>
