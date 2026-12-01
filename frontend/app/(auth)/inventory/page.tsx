@@ -7,7 +7,6 @@ export default function InventoryListPage() {
     <div>
       <PageHeader
         title="Estoque"
-        description="Visão consolidada das quantidades e ligações rápidas para cada item."
         actions={
           <Link
             href="/inventory/new"
