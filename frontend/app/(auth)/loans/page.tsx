@@ -79,29 +79,30 @@ export default function LoansListPage() {
     <div>
       <PageHeader
         title="Meus Empréstimos"
-        description="Acompanhe seus empréstimos ativos e consulte o histórico."
       />
 
       {/* Tabs */}
-      <div className="mb-6 flex gap-1 rounded-xl bg-[var(--color-bg-subtle)] p-1">
+      <div className="mb-5 flex flex-wrap border-b border-[var(--color-border)]">
         <button
           type="button"
+          aria-pressed={tab === "active"}
           onClick={() => setTab("active")}
-          className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
+          className={`min-h-11 border-b-2 px-4 py-2 text-sm font-semibold transition-colors ${
             tab === "active"
-              ? "bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm"
-              : "text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"
+              ? "border-[var(--color-primary)] text-[var(--color-text)]"
+              : "border-transparent text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"
           }`}
         >
           Ativos ({activeLoans.length})
         </button>
         <button
           type="button"
+          aria-pressed={tab === "history"}
           onClick={() => setTab("history")}
-          className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
+          className={`min-h-11 border-b-2 px-4 py-2 text-sm font-semibold transition-colors ${
             tab === "history"
-              ? "bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm"
-              : "text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"
+              ? "border-[var(--color-primary)] text-[var(--color-text)]"
+              : "border-transparent text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"
           }`}
         >
           Histórico ({historyLoans.length})
@@ -121,7 +122,7 @@ export default function LoansListPage() {
           {currentLoans.map((loan) => (
             <article
               key={loan.id}
-              className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-5 shadow-sm"
+              className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4"
             >
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-semibold text-[var(--color-text)]">
@@ -143,7 +144,7 @@ export default function LoansListPage() {
                 )}
                 {loan.dueDate && (
                   <p className="text-[var(--color-text-subtle)]">
-                    <span className="font-medium text-[var(--color-text)]">Devolução:</span> {formatDate(loan.dueDate)}
+                    <span className="font-medium text-[var(--color-text)]">Devolução prevista:</span> {formatDate(loan.dueDate)}
                   </p>
                 )}
                 {loan.returnedDate && (
