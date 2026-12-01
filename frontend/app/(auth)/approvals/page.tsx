@@ -166,12 +166,12 @@ function ApprovalsQueue() {
         description="Pedidos de empréstimo aguardando decisão do laboratório."
       />
 
-      <form role="search" className="mb-5 flex flex-wrap items-end gap-2"
+      <form role="search" className="mb-5 flex flex-wrap items-end gap-2 border-b border-[var(--color-border)] pb-4"
         onSubmit={event => { event.preventDefault(); applySearch(term); }}>
-        <label className="flex flex-1 flex-col gap-1 text-sm">
-          Nome, e-mail ou CPF do solicitante
-          <input type="search" value={term} maxLength={254} onChange={event => setTerm(event.target.value)}
-            className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2" />
+        <label className="flex w-full flex-col gap-1.5 text-sm font-medium sm:w-auto sm:flex-1">
+          Solicitante
+          <input type="search" placeholder="Nome, e-mail ou CPF" value={term} maxLength={254} onChange={event => setTerm(event.target.value)}
+            className="min-h-11 w-full rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg)] px-3 py-2 text-sm font-normal text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]" />
         </label>
         <Button type="submit">Buscar</Button>
         {search && <Button variant="secondary" onClick={() => applySearch("")}>Limpar busca</Button>}
@@ -185,7 +185,7 @@ function ApprovalsQueue() {
       ) : loans.length === 0 ? (
         <EmptyState title="Nenhum empréstimo encontrado" description={search ? "Confira o nome, o e-mail ou o CPF informado." : "Os pedidos aparecerão aqui."} />
       ) : (
-        <ul aria-label="Fila de empréstimos" className="divide-y divide-[var(--color-border)] rounded-xl border border-[var(--color-border)]">
+        <ul aria-label="Fila de empréstimos" className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
           {loans.map(loan => (
             <li key={loan.id}>
               <button type="button" aria-haspopup="dialog"
@@ -200,13 +200,13 @@ function ApprovalsQueue() {
                   setReasonError(false);
                   setSelected(loan);
                 }}
-                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2 text-left text-sm hover:bg-[var(--color-bg-subtle)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] md:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_9rem_7rem]">
-                <strong className="truncate">{loan.borrowerName}</strong>
-                <span className="row-start-2 truncate md:row-start-auto">
+                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 text-left text-sm hover:bg-[var(--color-bg-subtle)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] md:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_9rem_7rem]">
+                <strong className="break-words font-semibold">{loan.borrowerName}</strong>
+                <span className="row-start-2 truncate text-[var(--color-text-subtle)] md:row-start-auto">
                   {loan.items[0]?.quantity} × {loan.items[0]?.inventoryItemName}
                   {loan.items.length > 1 && ` · +${loan.items.length - 1}`}
                 </span>
-                <span className="col-start-2 row-start-2 whitespace-nowrap md:col-auto md:row-auto">
+                <span className="col-start-2 row-start-2 whitespace-nowrap text-xs tabular-nums text-[var(--color-text-subtle)] md:col-auto md:row-auto">
                   Até {requestedReturnDay(loan.dueDate).split("-").reverse().join("/")}
                 </span>
                 <span className="col-start-2 row-start-1 justify-self-end md:col-auto md:row-auto">
