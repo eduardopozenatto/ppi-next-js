@@ -174,15 +174,15 @@ export function InventoryManagementTable() {
 
   return (
     <>
-      <div className={cn("overflow-x-auto rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-sm")}>
+      <div className={cn("overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]")}>
         <table className="w-full min-w-[42rem] text-left text-sm">
           <thead className="border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)] text-xs font-semibold uppercase tracking-wide text-[var(--color-text-subtle)]">
             <tr>
               <th className="px-4 py-3">Item</th>
               <th className="px-4 py-3">Categoria</th>
-              <th className="hidden px-4 py-3 sm:table-cell">Total</th>
-              <th className="px-4 py-3">Disponível</th>
-              <th className="px-4 py-3">Emprestados</th>
+              <th className="text-right tabular-nums hidden px-4 py-3 sm:table-cell">Total</th>
+              <th className="text-right tabular-nums px-4 py-3">Disponível</th>
+              <th className="text-right tabular-nums px-4 py-3">Emprestados</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3 text-end">Ações</th>
             </tr>
@@ -201,9 +201,9 @@ export function InventoryManagementTable() {
                   </div>
                 </td>
                 <td className="px-4 py-3 text-[var(--color-text-subtle)]">{item.category}</td>
-                <td className="hidden px-4 py-3 sm:table-cell">{item.quantity}</td>
-                <td className="px-4 py-3">{item.availableQuantity}</td>
-                <td className="px-4 py-3">{item.loanedQuantity}</td>
+                <td className="text-right tabular-nums hidden px-4 py-3 sm:table-cell">{item.quantity}</td>
+                <td className="text-right tabular-nums px-4 py-3">{item.availableQuantity}</td>
+                <td className="text-right tabular-nums px-4 py-3">{item.loanedQuantity}</td>
                 <td className="px-4 py-3">
                   <button
                     type="button"
