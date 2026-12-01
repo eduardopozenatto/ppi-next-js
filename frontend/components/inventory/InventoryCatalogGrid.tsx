@@ -54,7 +54,7 @@ export function InventoryCatalogGrid({
         return (
           <article
             key={key}
-            className="flex flex-col overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-[var(--color-border-strong)] sm:flex-row"
+            className="flex flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] sm:flex-row"
           >
             <div className="flex min-w-0 flex-1 flex-col justify-between gap-3 p-3.5 sm:p-4">
               <div className="flex flex-col gap-2">
@@ -63,11 +63,11 @@ export function InventoryCatalogGrid({
                     className={cn(
                       "rounded-full px-2.5 py-0.5 text-xs font-semibold border transition-all duration-200",
                       available
-                        ? "bg-[var(--color-bg-subtle)] text-[var(--color-success)] border-[var(--color-border-strong)]"
-                        : "bg-[var(--color-bg-subtle)] text-[var(--color-text-subtle)] border-[var(--color-border)] opacity-70"
+                        ? "bg-[var(--color-bg-subtle)] text-[var(--color-text)] border-[var(--color-border-strong)]"
+                        : "bg-[var(--color-bg-subtle)] text-[var(--color-text-subtle)] border-[var(--color-border)]"
                     )}
                   >
-                    {available ? `${item.availableQuantity} disp.` : "Indisponível"}
+                    {available ? `Em estoque: ${item.availableQuantity}` : "Indisponível"}
                   </span>
                   <p className="text-xs font-semibold text-[var(--color-text-subtle)]">{item.category}</p>
                 </div>
@@ -86,7 +86,7 @@ export function InventoryCatalogGrid({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border)]/60 pt-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)]/60 pt-2.5">
                 <button
                   type="button"
                   onClick={() => toggleSingleImage(item.id)}
@@ -118,17 +118,17 @@ export function InventoryCatalogGrid({
                       });
                     }}
                     className={cn(
-                      "rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--color-text)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[var(--color-bg-subtle)] active:scale-[0.97]",
+                      "rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg-subtle)]",
                       !available && "opacity-40 cursor-not-allowed pointer-events-none"
                     )}
                   >
-                    + Carrinho
+                    Adicionar ao carrinho
                   </button>
 
                   <Link
                     href={`/loans/new?item=${encodeURIComponent(item.id)}`}
                     className={cn(
-                      "rounded-xl px-3 py-1.5 text-xs font-semibold text-white transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xs active:scale-[0.97]",
+                      "rounded-xl px-3 py-1.5 text-xs font-semibold text-white transition-colors",
                       available
                         ? "bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)]"
                         : "pointer-events-none bg-neutral-300 dark:bg-neutral-700"
@@ -153,7 +153,7 @@ export function InventoryCatalogGrid({
                   height={300}
                   className={cn(
                     "h-36 w-full sm:h-full transition-all duration-200",
-                    src.endsWith(".svg") ? "object-contain p-6 opacity-70" : "object-cover",
+                    src.endsWith(".svg") ? "object-contain p-6" : "object-cover",
                     src === "/buttonIcons/box.svg" && "theme-icon",
                   )}
                   unoptimized
