@@ -20,7 +20,7 @@ function SidebarUserAvatar({ name, avatarUrl }: { name: string; avatarUrl?: stri
 
   if (!src || imgError) {
     return (
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--color-primary)] font-bold text-white shadow-xs text-sm">
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)]/10 font-semibold text-[var(--color-primary)] text-sm">
         {name?.charAt(0).toUpperCase() || "U"}
       </div>
     );
@@ -33,7 +33,7 @@ function SidebarUserAvatar({ name, avatarUrl }: { name: string; avatarUrl?: stri
       height={40}
       alt={name}
       onError={() => setImgError(true)}
-      className="h-10 w-10 shrink-0 rounded-xl object-cover border border-[var(--color-border)]"
+      className="h-10 w-10 shrink-0 rounded-full object-cover border border-[var(--color-border)]"
     />
   );
 }
@@ -76,16 +76,16 @@ export function AppSidebar() {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-6 pb-4">
-      <div className="flex flex-col gap-1 sm:gap-2">
+    <div className="flex min-h-full flex-col gap-4 pb-2">
+      <div className="flex flex-col gap-0.5">
         {main.map((item) => (
           <SidebarLink key={item.id} item={item} pathname={pathname} badge={getBadge(item.id)} />
         ))}
       </div>
 
       {admin.length > 0 ? (
-        <div className="flex flex-col gap-1 sm:gap-2">
-          <p className="px-2 text-xs font-bold uppercase tracking-wide text-[var(--color-text-subtle)]">
+        <div className="flex flex-col gap-0.5">
+          <p className="px-3 pb-1 text-xs font-semibold text-[var(--color-text-subtle)]">
             Administração
           </p>
           {admin.map((item) => (
@@ -94,9 +94,9 @@ export function AppSidebar() {
         </div>
       ) : null}
 
-      <hr className="mx-auto w-[85%] border-[var(--color-border)]" />
+      <hr className="mx-3 border-[var(--color-border)]" />
 
-      <div className="flex flex-col gap-1 sm:gap-2">
+      <div className="flex flex-col gap-0.5">
         {footer.map((item) => (
           <SidebarLink key={item.id} item={item} pathname={pathname} badge={getBadge(item.id)} />
         ))}
@@ -104,7 +104,7 @@ export function AppSidebar() {
 
       <div className="mt-auto flex flex-col gap-3">
         <ThemeToggle />
-        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)]/60 p-3 sm:mx-1">
+        <div className="border-t border-[var(--color-border)] px-2 pt-3">
           <div className="flex items-center gap-3">
             <SidebarUserAvatar name={user.name} avatarUrl={user.avatarUrl} />
             <div className="min-w-0 flex-1">
@@ -141,10 +141,10 @@ function SidebarLink({
     <Link
       href={item.href}
       className={cn(
-        "flex min-h-10 w-full max-w-full items-center gap-2 rounded-xl px-2 py-1.5 transition-colors sm:px-3",
+        "flex min-h-11 lg:min-h-10 w-full max-w-full items-center gap-3 rounded-md border-l-[3px] px-3 py-2 transition-colors",
         active
-          ? "bg-[var(--color-primary)] text-white shadow-sm"
-          : "text-[var(--color-text)] hover:bg-[var(--color-bg-subtle)] active:bg-azure-200/50"
+          ? "border-[var(--color-primary)] bg-[var(--color-primary)]/10 text-[var(--color-text)]"
+          : "border-transparent text-[var(--color-text)] hover:bg-[var(--color-border)]/55"
       )}
     >
       <Image
@@ -152,12 +152,12 @@ function SidebarLink({
         alt=""
         width={20}
         height={20}
-        className={cn("shrink-0 opacity-80", active ? "brightness-0 invert [.dark_&]:invert-0" : "theme-icon")}
+        className={cn("shrink-0 opacity-80", active ? "theme-icon opacity-100" : "theme-icon")}
         aria-hidden
       />
-      <span className="truncate text-sm font-medium sm:text-[0.9375rem]">{item.label}</span>
+      <span className="truncate text-sm font-medium">{item.label}</span>
       {badge > 0 && (
-        <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--color-danger)] px-1.5 text-[10px] font-bold text-white">
+        <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--color-danger)] px-1.5 text-xs font-semibold text-white [.dark_&]:text-slate-950">
           {badge > 99 ? "99+" : badge}
         </span>
       )}

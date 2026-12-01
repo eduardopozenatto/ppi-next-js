@@ -153,3 +153,26 @@ select option {
   background-color: var(--color-bg);
   color: var(--color-text);
 }
+
+/* Superfícies da área autenticada e contraste da navegação. */
+.lab-shell {
+  --color-bg-subtle: #f5f7f9;
+  --color-text: #203140;
+  --color-text-subtle: #526370;
+  --color-border: #d8dfe4;
+  --color-border-strong: #a4b1bd;
+  color: var(--color-text);
+}
+
+html.dark .lab-shell {
+  --color-bg-subtle: #182231;
+  --color-text: #edf2f7;
+  --color-text-subtle: #b2bfcd;
+  --color-border: #344253;
+  --color-border-strong: #64748b;
+}
+
+.lab-shell :where(a, button):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}

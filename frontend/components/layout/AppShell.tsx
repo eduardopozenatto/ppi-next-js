@@ -38,15 +38,15 @@ export function AppShell({ children }: AppShellProps) {
   }, [enabled, id, addToast]);
 
   return (
-    <div className="min-h-dvh bg-[var(--color-bg)]">
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)]/95 px-4 py-3 backdrop-blur-md supports-[backdrop-filter]:bg-[var(--color-bg-subtle)]/80 lg:hidden">
+    <div className="lab-shell min-h-dvh bg-[var(--color-bg)]">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2 lg:hidden">
         <Slogan compact />
         <div className="flex items-center gap-2">
           <ThemeToggle compact />
           <button
             type="button"
             onClick={() => setOpen(true)}
-            className="rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg)] px-3 py-2 text-sm font-semibold text-[var(--color-text)] shadow-sm transition-colors hover:bg-[var(--color-bg-subtle)]"
+            className="min-h-11 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg)] px-3 py-2 text-sm font-semibold text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg-subtle)]"
             aria-expanded={open}
             aria-controls="app-sidebar"
           >
@@ -55,7 +55,7 @@ export function AppShell({ children }: AppShellProps) {
         </div>
       </header>
 
-      <div className="lg:grid lg:min-h-dvh lg:grid-cols-[minmax(0,17.5rem)_1fr]">
+      <div className="lg:grid lg:min-h-dvh lg:grid-cols-[15.5rem_minmax(0,1fr)]">
         {open ? (
           <button
             type="button"
@@ -68,7 +68,7 @@ export function AppShell({ children }: AppShellProps) {
         <aside
           id="app-sidebar"
           className={cn(
-            "fixed inset-y-0 left-0 z-50 flex w-[min(18rem,88vw)] flex-col border-r border-[var(--color-border)] bg-[var(--color-bg-subtle)] transition-transform duration-200 ease-out lg:sticky lg:top-0 lg:h-dvh lg:max-h-dvh lg:overflow-hidden lg:z-0 lg:w-auto lg:translate-x-0 lg:rounded-r-3xl lg:border-r-0 lg:shadow-none",
+            "fixed inset-y-0 left-0 z-50 flex w-[min(18rem,88vw)] flex-col border-r border-[var(--color-border)] bg-[var(--color-bg-subtle)] transition-transform duration-200 ease-out lg:sticky lg:top-0 lg:h-dvh lg:max-h-dvh lg:overflow-hidden lg:z-0 lg:w-auto lg:translate-x-0 motion-reduce:transition-none",
             open ? "translate-x-0 shadow-2xl shadow-[var(--color-text)]/10" : "-translate-x-full lg:translate-x-0"
           )}
         >
@@ -77,7 +77,7 @@ export function AppShell({ children }: AppShellProps) {
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="rounded-lg p-2 text-lg leading-none text-[var(--color-text)] hover:bg-[var(--color-bg)]"
+              className="size-11 rounded-md p-2 text-lg leading-none text-[var(--color-text)] hover:bg-[var(--color-bg)]"
               aria-label="Fechar"
             >
               ×
@@ -85,12 +85,12 @@ export function AppShell({ children }: AppShellProps) {
           </div>
 
           <div className="hidden lg:block">
-            <Slogan />
+            <Slogan className="px-5! py-5! [&>p]:text-left [&>p]:text-xl" />
           </div>
-          <hr className="mx-auto hidden w-[82%] border-[var(--color-border)] lg:block" />
+          <hr className="mx-4 hidden border-[var(--color-border)] lg:block" />
 
           <nav
-            className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-2 py-4"
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3 py-3"
             onClick={() => setOpen(false)}
           >
             <AppSidebar />
@@ -98,7 +98,7 @@ export function AppShell({ children }: AppShellProps) {
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</main>
+          <main className="mx-auto w-full max-w-[96rem] min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">{children}</main>
         </div>
       </div>
     </div>
