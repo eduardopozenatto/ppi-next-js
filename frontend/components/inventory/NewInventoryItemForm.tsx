@@ -127,57 +127,89 @@ export function NewInventoryItemForm() {
   return (
     <form
       onSubmit={handleSubmit(onSubmit)}
-      className="mx-auto flex max-w-lg flex-col gap-5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-6 shadow-sm"
+      className="flex w-full max-w-2xl flex-col gap-6"
     >
-      <Input label="Nome do item" {...register("name")} />
-      {errors.name ? <p className="-mt-3 text-sm text-[var(--color-danger)]">{errors.name.message}</p> : null}
+      <fieldset className="min-w-0">
+        <legend className="mb-3 text-base font-semibold">Identificação</legend>
+        <div className="grid gap-4">
+          <Input label="Nome do item" {...register("name")} />
+          {errors.name ? <p className="-mt-3 text-sm text-[var(--color-danger)]">{errors.name.message}</p> : null}
 
-      {/* Categoria — select com as categorias cadastradas */}
-      <div>
-        <label htmlFor="category" className="mb-1.5 block text-sm font-medium text-[var(--color-text)]">
-          Categoria
-        </label>
-        <select
-          id="category"
-          {...register("category")}
-          className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5 text-base text-[var(--color-text)] shadow-sm focus-visible:border-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/25"
-        >
-          <option value="">Selecione uma categoria</option>
-          {categories.map((cat) => (
-            <option key={cat.id} value={cat.name}>
-              {cat.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      {errors.category ? (
-        <p className="-mt-3 text-sm text-[var(--color-danger)]">{errors.category.message}</p>
-      ) : null}
+          <div>
+            <label htmlFor="category" className="mb-1.5 block text-sm font-medium text-[var(--color-text)]">
+              Categoria
+            </label>
+            <select
+              id="category"
+              {...register("category")}
+              className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5 text-base text-[var(--color-text)] shadow-sm focus-visible:border-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/25"
+            >
+              <option value="">Selecione uma categoria</option>
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.name}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          {errors.category ? (
+            <p className="-mt-3 text-sm text-[var(--color-danger)]">{errors.category.message}</p>
+          ) : null}
 
-      <div>
-        <label htmlFor="description" className="mb-1.5 block text-sm font-medium text-[var(--color-text)]">
-          Descrição
-        </label>
-        <textarea
-          id="description"
-          rows={3}
-          className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5 text-base text-[var(--color-text)] shadow-sm focus-visible:border-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/25"
-          {...register("description")}
-        />
-      </div>
+          <div>
+            <label htmlFor="description" className="mb-1.5 block text-sm font-medium text-[var(--color-text)]">
+              Descrição (opcional)
+            </label>
+            <textarea
+              id="description"
+              rows={3}
+              className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5 text-base text-[var(--color-text)] shadow-sm focus-visible:border-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/25"
+              {...register("description")}
+            />
+          </div>
+        </div>
+      </fieldset>
 
-      {/* Imagem do item */}
-      <div>
-        <label className="mb-1.5 block text-sm font-medium text-[var(--color-text)]">
-          Imagem do item
-        </label>
+      <fieldset className="min-w-0">
+        <legend className="mb-3 text-base font-semibold">Quantidades</legend>
+        <p id="quantity-help" className="mb-3 text-sm text-[var(--color-text-subtle)]">Inclua no total todas as unidades do item. Em disponíveis, informe quantas podem ser emprestadas agora.</p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1">
+            <Input
+              label="Quantidade total"
+              aria-describedby="quantity-help"
+              type="number"
+              min={0}
+              {...register("totalQuantity", { valueAsNumber: true })}
+            />
+            {errors.totalQuantity ? (
+              <p className="text-sm text-[var(--color-danger)]">{errors.totalQuantity.message}</p>
+            ) : null}
+          </div>
+          <div className="space-y-1">
+            <Input
+              label="Unidades disponíveis"
+              aria-describedby="quantity-help"
+              type="number"
+              min={0}
+              {...register("availableQuantity", { valueAsNumber: true })}
+            />
+            {errors.availableQuantity ? (
+              <p className="text-sm text-[var(--color-danger)]">{errors.availableQuantity.message}</p>
+            ) : null}
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset className="min-w-0">
+        <legend className="mb-3 text-base font-semibold">Foto (opcional)</legend>
         <div className="flex flex-col gap-3">
           {imagePreview ? (
             <div className="relative flex items-center gap-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-subtle)] p-3">
               <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-lg bg-white">
                 <Image
                   src={imagePreview}
-                  alt="Preview do item"
+                  alt="Prévia da foto selecionada"
                   fill
                   className="object-contain p-1"
                   sizes="96px"
@@ -200,7 +232,7 @@ export function NewInventoryItemForm() {
               onClick={() => fileInputRef.current?.click()}
               className="flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-4 py-6 text-sm text-[var(--color-text-subtle)] transition-colors hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] font-medium"
             >
-              <span>Clique para selecionar uma imagem</span>
+              <span>Selecionar foto</span>
               <span className="text-xs">PNG, JPG ou WEBP — máx. 5 MB</span>
             </button>
           )}
@@ -213,34 +245,14 @@ export function NewInventoryItemForm() {
             aria-label="Selecionar imagem do item"
           />
         </div>
-      </div>
+      </fieldset>
 
-      <Input
-        label="Quantidade total"
-        type="number"
-        min={0}
-        {...register("totalQuantity", { valueAsNumber: true })}
-      />
-      {errors.totalQuantity ? (
-        <p className="-mt-3 text-sm text-[var(--color-danger)]">{errors.totalQuantity.message}</p>
-      ) : null}
-
-      <Input
-        label="Disponível"
-        type="number"
-        min={0}
-        {...register("availableQuantity", { valueAsNumber: true })}
-      />
-      {errors.availableQuantity ? (
-        <p className="-mt-3 text-sm text-[var(--color-danger)]">{errors.availableQuantity.message}</p>
-      ) : null}
-
-      <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
+      <div className="flex flex-col gap-3 border-t border-[var(--color-border)] pt-4 sm:flex-row sm:justify-end">
         <Button type="button" variant="secondary" onClick={() => router.back()}>
           Cancelar
         </Button>
         <Button type="submit" variant="primary" disabled={isSubmitting}>
-          {isSubmitting ? "Salvando..." : "Guardar item"}
+          {isSubmitting ? "Salvando..." : "Cadastrar item"}
         </Button>
       </div>
     </form>
