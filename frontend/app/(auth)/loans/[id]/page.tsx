@@ -61,7 +61,7 @@ export default function LoanDetailPage({ params }: LoanDetailPageProps) {
         }
       />
 
-      <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-5 shadow-sm sm:p-8">
+      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-6">
         <div className="flex flex-wrap items-center gap-3">
           <LoanStatusBadge status={loan.status} />
           <span className="text-sm text-[var(--color-text-subtle)]">ID {loan.id}</span>
