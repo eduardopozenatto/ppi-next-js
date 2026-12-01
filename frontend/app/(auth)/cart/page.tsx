@@ -60,10 +60,10 @@ export default function CartPage() {
   if (submitted) {
     return (
       <div>
-        <PageHeader title="Carrinho" description="Itens selecionados antes de confirmar o pedido de empréstimo." />
+        <PageHeader title="Carrinho" />
         <EmptyState
           title="Empréstimo criado com sucesso!"
-          description="Seu empréstimo foi enviado ao professor responsável. Aguarde até que seja analisado."
+          description="Você pode acompanhar a análise em Meus empréstimos."
           action={
             <Link
               href="/items"
@@ -79,7 +79,7 @@ export default function CartPage() {
 
   return (
     <div>
-      <PageHeader title="Carrinho" description="Itens selecionados antes de confirmar o pedido de empréstimo." />
+      <PageHeader title="Carrinho" />
 
       {lines.length === 0 ? (
         <EmptyState
@@ -97,14 +97,11 @@ export default function CartPage() {
       ) : (
         <div className="flex flex-col gap-6 lg:flex-row">
           {/* Items List */}
-          <div className="min-w-0 flex-1">
-            <ul className="divide-y divide-[var(--color-border)] rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)]">
+          <div className="col-span-2 min-w-0 flex-1">
+            <ul className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
               {lines.map((line) => (
-                <li key={line.id} className="flex items-center gap-4 p-4 sm:p-5">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--color-bg-subtle)] text-xs font-bold text-[var(--color-text-subtle)]">
-                    ITEM
-                  </div>
-                  <div className="min-w-0 flex-1">
+                <li key={line.id} className="grid grid-cols-[1fr_auto] items-center gap-3 p-4 sm:flex">
+                  <div className="col-span-2 min-w-0 flex-1">
                     <p className="font-medium text-[var(--color-text)]">{line.name}</p>
                     <p className="text-xs text-[var(--color-text-subtle)]">{line.category}</p>
                     <p className="text-xs text-[var(--color-text-subtle)]">
@@ -118,7 +115,7 @@ export default function CartPage() {
                       type="button"
                       onClick={() => updateQty(line.id, -1)}
                       disabled={line.quantity <= 1}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] text-sm font-bold text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
+                      className="flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--color-border)] text-sm font-bold text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
                       aria-label="Diminuir quantidade"
                     >
                       −
@@ -130,7 +127,7 @@ export default function CartPage() {
                       type="button"
                       onClick={() => updateQty(line.id, 1)}
                       disabled={line.quantity >= line.availableQuantity}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] text-sm font-bold text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
+                      className="flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--color-border)] text-sm font-bold text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
                       aria-label="Aumentar quantidade"
                     >
                       +
@@ -153,8 +150,8 @@ export default function CartPage() {
 
           {/* Summary Panel */}
           <div className="w-full lg:w-80">
-            <div className="sticky top-6 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-5 shadow-sm">
-              <h3 className="font-semibold text-[var(--color-text)]">Resumo</h3>
+            <div className="lg:sticky lg:top-6 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-5">
+              <h3 className="font-semibold text-[var(--color-text)]">Resumo do pedido</h3>
               <dl className="mt-4 space-y-3 text-sm">
                 <div className="flex justify-between">
                   <dt className="text-[var(--color-text-subtle)]">Itens distintos</dt>
@@ -166,7 +163,7 @@ export default function CartPage() {
                 </div>
               </dl>
               <Button type="button" className="mt-6 w-full" onClick={() => setShowModal(true)}>
-                Solicitar empréstimo
+                Revisar pedido
               </Button>
             </div>
           </div>
@@ -177,7 +174,7 @@ export default function CartPage() {
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => { if (!sending) setShowModal(false); }}>
           <div
-            className="w-full max-w-lg rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl"
+            className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-lg bg-[var(--color-bg)] p-6 shadow-xl"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"

@@ -116,7 +116,7 @@ export function NewLoanForm() {
   return (
     <form noValidate
       onSubmit={handleSubmit(onSubmit)}
-      className="mx-auto flex max-w-lg flex-col gap-5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-6 shadow-sm"
+      className="flex w-full max-w-2xl flex-col gap-5"
     >
       <div>
         <label htmlFor="itemId" className="mb-1.5 block text-sm font-medium text-[var(--color-text)]">
@@ -139,7 +139,7 @@ export function NewLoanForm() {
               <option value="">{inventoryLoading ? "Carregando itens…" : "Selecione…"}</option>
               {!inventoryLoading && inventory?.options.map((item) => (
                 <option key={item.id} value={item.id} disabled={item.availableQuantity < 1}>
-                  {item.name} ({item.availableQuantity} disp.)
+                  {item.name} (em estoque: {item.availableQuantity})
                 </option>
               ))}
             </select>
@@ -200,7 +200,7 @@ export function NewLoanForm() {
           Cancelar
         </Button>
         <Button type="submit" variant="primary" disabled={inventoryLoading || isSubmitting}>
-          {isSubmitting ? "Enviando..." : "Submeter pedido"}
+          {isSubmitting ? "Enviando..." : "Enviar pedido"}
         </Button>
       </div>
     </form>
