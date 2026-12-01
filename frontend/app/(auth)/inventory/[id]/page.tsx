@@ -87,7 +87,7 @@ export default function InventoryDetailPage({ params }: InventoryDetailPageProps
       />
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,25rem)_1fr] lg:items-start">
-        <div className="relative flex items-center justify-center aspect-square w-full max-w-md justify-self-center overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-subtle)] lg:max-w-none">
+        <div className="relative flex items-center justify-center aspect-square w-full max-w-md justify-self-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-subtle)] lg:max-w-none">
           <Image
             src={src}
             alt={item.name}
@@ -101,7 +101,7 @@ export default function InventoryDetailPage({ params }: InventoryDetailPageProps
             onError={() => setImgError(true)}
           />
         </div>
-        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-6 shadow-sm">
+        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-6">
           <h2 className="text-sm font-semibold text-[var(--color-text)]">Descrição</h2>
           <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-subtle)]">
             {item.description}
@@ -136,7 +136,7 @@ export default function InventoryDetailPage({ params }: InventoryDetailPageProps
                   type="button"
                   onClick={() => setSelectedQty((q) => Math.max(1, q - 1))}
                   disabled={selectedQty <= 1 || item.availableQuantity <= 0}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-bg)] text-base font-bold text-[var(--color-text)] shadow-xs transition-colors hover:bg-[var(--color-bg-subtle)] disabled:opacity-40"
+                  className="flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--color-bg)] text-base font-bold text-[var(--color-text)] shadow-xs transition-colors hover:bg-[var(--color-bg-subtle)] disabled:opacity-40"
                   aria-label="Diminuir quantidade"
                 >
                   −
@@ -148,7 +148,7 @@ export default function InventoryDetailPage({ params }: InventoryDetailPageProps
                   type="button"
                   onClick={() => setSelectedQty((q) => Math.min(item.availableQuantity, q + 1))}
                   disabled={selectedQty >= item.availableQuantity}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-bg)] text-base font-bold text-[var(--color-text)] shadow-xs transition-colors hover:bg-[var(--color-bg-subtle)] disabled:opacity-40"
+                  className="flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--color-bg)] text-base font-bold text-[var(--color-text)] shadow-xs transition-colors hover:bg-[var(--color-bg-subtle)] disabled:opacity-40"
                   aria-label="Aumentar quantidade"
                 >
                   +
@@ -189,7 +189,7 @@ export default function InventoryDetailPage({ params }: InventoryDetailPageProps
                     : "pointer-events-none bg-neutral-300 dark:bg-neutral-700"
                 )}
               >
-                Solicitar Agora
+                Solicitar agora
               </Link>
             </div>
           </div>
