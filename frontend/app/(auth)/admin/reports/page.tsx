@@ -94,59 +94,21 @@ export default function AdminReportsPage() {
     <div>
       <PageHeader
         title="Relatórios"
-        description="Indicadores e métricas para gestão do laboratório."
         actions={
           <Button type="button" variant="secondary" onClick={handleExport} disabled={exporting}>
-            {exporting ? "Exportando..." : "Exportar"}
+            {exporting ? "Exportando..." : tab === "estoque" ? "Exportar estoque (.xlsx)" : "Exportar empréstimos (.xlsx)"}
           </Button>
         }
       />
 
-      {/* KPI Cards */}
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-[var(--color-border-strong)]">
-          <p className="text-sm font-medium text-[var(--color-text-subtle)]">Total de itens</p>
-          <p className="mt-1.5 text-3xl font-bold text-[var(--color-text)]">
-            {loading ? "..." : invReport?.summary.totalItems ?? 0}
-          </p>
-          <p className="mt-1.5 text-xs font-semibold text-[var(--color-primary)]">
-            {loading ? "..." : invReport?.summary.availableQuantity ?? 0} disponíveis
-          </p>
-        </div>
-        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-[var(--color-border-strong)]">
-          <p className="text-sm font-medium text-[var(--color-text-subtle)]">Empréstimos</p>
-          <p className="mt-1.5 text-3xl font-bold text-[var(--color-text)]">
-            {loading ? "..." : loansReport?.summary.totalLoans ?? 0}
-          </p>
-          <p className="mt-1.5 text-xs font-semibold text-[var(--color-success)]">
-            {loading ? "..." : loansReport?.summary.activeLoans ?? 0} ativos
-          </p>
-        </div>
-        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-[var(--color-border-strong)]">
-          <p className="text-sm font-medium text-[var(--color-text-subtle)]">Atrasados</p>
-          <p className="mt-1.5 text-3xl font-bold text-[var(--color-text)]">
-            {loading ? "..." : loansReport?.summary.overdueLoans ?? 0}
-          </p>
-          <p className="mt-1.5 text-xs font-semibold text-[var(--color-danger)]">Requerem atenção</p>
-        </div>
-        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-[var(--color-border-strong)]">
-          <p className="text-sm font-medium text-[var(--color-text-subtle)]">Usuários</p>
-          <p className="mt-1.5 text-3xl font-bold text-[var(--color-text)]">
-            {loading ? "..." : invReport?.summary.totalUsers ?? 0}
-          </p>
-          <p className="mt-1.5 text-xs font-semibold text-[var(--color-warning)]">
-            {loading ? "..." : invReport?.summary.activeUsers ?? 0} ativos
-          </p>
-        </div>
-      </div>
-
       {/* Period Filter */}
-      <div className="mb-4 flex items-center gap-3">
-        <span className="text-sm text-[var(--color-text-subtle)]">Período:</span>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <label htmlFor="report-period" className="text-sm font-medium">Período dos indicadores de empréstimo</label>
         <select
+          id="report-period"
           value={period}
           onChange={(e) => setPeriod(e.target.value as Period)}
-          className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-1.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
+          className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus-visible:outline-2"
         >
           <option value="7">Últimos 7 dias</option>
           <option value="30">Últimos 30 dias</option>
@@ -155,15 +117,53 @@ export default function AdminReportsPage() {
         </select>
       </div>
 
+      {/* KPI Cards */}
+      <div className="mb-6 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-border)] lg:grid-cols-4">
+        <div className="bg-[var(--color-bg)] px-4 py-3">
+          <p className="text-sm font-medium text-[var(--color-text-subtle)]">Total de itens</p>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--color-text)]">
+            {loading ? "..." : invReport?.summary.totalItems ?? 0}
+          </p>
+          <p className="mt-1.5 text-xs font-semibold text-[var(--color-primary)]">
+            {loading ? "..." : invReport?.summary.availableQuantity ?? 0} unidades disponíveis
+          </p>
+        </div>
+        <div className="bg-[var(--color-bg)] px-4 py-3">
+          <p className="text-sm font-medium text-[var(--color-text-subtle)]">Empréstimos</p>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--color-text)]">
+            {loading ? "..." : loansReport?.summary.totalLoans ?? 0}
+          </p>
+          <p className="mt-1.5 text-xs text-[var(--color-text-subtle)]">
+            {loading ? "..." : loansReport?.summary.activeLoans ?? 0} ativos
+          </p>
+        </div>
+        <div className="bg-[var(--color-bg)] px-4 py-3">
+          <p className="text-sm font-medium text-[var(--color-text-subtle)]">Atrasados</p>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--color-text)]">
+            {loading ? "..." : loansReport?.summary.overdueLoans ?? 0}
+          </p>
+          <p className="mt-1.5 text-xs font-semibold text-[var(--color-danger)]">Com devolução em atraso</p>
+        </div>
+        <div className="bg-[var(--color-bg)] px-4 py-3">
+          <p className="text-sm font-medium text-[var(--color-text-subtle)]">Usuários</p>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--color-text)]">
+            {loading ? "..." : invReport?.summary.totalUsers ?? 0}
+          </p>
+          <p className="mt-1.5 text-xs text-[var(--color-text-subtle)]">
+            {loading ? "..." : invReport?.summary.activeUsers ?? 0} ativos
+          </p>
+        </div>
+      </div>
+
       {/* Tabs */}
-      <div className="mb-6 flex gap-1 rounded-xl bg-[var(--color-bg-subtle)] p-1">
-        <button type="button" onClick={() => setTab("estoque")}
-          className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${tab === "estoque" ? "bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm" : "text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"}`}
+      <div className="mb-4 flex border-b border-[var(--color-border)]">
+        <button type="button" aria-pressed={tab === "estoque"} onClick={() => setTab("estoque")}
+          className={`min-h-11 border-b-2 px-4 py-2 text-sm font-semibold transition-colors ${tab === "estoque" ? "border-[var(--color-primary)] text-[var(--color-text)]" : "border-transparent text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"}`}
         >
           Estoque
         </button>
-        <button type="button" onClick={() => setTab("emprestimos")}
-          className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${tab === "emprestimos" ? "bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm" : "text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"}`}
+        <button type="button" aria-pressed={tab === "emprestimos"} onClick={() => setTab("emprestimos")}
+          className={`min-h-11 border-b-2 px-4 py-2 text-sm font-semibold transition-colors ${tab === "emprestimos" ? "border-[var(--color-primary)] text-[var(--color-text)]" : "border-transparent text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"}`}
         >
           Empréstimos
         </button>
@@ -171,24 +171,24 @@ export default function AdminReportsPage() {
 
       {/* Estoque Tab */}
       {tab === "estoque" && (
-        <div className="space-y-6">
+        <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
           {/* Items by category */}
-          <div className="overflow-x-auto rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-sm">
-            <h3 className="border-b border-[var(--color-border)] px-5 py-3 font-semibold text-[var(--color-text)]">Itens por categoria</h3>
+          <div className="min-w-0 overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
+            <h2 className="border-b border-[var(--color-border)] px-3 py-2.5 sm:px-4 font-semibold text-[var(--color-text)]">Itens por categoria</h2>
             <table className="w-full text-left text-sm">
-              <thead className="bg-[var(--color-bg-subtle)] text-xs font-semibold uppercase text-[var(--color-text-subtle)]">
+              <thead className="bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)]">
                 <tr>
-                  <th className="px-5 py-3">Categoria</th>
-                  <th className="px-5 py-3">Total (unidades)</th>
-                  <th className="px-5 py-3">Disponível</th>
+                  <th className="px-3 py-2.5 sm:px-4">Categoria</th>
+                  <th className="px-3 py-2.5 sm:px-4 text-right">Total (unidades)</th>
+                  <th className="px-3 py-2.5 sm:px-4 text-right">Disponível</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--color-border)]">
                 {invReport?.itemsByCategory.map((row) => (
                   <tr key={row.categoryName} className="hover:bg-[var(--color-bg-subtle)]/50">
-                    <td className="px-5 py-3 font-medium text-[var(--color-text)]">{row.categoryName}</td>
-                    <td className="px-5 py-3 text-[var(--color-text-subtle)]">{row.totalQuantity}</td>
-                    <td className="px-5 py-3 text-[var(--color-text-subtle)]">{row.availableQuantity}</td>
+                    <td className="px-3 py-2.5 sm:px-4 font-medium text-[var(--color-text)]">{row.categoryName}</td>
+                    <td className="px-3 py-2.5 sm:px-4 text-right tabular-nums text-[var(--color-text-subtle)]">{row.totalQuantity}</td>
+                    <td className="px-3 py-2.5 sm:px-4 text-right tabular-nums text-[var(--color-text-subtle)]">{row.availableQuantity}</td>
                   </tr>
                 ))}
                 {!invReport?.itemsByCategory.length && !loading && (
@@ -201,20 +201,20 @@ export default function AdminReportsPage() {
           </div>
 
           {/* Most borrowed */}
-          <div className="overflow-x-auto rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-sm">
-            <h3 className="border-b border-[var(--color-border)] px-5 py-3 font-semibold text-[var(--color-text)]">Itens mais emprestados</h3>
+          <div className="min-w-0 overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
+            <h2 className="border-b border-[var(--color-border)] px-3 py-2.5 sm:px-4 font-semibold text-[var(--color-text)]">Itens mais emprestados · histórico</h2>
             <table className="w-full text-left text-sm">
-              <thead className="bg-[var(--color-bg-subtle)] text-xs font-semibold uppercase text-[var(--color-text-subtle)]">
+              <thead className="bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)]">
                 <tr>
-                  <th className="px-5 py-3">Item</th>
-                  <th className="px-5 py-3">Quantidade total emprestada</th>
+                  <th className="px-3 py-2.5 sm:px-4">Item</th>
+                  <th className="px-3 py-2.5 sm:px-4 text-right">Quantidade total emprestada</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--color-border)]">
                 {invReport?.mostBorrowed.map((row) => (
                   <tr key={row.itemName} className="hover:bg-[var(--color-bg-subtle)]/50">
-                    <td className="px-5 py-3 font-medium text-[var(--color-text)]">{row.itemName}</td>
-                    <td className="px-5 py-3 text-[var(--color-text-subtle)]">{row.borrowedQuantity}×</td>
+                    <td className="px-3 py-2.5 sm:px-4 font-medium text-[var(--color-text)]">{row.itemName}</td>
+                    <td className="px-3 py-2.5 sm:px-4 text-right tabular-nums text-[var(--color-text-subtle)]">{row.borrowedQuantity}</td>
                   </tr>
                 ))}
                 {!invReport?.mostBorrowed.length && !loading && (
@@ -230,27 +230,28 @@ export default function AdminReportsPage() {
 
       {/* Empréstimos Tab */}
       {tab === "emprestimos" && (
-        <div className="overflow-x-auto rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-sm">
+        <div className="min-w-0 overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
           <table className="w-full min-w-[40rem] text-left text-sm">
-            <thead className="bg-[var(--color-bg-subtle)] text-xs font-semibold uppercase text-[var(--color-text-subtle)]">
+            <caption className="border-b border-[var(--color-border)] px-4 py-3 text-left font-semibold">Listagem de empréstimos · sem filtro de período</caption>
+            <thead className="bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)]">
               <tr>
-                <th className="px-5 py-3">Item</th>
-                <th className="px-5 py-3">Usuário</th>
-                <th className="px-5 py-3">Data</th>
-                <th className="px-5 py-3">Devolução</th>
-                <th className="px-5 py-3">Status</th>
+                <th className="px-3 py-2.5 sm:px-4">Item</th>
+                <th className="px-3 py-2.5 sm:px-4">Usuário</th>
+                <th className="px-3 py-2.5 sm:px-4">Data</th>
+                <th className="px-3 py-2.5 sm:px-4">Devolução</th>
+                <th className="px-3 py-2.5 sm:px-4">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--color-border)]">
               {loansTable.map((loan) => (
                 <tr key={loan.id} className="hover:bg-[var(--color-bg-subtle)]/50">
-                  <td className="px-5 py-3 font-medium text-[var(--color-text)]">{loan.items.map((i) => i.inventoryItemName).join(", ")}</td>
-                  <td className="px-5 py-3 text-[var(--color-text-subtle)]">{loan.borrowerName}</td>
-                  <td className="px-5 py-3 text-[var(--color-text-subtle)]">{formatDate(loan.loanDate)}</td>
-                  <td className="px-5 py-3 text-[var(--color-text-subtle)]">
+                  <td className="px-3 py-2.5 sm:px-4 font-medium text-[var(--color-text)]">{loan.items.map((i) => i.inventoryItemName).join(", ")}</td>
+                  <td className="px-3 py-2.5 sm:px-4 text-[var(--color-text-subtle)]">{loan.borrowerName}</td>
+                  <td className="px-3 py-2.5 sm:px-4 text-[var(--color-text-subtle)]">{formatDate(loan.loanDate)}</td>
+                  <td className="px-3 py-2.5 sm:px-4 text-[var(--color-text-subtle)]">
                     {loan.returnedDate ? formatDate(loan.returnedDate) : loan.status === "pending" || loan.status === "cancelled" ? "Não atribuído" : formatDate(loan.dueDate)}
                   </td>
-                  <td className="px-5 py-3"><LoanStatusBadge status={loan.status} /></td>
+                  <td className="px-3 py-2.5 sm:px-4"><LoanStatusBadge status={loan.status} /></td>
                 </tr>
               ))}
               {!loansTable.length && !loading && (
