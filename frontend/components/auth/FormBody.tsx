@@ -68,9 +68,10 @@ export function AuthFormBody() {
       <form onSubmit={handleSubmit} className="flex w-full flex-col gap-6">
         <AuthTabsHeader />
 
-        <div className="flex rounded-xl bg-[var(--color-bg-subtle)] p-1" role="tablist">
+        <div className="flex rounded-xl bg-[var(--color-bg-subtle)] p-1" role="group" aria-label="Tipo de acesso">
           <button
             type="button"
+            aria-pressed={tipo === "S"}
             onClick={() => setTipo("S")}
             className={cn(
               "flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors sm:text-sm",
@@ -83,6 +84,7 @@ export function AuthFormBody() {
           </button>
           <button
             type="button"
+            aria-pressed={tipo === "L"}
             onClick={() => setTipo("L")}
             className={cn(
               "flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors sm:text-sm",
@@ -95,6 +97,7 @@ export function AuthFormBody() {
           </button>
           <button
             type="button"
+            aria-pressed={tipo === "local"}
             onClick={() => setTipo("local")}
             className={cn(
               "flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors sm:text-sm",
@@ -110,13 +113,14 @@ export function AuthFormBody() {
         <section className="flex w-full flex-col gap-4">
           <Input
             type="text"
+            label={tipo === "local" ? "Identificação da conta" : "CPF"}
             placeholder={inputPlaceholder}
             value={displayedIdentifier}
             onChange={(e) => updateIdentifier(e.target.value)}
           />
           <Input
             type="password"
-            placeholder="Senha"
+            label="Senha" autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
