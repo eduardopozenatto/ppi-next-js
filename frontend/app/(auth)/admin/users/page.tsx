@@ -255,8 +255,8 @@ function AdminUsersContent() {
       {/* Create/Edit Modal */}
       {formModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setFormModal(null)}>
-          <div className="w-full max-w-lg rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h2 className="text-lg font-semibold text-[var(--color-text)]">{formModal.mode === "create" ? "Novo Usuário" : "Editar Usuário"}</h2>
+          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-lg bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} aria-labelledby="user-edit-title" role="dialog" aria-modal="true">
+            <h2 id="user-edit-title" className="text-lg font-semibold text-[var(--color-text)]">{formModal.mode === "create" ? "Novo Usuário" : "Editar Usuário"}</h2>
             <div className="mt-4 space-y-4">
               <div>
                 <label htmlFor="user-name" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Nome Completo *</label>
@@ -295,9 +295,9 @@ function AdminUsersContent() {
       {/* Modal de Senha Provisória Gerada */}
       {createdTempPasswordModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-fade-in" onClick={() => setCreatedTempPasswordModal(null)}>
-          <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl space-y-4 animate-slide-up" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+          <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl space-y-4 animate-slide-up" onClick={(e) => e.stopPropagation()} aria-labelledby="user-created-title" role="dialog" aria-modal="true">
             <div>
-              <h2 className="text-lg font-bold text-[var(--color-text)]">Usuário Cadastrado com Sucesso!</h2>
+              <h2 id="user-created-title" className="text-lg font-bold text-[var(--color-text)]">Usuário Cadastrado com Sucesso!</h2>
               <p className="mt-1 text-xs text-[var(--color-text-subtle)]">{createdTempPasswordModal.name} ({createdTempPasswordModal.email})</p>
             </div>
 
@@ -336,8 +336,8 @@ function AdminUsersContent() {
       {/* Delete Modal */}
       {deleteModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setDeleteModal(null)}>
-          <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h2 className="text-lg font-semibold text-[var(--color-text)]">
+          <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} aria-labelledby="user-delete-title" role="dialog" aria-modal="true">
+            <h2 id="user-delete-title" className="text-lg font-semibold text-[var(--color-text)]">
               Confirmar Exclusão Permanente
             </h2>
             <p className="mt-2 text-sm text-[var(--color-text-subtle)]">
