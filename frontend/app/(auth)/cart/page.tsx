@@ -198,7 +198,7 @@ export default function CartPage() {
                 Mensagem para o laboratorista *
               </label>
               <textarea
-                id="cart-message"
+                id="cart-message" aria-invalid={messageError} aria-describedby={messageError ? "cart-message-error" : undefined}
                 rows={3}
                 placeholder="Explique o motivo do empréstimo e sugira uma data de devolução desejada..."
                 value={message}
@@ -213,7 +213,7 @@ export default function CartPage() {
                 }`}
               />
               {messageError && (
-                <p className="mt-1 text-xs text-[var(--color-danger)]">Preencha os campos com *</p>
+                <p id="cart-message-error" className="mt-1 text-xs text-[var(--color-danger)]">Informe o motivo do empréstimo.</p>
               )}
             </div>
 
