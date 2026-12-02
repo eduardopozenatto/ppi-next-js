@@ -127,7 +127,7 @@ export function NewInventoryItemForm() {
   return (
     <form
       onSubmit={handleSubmit(onSubmit)}
-      className="flex w-full max-w-2xl flex-col gap-6"
+      className="flex w-full flex-col gap-6"
     >
       <fieldset className="min-w-0">
         <legend className="mb-3 text-base font-semibold">Identificação</legend>
