@@ -169,7 +169,7 @@ function ApprovalsQueue() {
 
       <form role="search" aria-label="Buscar empréstimos por solicitante" className="mb-3 flex flex-wrap items-end gap-2"
         onSubmit={event => { event.preventDefault(); applySearch(term); }}>
-        <div className="w-full sm:flex-1">
+        <div className="w-full">
           <Input label="Solicitante" type="search" placeholder="Nome, e-mail ou CPF" value={term} maxLength={254} onChange={event => setTerm(event.target.value)} />
         </div>
         <Button type="submit">Buscar</Button>

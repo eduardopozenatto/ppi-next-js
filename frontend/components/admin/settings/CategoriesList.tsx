@@ -115,8 +115,8 @@ export function CategoriesList() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="w-full sm:max-w-sm">
+      <div className="flex flex-col gap-4 sm:items-start">
+        <div className="w-full">
           <Input label="Buscar categoria por nome" type="search" placeholder="Buscar categoria por nome..."
             value={search}
             onChange={(e) => setSearch(e.target.value)} />

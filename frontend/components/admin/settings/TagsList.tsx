@@ -184,8 +184,8 @@ export function TagsList() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="w-full sm:max-w-sm">
+      <div className="flex flex-col gap-4 sm:items-start">
+        <div className="w-full">
           <Input label="Buscar tag" type="search" placeholder="Buscar tag por nome..."
           value={search}
           onChange={(e) => setSearch(e.target.value)} />

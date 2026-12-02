@@ -92,14 +92,7 @@ export default function AdminReportsPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Relatórios"
-        actions={
-          <Button type="button" variant="secondary" onClick={handleExport} disabled={exporting}>
-            {exporting ? "Exportando..." : tab === "estoque" ? "Exportar estoque (.xlsx)" : "Exportar empréstimos (.xlsx)"}
-          </Button>
-        }
-      />
+      <PageHeader title="Relatórios" />
 
       {/* Period Filter */}
       <div className="mb-3 flex flex-wrap items-center gap-3">
@@ -167,6 +160,12 @@ export default function AdminReportsPage() {
         >
           Empréstimos
         </button>
+      </div>
+
+      <div className="mb-3 flex sm:justify-end">
+        <Button type="button" variant="secondary" onClick={handleExport} disabled={exporting}>
+          {exporting ? "Exportando..." : tab === "estoque" ? "Exportar estoque (.xlsx)" : "Exportar empréstimos (.xlsx)"}
+        </Button>
       </div>
 
       {/* Estoque Tab */}

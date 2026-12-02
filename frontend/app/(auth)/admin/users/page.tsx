@@ -176,12 +176,11 @@ function AdminUsersContent() {
       <PageHeader
         title="Usuários"
         description="Gerencie as contas com acesso ao LabControl."
-        actions={<Button type="button" onClick={() => setFormModal({ mode: "create", user: { ...EMPTY_USER } })}>Novo usuário</Button>}
       />
 
       {/* Search & Filter */}
-      <div role="search" aria-label="Busca de usuários" className="mb-5 grid gap-3 border-b border-[var(--color-border)] pb-4 sm:grid-cols-[minmax(0,1fr)_minmax(11rem,16rem)]">
-        <div className="min-w-0">
+      <div role="search" aria-label="Busca de usuários" className="mb-5 grid gap-3 border-b border-[var(--color-border)] pb-4 sm:grid-cols-[minmax(0,16rem)_1fr] sm:items-end">
+        <div className="min-w-0 sm:col-span-2">
           <Input label="Usuário" type="search" placeholder="Nome, e-mail ou matrícula" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
         <label className="flex flex-col gap-1.5 text-sm font-medium">
@@ -192,6 +191,7 @@ function AdminUsersContent() {
             {tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         </label>
+        <Button className="sm:justify-self-end" onClick={() => setFormModal({ mode: "create", user: { ...EMPTY_USER } })}>Novo usuário</Button>
       </div>
 
       {/* Table */}
