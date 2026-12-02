@@ -14,11 +14,57 @@ export default function LandingPage() {
       </header>
 
       <main className="flex-1">
-        <section className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:py-20">
-          <h1 className="max-w-2xl text-3xl font-semibold tracking-tight sm:text-4xl">Estoque e empréstimos do Laboratório de Hardware</h1>
-          <p className="mt-4 max-w-xl text-[var(--color-text-subtle)]">Consulte os equipamentos disponíveis, solicite material e acompanhe o prazo de devolução.</p>
-          <Link href="/login" className="mt-6 inline-flex min-h-11 items-center rounded-md bg-[var(--color-text)] px-5 font-semibold text-[var(--color-bg)]">Entrar no LabControl</Link>
-          <p className="mt-4 max-w-xl text-sm text-[var(--color-text-subtle)]">Para o acesso institucional, use seu CPF e a senha do SIGAA ou LDAP.</p>
+        <section className="border-b border-[var(--color-border)] bg-gradient-to-b from-[var(--color-bg-subtle)] to-[var(--color-bg)] px-4 py-16 sm:px-6 sm:py-24">
+          <div className="mx-auto max-w-6xl text-center">
+            <h1 className="text-balance text-4xl font-bold tracking-tight text-[var(--color-text)] sm:text-5xl lg:text-6xl">
+              O laboratório organizado,{" "}
+              <span className="text-[var(--color-primary)]">do estoque ao empréstimo</span>
+            </h1>
+            <p className="mx-auto mt-6 max-w-2xl text-pretty text-lg text-[var(--color-text-subtle)] sm:text-xl">
+              Controle de materiais, pedidos de alunos e aprovações de empréstimo em uma interface pensada para ambientes acadêmicos.
+            </p>
+            <div className="mt-10 flex flex-col items-center justify-center gap-3">
+              <Link
+                href="/login"
+                className="w-full rounded-xl bg-azure-700 hover:bg-azure-800 px-10 py-4 text-center text-base font-semibold text-white shadow-lg shadow-azure-500/20 transition-transform active:scale-[0.99] sm:w-auto sm:min-w-[14rem]"
+              >
+                Acessar o LabControl
+              </Link>
+              <p className="mt-2 text-xs text-[var(--color-text-subtle)] sm:text-sm">
+                Login direto com CPF e senha institucional (SIGAA / LDAP). Complete seu perfil no primeiro acesso.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20">
+          <h2 className="text-center text-2xl font-bold text-[var(--color-text)] sm:text-3xl">
+            Funcionalidades principais
+          </h2>
+          <ul className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {[
+              {
+                title: "Catálogo e pedidos",
+                body: "Alunos pesquisam itens, veem disponibilidade e iniciam pedidos de empréstimo.",
+              },
+              {
+                title: "Gestão de estoque",
+                body: "Quantidades totais, disponíveis e emprestadas, com fichas detalhadas por item.",
+              },
+              {
+                title: "Painel do laboratório",
+                body: "Aprovações, usuários, relatórios e configurações para quem administra o laboratório.",
+              },
+            ].map((card) => (
+              <li
+                key={card.title}
+                className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-6 shadow-sm transition-shadow hover:shadow-md"
+              >
+                <h3 className="text-lg font-semibold text-[var(--color-text)]">{card.title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-subtle)]">{card.body}</p>
+              </li>
+            ))}
+          </ul>
         </section>
       </main>
 
