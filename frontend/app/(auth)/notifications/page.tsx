@@ -266,7 +266,7 @@ export default function NotificationsPage() {
           {[1, 2, 3].map((i) => (
             <div
               key={i}
-              className="h-24 animate-pulse rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-subtle)]/50"
+              className="h-24 animate-pulse rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-subtle)]/50"
             />
           ))}
         </div>
@@ -296,10 +296,10 @@ export default function NotificationsPage() {
             return (
               <li
                 key={n.id}
-                className={`rounded-2xl border border-[var(--color-border)] border-l-4 ${config.borderColor} p-4 shadow-sm transition-all sm:p-5 ${
+                className={`rounded-lg border border-[var(--color-border)] border-l-4 ${config.borderColor} px-4 py-3 ${
                   n.read
                     ? "bg-[var(--color-bg)]"
-                    : "bg-blue-50/60 dark:bg-[var(--color-surface-elevated)]"
+                    : "bg-[var(--color-bg-subtle)]"
                 }`}
               >
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -312,13 +312,13 @@ export default function NotificationsPage() {
 
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="font-bold text-[var(--color-text)]">{n.title}</h2>
+                        <h2 className="font-semibold text-[var(--color-text)]">{n.title}</h2>
                         {!n.read && (
-                          <span className="rounded-full bg-[var(--color-primary)] px-2 py-0.5 text-[10px] font-extrabold text-white uppercase tracking-wider">
+                          <span className="rounded-full bg-[var(--color-primary)] px-2 py-0.5 text-xs font-medium text-[var(--color-bg)]">
                             Nova
                           </span>
                         )}
-                        <span className="rounded-full bg-[var(--color-bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-subtle)]">
+                        <span className="rounded-full bg-[var(--color-bg-subtle)] px-2 py-0.5 text-xs font-semibold text-[var(--color-text-subtle)]">
                           {config.label}
                         </span>
                       </div>
@@ -326,7 +326,7 @@ export default function NotificationsPage() {
                     </div>
                   </div>
 
-                  <time className="shrink-0 text-xs font-medium text-[var(--color-text-subtle)]" dateTime={n.createdAt}>
+                  <time className="shrink-0 text-xs tabular-nums text-[var(--color-text-subtle)]" dateTime={n.createdAt}>
                     {formatDate(n.createdAt)}
                   </time>
                 </div>

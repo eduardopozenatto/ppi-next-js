@@ -53,7 +53,7 @@ export default function DashboardPage() {
     return (
       <div>
         <PageHeader title="Painel" description="Resumo do laboratório — estoque, empréstimos e alertas." />
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-border)] xl:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="h-28 animate-pulse rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-subtle)]" />
           ))}
@@ -76,23 +76,20 @@ export default function DashboardPage() {
         description="Resumo do laboratório — estoque, empréstimos e alertas."
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-border)] xl:grid-cols-4">
         {statCards.map((s) => (
           <Link
             key={s.label}
             href={s.href}
-            className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-[var(--color-border-strong)]"
+            className="group bg-[var(--color-bg)] p-4 hover:bg-[var(--color-bg-subtle)] focus-visible:-outline-offset-2"
           >
-            <p className="text-sm font-medium text-[var(--color-text-subtle)]">{s.label}</p>
-            <p className="mt-1.5 text-3xl font-bold text-[var(--color-text)]">{s.value}</p>
-            <span className="mt-3 inline-flex text-sm font-semibold text-[var(--color-primary)]">
-              Ver detalhes →
-            </span>
+            <p className="text-sm font-medium text-[var(--color-text-subtle)] group-hover:underline">{s.label}</p>
+            <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--color-text)]">{s.value}</p>
           </Link>
         ))}
       </div>
 
-      <section className="mt-10 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-5 shadow-sm sm:p-6">
+      <section className="mt-6 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5">
         <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-lg font-semibold text-[var(--color-text)]">Empréstimos recentes</h2>
           <Link href="/loans" className="text-sm font-semibold text-[var(--color-primary)] hover:underline">
@@ -110,7 +107,7 @@ export default function DashboardPage() {
               </div>
               <div className="flex items-center gap-3">
                 <span className="text-xs text-[var(--color-text-subtle)]">
-                  Devolução {formatDate(loan.dueDate)}
+                  Devolução prevista · {formatDate(loan.dueDate)}
                 </span>
                 <Link
                   href={`/loans/${loan.id}`}
