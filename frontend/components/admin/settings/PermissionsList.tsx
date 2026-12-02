@@ -205,9 +205,9 @@ export function PermissionsList() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <label className="relative flex flex-1 max-w-sm flex-col">
-          <span className="sr-only">Buscar por nome ou e-mail</span>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <label className="flex w-full flex-col gap-1 sm:max-w-sm">
+          <span className="text-sm font-medium">Buscar por nome ou e-mail</span>
           <input
             type="search"
             placeholder="Buscar por nome ou e-mail..."
@@ -358,7 +358,7 @@ export function PermissionsList() {
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setEditModal(null)}>
             <div
-              className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl"
+              className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg bg-[var(--color-bg)] p-6 shadow-xl"
               onClick={(e) => e.stopPropagation()}
               role="dialog"
               aria-modal="true"
