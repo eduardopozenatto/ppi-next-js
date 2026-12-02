@@ -15,8 +15,6 @@ const settingsCards = [
     ),
     title: "Categorias",
     description: "Gerencie as categorias de itens do estoque",
-    stat: "4 categorias",
-    color: "#0f62fe",
   },
   {
     href: "/admin/settings/tags",
@@ -28,8 +26,6 @@ const settingsCards = [
     ),
     title: "Tags (Perfis de Acesso)",
     description: "Configure níveis de permissão padronizados",
-    stat: "3 tags",
-    color: "#24a148",
   },
   {
     href: "/admin/settings/permissions",
@@ -40,8 +36,6 @@ const settingsCards = [
     ),
     title: "Permissões Individuais",
     description: "Sobrescreva as permissões da tag para usuários específicos",
-    stat: "1 override ativo",
-    color: "#8a3ffc",
   },
 ];
 
@@ -53,18 +47,17 @@ export default function AdminSystemSettingsPage() {
         title="Configurações do sistema"
         description="Gerencie tags, categorias e permissões individuais do LabControl."
       />
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 mt-2">
+      <div className="max-w-3xl divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
         {settingsCards.filter(card => user && canOpenAdminPage(card.href, user)).map((card) => (
           <Link
             key={card.href}
             href={card.href}
-            className="group relative flex flex-col gap-4 overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-6 shadow-sm transition-all duration-200 hover:shadow-lg hover:-translate-y-0.5"
-            style={{ borderBottomColor: card.color, borderBottomWidth: 3 }}
+            className="group flex items-center gap-4 px-2 py-4 hover:bg-[var(--color-bg-subtle)]"
           >
             {/* Icon */}
             <div
-              className="flex h-12 w-12 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-110"
-              style={{ backgroundColor: card.color + "15", color: card.color }}
+              className="flex size-10 shrink-0 items-center justify-center text-[var(--color-text-subtle)]"
+              aria-hidden="true"
             >
               {card.icon}
             </div>
@@ -77,18 +70,7 @@ export default function AdminSystemSettingsPage() {
               <p className="mt-1 text-sm text-[var(--color-text-subtle)]">{card.description}</p>
             </div>
 
-            {/* Stat + Arrow */}
-            <div className="mt-auto flex items-center justify-between">
-              <span
-                className="rounded-full px-2.5 py-1 text-xs font-semibold"
-                style={{ backgroundColor: card.color + "15", color: card.color }}
-              >
-                {card.stat}
-              </span>
-              <span className="text-[var(--color-text-subtle)] transition-transform duration-200 group-hover:translate-x-1">
-                →
-              </span>
-            </div>
+            <span aria-hidden="true" className="ml-auto text-[var(--color-text-subtle)]">→</span>
           </Link>
         ))}
       </div>

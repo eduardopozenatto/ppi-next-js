@@ -183,14 +183,17 @@ export function TagsList() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <input
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <label className="flex w-full flex-col gap-1 text-sm font-medium sm:max-w-sm">
+          Buscar tag
+          <input
           type="search"
           placeholder="Buscar tag por nome..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="flex-1 max-w-sm rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2 text-sm text-[var(--color-text)] placeholder-[var(--color-text-subtle)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
         />
+        </label>
         <Button onClick={openCreate}>+ Nova tag</Button>
       </div>
 
@@ -202,7 +205,7 @@ export function TagsList() {
           <p className="col-span-full py-8 text-center text-sm text-[var(--color-text-subtle)]">Nenhuma tag encontrada.</p>
         ) : (
           filtered.map((tag) => (
-            <div key={tag.id} className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-sm transition-all hover:shadow-md">
+            <div key={tag.id} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
               <div className="flex items-center justify-between border-b border-[var(--color-border)] p-5">
                 <div className="flex items-center gap-3">
                   <span className="h-3 w-3 rounded-full" style={{ backgroundColor: tag.color }} aria-hidden="true" />
@@ -259,7 +262,7 @@ export function TagsList() {
       {/* Create/Edit Modal */}
       {formModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setFormModal(null)}>
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
             <h2 className="text-lg font-semibold text-[var(--color-text)]">
               {formModal.mode === "create" ? "Nova tag" : "Editar tag"}
             </h2>
@@ -355,7 +358,7 @@ export function TagsList() {
       {/* Delete Modal */}
       {deleteModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-fade-in" onClick={() => setDeleteModal(null)}>
-          <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl space-y-4 animate-slide-up" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-lg bg-[var(--color-bg)] p-6 shadow-xl space-y-4 animate-slide-up" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
             <div>
               <h2 className="text-lg font-bold text-[var(--color-text)]">Exclusão de Tag</h2>
               <p className="mt-1 text-sm text-[var(--color-text-subtle)]">

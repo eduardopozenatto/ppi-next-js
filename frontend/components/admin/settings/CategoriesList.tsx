@@ -114,9 +114,9 @@ export function CategoriesList() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <label className="relative flex flex-1 max-w-sm flex-col">
-          <span className="sr-only">Buscar categoria por nome</span>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <label className="flex w-full flex-col gap-1 sm:max-w-sm">
+          <span className="text-sm font-medium">Buscar categoria por nome</span>
           <input
             type="search"
             placeholder="Buscar categoria por nome..."
@@ -178,7 +178,7 @@ export function CategoriesList() {
       {/* Create/Edit Modal */}
       {formModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setFormModal(null)}>
-          <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-lg bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
             <h2 className="text-lg font-semibold text-[var(--color-text)]">
               {formModal.mode === "create" ? "Nova categoria" : "Editar categoria"}
             </h2>
@@ -211,7 +211,7 @@ export function CategoriesList() {
       {/* Delete Modal */}
       {deleteModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setDeleteModal(null)}>
-          <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-lg bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
             <h2 className="text-lg font-semibold text-[var(--color-text)]">Confirmar Exclusão</h2>
             <p className="mt-2 text-sm text-[var(--color-text-subtle)]">
               Tem certeza que deseja excluir &quot;{deleteModal.name}&quot;? Essa ação não pode ser desfeita.
