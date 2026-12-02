@@ -64,7 +64,7 @@ export function AuthFormBody() {
   }
 
   return (
-    <FormCard className="w-full max-w-md">
+    <FormCard className="max-w-md rounded-2xl bg-[var(--color-bg)]/95 p-6 shadow-lg shadow-[var(--color-text)]/5 backdrop-blur-sm sm:max-w-lg sm:p-8 lg:max-w-xl lg:p-10">
       <form onSubmit={handleSubmit} className="flex w-full flex-col gap-6">
         <AuthTabsHeader />
 
