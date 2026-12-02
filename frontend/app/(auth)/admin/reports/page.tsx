@@ -174,8 +174,8 @@ export default function AdminReportsPage() {
         <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
           {/* Items by category */}
           <div className="min-w-0 overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
-            <h2 className="border-b border-[var(--color-border)] px-3 py-2.5 sm:px-4 font-semibold text-[var(--color-text)]">Itens por categoria</h2>
-            <table className="w-full text-left text-sm">
+            <h2 id="report-categories" className="border-b border-[var(--color-border)] px-3 py-2.5 sm:px-4 font-semibold text-[var(--color-text)]">Itens por categoria</h2>
+            <table aria-labelledby="report-categories" className="w-full text-left text-sm">
               <thead className="bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)]">
                 <tr>
                   <th className="px-3 py-2.5 sm:px-4">Categoria</th>
@@ -202,8 +202,8 @@ export default function AdminReportsPage() {
 
           {/* Most borrowed */}
           <div className="min-w-0 overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
-            <h2 className="border-b border-[var(--color-border)] px-3 py-2.5 sm:px-4 font-semibold text-[var(--color-text)]">Itens mais emprestados · histórico</h2>
-            <table className="w-full text-left text-sm">
+            <h2 id="report-borrowed" className="border-b border-[var(--color-border)] px-3 py-2.5 sm:px-4 font-semibold text-[var(--color-text)]">Itens mais emprestados · histórico</h2>
+            <table aria-labelledby="report-borrowed" className="w-full text-left text-sm">
               <thead className="bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)]">
                 <tr>
                   <th className="px-3 py-2.5 sm:px-4">Item</th>
