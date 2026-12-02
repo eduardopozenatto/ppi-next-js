@@ -1,5 +1,6 @@
 "use client";
 
+import { Input } from "@/components/Input/Input";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api/client";
@@ -184,16 +185,11 @@ export function TagsList() {
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <label className="flex w-full flex-col gap-1 text-sm font-medium sm:max-w-sm">
-          Buscar tag
-          <input
-          type="search"
-          placeholder="Buscar tag por nome..."
+        <div className="w-full sm:max-w-sm">
+          <Input label="Buscar tag" type="search" placeholder="Buscar tag por nome..."
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="flex-1 max-w-sm rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2 text-sm text-[var(--color-text)] placeholder-[var(--color-text-subtle)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-        />
-        </label>
+          onChange={(e) => setSearch(e.target.value)} />
+        </div>
         <Button onClick={openCreate}>+ Nova tag</Button>
       </div>
 

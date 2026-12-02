@@ -1,5 +1,6 @@
 "use client";
 
+import { Input } from "@/components/Input/Input";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api/client";
 import { Category } from "@/types/settings";
@@ -115,16 +116,11 @@ export function CategoriesList() {
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <label className="flex w-full flex-col gap-1 sm:max-w-sm">
-          <span className="text-sm font-medium">Buscar categoria por nome</span>
-          <input
-            type="search"
-            placeholder="Buscar categoria por nome..."
+        <div className="w-full sm:max-w-sm">
+          <Input label="Buscar categoria por nome" type="search" placeholder="Buscar categoria por nome..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2 text-sm text-[var(--color-text)] placeholder-[var(--color-text-subtle)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-          />
-        </label>
+            onChange={(e) => setSearch(e.target.value)} />
+        </div>
         <Button onClick={() => { setFormModal({ mode: "create", category: { name: "" } }); setError(""); }}>+ Nova categoria</Button>
       </div>
 

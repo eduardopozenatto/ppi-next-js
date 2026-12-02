@@ -1,5 +1,6 @@
 "use client";
 
+import { Input } from "@/components/Input/Input";
 import Image from "next/image";
 import { useCallback, useEffect, useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
@@ -180,11 +181,9 @@ function AdminUsersContent() {
 
       {/* Search & Filter */}
       <div role="search" aria-label="Busca de usuários" className="mb-5 grid gap-3 border-b border-[var(--color-border)] pb-4 sm:grid-cols-[minmax(0,1fr)_minmax(11rem,16rem)]">
-        <label className="flex flex-col gap-1.5 text-sm font-medium">
-          Usuário
-          <input type="search" placeholder="Nome, e-mail ou matrícula" value={search} onChange={(e) => setSearch(e.target.value)}
-            className="min-h-11 w-full rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg)] px-3 py-2 text-sm font-normal text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]" />
-        </label>
+        <div className="min-w-0">
+          <Input label="Usuário" type="search" placeholder="Nome, e-mail ou matrícula" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
         <label className="flex flex-col gap-1.5 text-sm font-medium">
           Perfil
           <select value={filterTag} onChange={(e) => setFilterTag(e.target.value)} className="min-h-11 w-full rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg)] px-3 py-2 text-sm font-normal text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
