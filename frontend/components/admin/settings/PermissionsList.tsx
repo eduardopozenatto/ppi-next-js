@@ -1,5 +1,6 @@
 "use client";
 
+import { Input } from "@/components/Input/Input";
 import { useCallback, useState, useRef, useEffect } from "react";
 import { Tag, TagPermissions, UserPermissionOverride } from "@/types/settings";
 import { Button } from "@/components/Button/Button";
@@ -206,16 +207,11 @@ export function PermissionsList() {
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <label className="flex w-full flex-col gap-1 sm:max-w-sm">
-          <span className="text-sm font-medium">Buscar por nome ou e-mail</span>
-          <input
-            type="search"
-            placeholder="Buscar por nome ou e-mail..."
+        <div className="w-full sm:max-w-sm">
+          <Input label="Buscar por nome ou e-mail" type="search" placeholder="Buscar por nome ou e-mail..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2 text-sm text-[var(--color-text)] placeholder-[var(--color-text-subtle)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-          />
-        </label>
+            onChange={(e) => setSearch(e.target.value)} />
+        </div>
         <div className="flex gap-2">
           <select
             value={filterTag}
