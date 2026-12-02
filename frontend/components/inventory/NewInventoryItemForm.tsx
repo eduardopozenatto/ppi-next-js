@@ -132,15 +132,15 @@ export function NewInventoryItemForm() {
       <fieldset className="min-w-0">
         <legend className="mb-3 text-base font-semibold">Identificação</legend>
         <div className="grid gap-4">
-          <Input label="Nome do item" {...register("name")} />
-          {errors.name ? <p className="-mt-3 text-sm text-[var(--color-danger)]">{errors.name.message}</p> : null}
+          <Input label="Nome do item" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? "inventory-name-error" : undefined} {...register("name")} />
+          {errors.name ? <p id="inventory-name-error" className="-mt-3 text-sm text-[var(--color-danger)]">{errors.name.message}</p> : null}
 
           <div>
             <label htmlFor="category" className="mb-1.5 block text-sm font-medium text-[var(--color-text)]">
               Categoria
             </label>
             <select
-              id="category"
+              id="category" aria-invalid={Boolean(errors.category)} aria-describedby={errors.category ? "inventory-category-error" : undefined}
               {...register("category")}
               className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5 text-base text-[var(--color-text)] shadow-sm focus-visible:border-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/25"
             >
@@ -153,7 +153,7 @@ export function NewInventoryItemForm() {
             </select>
           </div>
           {errors.category ? (
-            <p className="-mt-3 text-sm text-[var(--color-danger)]">{errors.category.message}</p>
+            <p id="inventory-category-error" className="-mt-3 text-sm text-[var(--color-danger)]">{errors.category.message}</p>
           ) : null}
 
           <div>
@@ -176,26 +176,24 @@ export function NewInventoryItemForm() {
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1">
             <Input
-              label="Quantidade total"
-              aria-describedby="quantity-help"
+              label="Quantidade total" aria-invalid={Boolean(errors.totalQuantity)} aria-describedby={errors.totalQuantity ? "inventory-totalQuantity-error" : "quantity-help"}
               type="number"
               min={0}
               {...register("totalQuantity", { valueAsNumber: true })}
             />
             {errors.totalQuantity ? (
-              <p className="text-sm text-[var(--color-danger)]">{errors.totalQuantity.message}</p>
+              <p id="inventory-totalQuantity-error" className="text-sm text-[var(--color-danger)]">{errors.totalQuantity.message}</p>
             ) : null}
           </div>
           <div className="space-y-1">
             <Input
-              label="Unidades disponíveis"
-              aria-describedby="quantity-help"
+              label="Unidades disponíveis" aria-invalid={Boolean(errors.availableQuantity)} aria-describedby={errors.availableQuantity ? "inventory-availableQuantity-error" : "quantity-help"}
               type="number"
               min={0}
               {...register("availableQuantity", { valueAsNumber: true })}
             />
             {errors.availableQuantity ? (
-              <p className="text-sm text-[var(--color-danger)]">{errors.availableQuantity.message}</p>
+              <p id="inventory-availableQuantity-error" className="text-sm text-[var(--color-danger)]">{errors.availableQuantity.message}</p>
             ) : null}
           </div>
         </div>
