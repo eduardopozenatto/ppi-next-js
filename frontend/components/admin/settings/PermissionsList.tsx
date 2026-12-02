@@ -206,13 +206,13 @@ export function PermissionsList() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="w-full sm:max-w-sm">
+      <div className="flex flex-col gap-4 sm:items-start">
+        <div className="w-full">
           <Input label="Buscar por nome ou e-mail" type="search" placeholder="Buscar por nome ou e-mail..."
             value={search}
             onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <div className="flex gap-2">
+        <div className="flex max-w-full flex-wrap gap-2">
           <select
             value={filterTag}
             onChange={(e) => setFilterTag(e.target.value)}

@@ -26,8 +26,8 @@ export function CatalogSearchBar({
 
   return (
     <section className="relative flex flex-col gap-3">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch sm:gap-4">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-col gap-3 sm:items-end">
+        <div className="w-full min-w-0">
           <Input 
             type="search"
             aria-label="Buscar itens por nome ou descrição"
