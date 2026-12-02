@@ -135,7 +135,7 @@ export function RecoveryForm() {
       </div>
 
       {error && (
-        <p className="rounded-lg bg-red-50 p-3 text-center text-sm text-[var(--color-danger)]">{error}</p>
+        <p role="alert" className="rounded-lg bg-[var(--color-danger)]/10 p-3 text-left text-sm text-[var(--color-danger)]">{error}</p>
       )}
 
       {/* Step 1: Email */}

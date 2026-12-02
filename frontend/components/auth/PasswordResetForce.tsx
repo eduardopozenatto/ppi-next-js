@@ -53,7 +53,7 @@ export function PasswordResetForce() {
   }
 
   return (
-    <main className="flex min-h-dvh w-full items-center justify-center bg-gradient-to-br from-[var(--color-bg)] via-azure-50 to-azure-100 px-4 py-8 sm:px-6 md:py-12">
+    <main className="flex min-h-dvh w-full items-center justify-center bg-[var(--color-bg-subtle)] px-4 py-8 sm:px-6 md:py-12">
       <FormCard className="w-full max-w-md">
         <div className="flex w-full flex-col gap-6">
           <div className="text-center">
@@ -67,7 +67,7 @@ export function PasswordResetForce() {
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             {error && (
-              <div className="rounded-lg bg-[var(--color-danger)]/10 p-3 text-sm text-[var(--color-danger)]">
+              <div role="alert" className="rounded-lg bg-[var(--color-danger)]/10 p-3 text-sm text-[var(--color-danger)]">
                 {error}
               </div>
             )}

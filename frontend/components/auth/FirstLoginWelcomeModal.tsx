@@ -113,15 +113,12 @@ export function FirstLoginWelcomeModal() {
   }
 
   return (
-    <div className="fixed inset-0 z-[999] flex items-start justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm sm:p-6">
-      <FormCard className="my-8 w-full max-w-lg shadow-2xl transition-all">
+    <div className="fixed inset-0 z-[999] flex items-start justify-center overflow-y-auto bg-black/60 p-4 sm:p-6">
+      <FormCard className="my-auto w-full max-w-lg">
         <div className="flex w-full flex-col gap-6">
           <div className="text-center">
-            <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--color-primary)]/10 text-2xl text-[var(--color-primary)]">
-              👋
-            </span>
             <h2 className="mt-3 text-2xl font-bold tracking-tight text-[var(--color-text)]">
-              Boas-vindas ao LabControl!
+              Complete seu perfil
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-subtle)]">
               Sua conta foi criada automaticamente via login institucional (SIGAA/LDAP). Confirme ou atualize suas informações abaixo para facilitar o contato sobre empréstimos e retiradas no laboratório.
@@ -130,7 +127,7 @@ export function FirstLoginWelcomeModal() {
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             {error && (
-              <div className="rounded-xl bg-[var(--color-danger)]/10 p-3 text-sm text-[var(--color-danger)]">
+              <div role="alert" className="rounded-xl bg-[var(--color-danger)]/10 p-3 text-sm text-[var(--color-danger)]">
                 {error}
               </div>
             )}
@@ -145,13 +142,13 @@ export function FirstLoginWelcomeModal() {
                   <span>{name.trim().charAt(0).toUpperCase() || "U"}</span>
                 )}
               </div>
-              <label className="cursor-pointer rounded-lg bg-[var(--color-bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-border)]">
+              <label className="focus-within:outline-2 cursor-pointer rounded-lg bg-[var(--color-bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-border)]">
                 {avatarFile ? "Alterar foto selecionada" : "Adicionar foto de perfil"}
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   onChange={handleFileChange}
-                  className="hidden"
+                  className="sr-only"
                   disabled={loading}
                 />
               </label>
