@@ -240,7 +240,7 @@ export function ProfileSummary() {
   const avatarSrc = getStaticUrl(user.avatarUrl);
 
   return (
-    <div className="w-full max-w-3xl space-y-5">
+    <div className="mx-auto w-full max-w-3xl space-y-5">
       {/* Photo */}
       <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5">
         <h3 className="mb-4 font-semibold text-[var(--color-text)]">Foto de perfil</h3>
