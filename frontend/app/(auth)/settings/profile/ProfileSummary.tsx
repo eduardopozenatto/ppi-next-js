@@ -55,7 +55,7 @@ export function ProfileSummary() {
   // Uma conta é considerada institucional se possuir matrícula ou e-mail institucional
   const isInstitutional = Boolean(user.matricula || user.email?.includes("@iffarroupilha.edu.br"));
 
-  /* ─── Salvar Nome Completo ─────────────────────────── */
+  /* ─── Salvar nome Completo ─────────────────────────── */
   async function handleSaveName() {
     if (!name.trim() || name.trim().length < 2) {
       addToast({ variant: "error", title: "Nome inválido", message: "Informe um nome válido com no mínimo 2 caracteres." });
@@ -240,9 +240,9 @@ export function ProfileSummary() {
   const avatarSrc = getStaticUrl(user.avatarUrl);
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full max-w-3xl space-y-5">
       {/* Photo */}
-      <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-6 shadow-sm">
+      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5">
         <h3 className="mb-4 font-semibold text-[var(--color-text)]">Foto de perfil</h3>
         <div className="flex items-center gap-5">
           {avatarSrc && avatarSrc !== failedAvatarUrl ? (
@@ -281,9 +281,9 @@ export function ProfileSummary() {
       </div>
 
       {/* Personal Info */}
-      <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-6 shadow-sm space-y-5">
+      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5 space-y-5">
         <div>
-          <h3 className="font-semibold text-[var(--color-text)]">Informações Pessoais</h3>
+          <h3 className="font-semibold text-[var(--color-text)]">Dados pessoais</h3>
           <p className="mt-0.5 text-sm text-[var(--color-text-subtle)]">Atualize seu nome completo e contatos</p>
         </div>
 
@@ -302,7 +302,7 @@ export function ProfileSummary() {
             />
           </div>
           <Button type="button" onClick={handleSaveName} disabled={savingName} className="sm:w-auto">
-            {savingName ? "Salvando..." : "Salvar Nome"}
+            {savingName ? "Salvando..." : "Salvar nome"}
           </Button>
         </div>
 
@@ -347,7 +347,7 @@ export function ProfileSummary() {
       </div>
 
       {/* Password Management */}
-      <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-6 shadow-sm">
+      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5">
         <h3 className="mb-4 font-semibold text-[var(--color-text)]">Segurança e Senha</h3>
 
         {isInstitutional ? (
@@ -417,7 +417,7 @@ export function ProfileSummary() {
       {/* Modal de Confirmação de E-mail */}
       {emailModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-fade-in" onClick={() => setEmailModalOpen(false)}>
-          <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl animate-slide-up" onClick={(e) => e.stopPropagation()} role="dialog">
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-lg bg-[var(--color-bg)] p-6 shadow-xl animate-slide-up" onClick={(e) => e.stopPropagation()} role="dialog">
             <h3 className="text-lg font-bold text-[var(--color-text)]">Confirmar Alteração de E-mail</h3>
             <p className="mt-2 text-xs leading-relaxed text-[var(--color-text-subtle)]">
               Digite o código de 6 dígitos que enviamos para <strong className="text-[var(--color-text)]">{pendingEmail}</strong>:
@@ -447,7 +447,7 @@ export function ProfileSummary() {
       {/* Modal de Confirmação de Telefone (SMS) */}
       {phoneModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-fade-in" onClick={() => setPhoneModalOpen(false)}>
-          <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl animate-slide-up" onClick={(e) => e.stopPropagation()} role="dialog">
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-lg bg-[var(--color-bg)] p-6 shadow-xl animate-slide-up" onClick={(e) => e.stopPropagation()} role="dialog">
             <h3 className="text-lg font-bold text-[var(--color-text)]">Confirmar Número de Telefone</h3>
             <p className="mt-2 text-xs leading-relaxed text-[var(--color-text-subtle)]">
               Digite o código SMS de 6 dígitos enviado para <strong className="text-[var(--color-text)]">{pendingPhone}</strong>:

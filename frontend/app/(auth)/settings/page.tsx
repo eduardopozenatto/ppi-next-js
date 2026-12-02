@@ -74,12 +74,12 @@ export default function SettingsPage() {
     <div>
       <PageHeader
         title="Configurações"
-        description="Preferências da conta e do ambiente LabControl."
+        description="Perfil e notificações da sua conta. As opções de administração dependem das suas permissões."
       />
 
       {/* Tabs */}
       <div className="mb-6 border-b border-[var(--color-border)]">
-        <nav className="-mb-px flex gap-1 overflow-x-auto" aria-label="Abas de configurações">
+        <nav className="-mb-px flex flex-wrap gap-1" aria-label="Abas de configurações">
           {visibleTabs.map((tab) => (
             <button
               key={tab.id}
@@ -90,10 +90,10 @@ export default function SettingsPage() {
                   ? "border-[var(--color-primary)] text-[var(--color-primary)]"
                   : "border-transparent text-[var(--color-text-subtle)] hover:border-[var(--color-border)] hover:text-[var(--color-text)]"
               }`}
-              aria-selected={activeTab === tab.id}
-              role="tab"
+              aria-pressed={activeTab === tab.id}
+
             >
-              <span aria-hidden="true">{tab.icon}</span>
+              {tab.path && <span className="sr-only">Administração: </span>}
               {tab.label}
             </button>
           ))}
@@ -101,20 +101,20 @@ export default function SettingsPage() {
       </div>
 
       {/* Tab Content */}
-      <div role="tabpanel">
+      <div>
         {(activeTab === "perfil" || !tabVisible) && <ProfileSummary />}
 
         {activeTab === "notificacoes" && (
           <div className="space-y-4">
             {/* E-mail notifications */}
-            <section className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-5 shadow-sm sm:p-6">
+            <section className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5">
               <h2 className="font-semibold text-[var(--color-text)]">Notificações por e-mail</h2>
               <p className="mt-1 text-sm text-[var(--color-text-subtle)]">
                 Configure quais notificações deseja receber por e-mail.
               </p>
-              <ul className="mt-4 space-y-3">
+              <ul className="mt-4 divide-y divide-[var(--color-border)]">
                 {emailPrefs.map((pref) => (
-                  <li key={pref.id} className="flex items-center justify-between gap-4 rounded-xl bg-[var(--color-bg-subtle)] px-4 py-3">
+                  <li key={pref.id} className="flex items-center justify-between gap-4 py-3">
                     <div>
                       <span className="text-sm font-medium text-[var(--color-text)]">{pref.label}</span>
                       <p className="text-xs text-[var(--color-text-subtle)]">{pref.description}</p>
@@ -143,7 +143,7 @@ export default function SettingsPage() {
             <Button type="button" onClick={handleSaveNotifications}>
               Salvar preferências de e-mail
             </Button>
-            <section className="rounded-2xl border border-[var(--color-border)] p-5">
+            <section className="rounded-lg border border-[var(--color-border)] p-5">
               <label className="flex items-center justify-between gap-4">
                 <span>
                   <strong>Avisos de empréstimos</strong>
