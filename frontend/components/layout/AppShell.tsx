@@ -69,7 +69,7 @@ export function AppShell({ children }: AppShellProps) {
           id="app-sidebar"
           className={cn(
             "fixed inset-y-0 left-0 z-50 flex w-[min(18rem,88vw)] flex-col border-r border-[var(--color-border)] bg-[var(--color-bg-subtle)] transition-transform duration-200 ease-out lg:sticky lg:top-0 lg:h-dvh lg:max-h-dvh lg:overflow-hidden lg:z-0 lg:w-auto lg:translate-x-0 motion-reduce:transition-none",
-            open ? "translate-x-0 shadow-2xl shadow-[var(--color-text)]/10" : "-translate-x-full lg:translate-x-0"
+            open ? "translate-x-0 shadow-2xl shadow-[var(--color-text)]/10" : "invisible -translate-x-full lg:visible lg:translate-x-0"
           )}
         >
           <div className="flex items-center justify-between border-b border-[var(--color-border)] px-4 py-3 lg:hidden">
