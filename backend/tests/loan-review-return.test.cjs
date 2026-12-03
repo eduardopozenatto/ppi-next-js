@@ -40,7 +40,7 @@ test('preserva a reserva na análise e registra a devolução uma única vez', {
   future.setUTCHours(12, 0, 0, 0);
   future.setUTCDate(future.getUTCDate() + 14);
   while ([0, 6].includes(future.getUTCDay())) future.setUTCDate(future.getUTCDate() + 1);
-  const past = new Date(Date.now() - 2 * 86_400_000);
+  const past = new Date(Date.now() - 4 * 86_400_000);
   async function fixture(status, dueDate = future) {
     const item = await prisma.inventoryItem.create({
       data: { name: randomUUID(), categoryId: category.id, quantity: 1,

@@ -4,14 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/Button/Button";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { api, ApiRequestError } from "@/lib/api/client";
-import { displayReturnDay, requestedReturnDay } from "@/lib/validations/loan";
+import { displayReturnDay, isWeekday, loanDateAfter, requestedReturnDay } from "@/lib/validations/loan";
 import type { PaginatedResponse } from "@/types/api";
 import type { Loan } from "@/types/loan";
 
 const groups = [
   { id: "overdue", label: "Vencidos", empty: "Nenhuma devolução vencida." },
   { id: "today", label: "Hoje", empty: "Nenhuma devolução prevista para hoje." },
-  { id: "upcoming", label: "Próximos 7 dias", empty: "Nenhuma devolução prevista nos próximos 7 dias." },
+  { id: "upcoming", label: "Próximos 7 dias úteis", empty: "Nenhuma devolução prevista nos próximos 7 dias úteis." },
 ] as const;
 
 export interface ReturnSchedulePosition {
@@ -33,6 +33,7 @@ export function ReturnSchedule({ position, onNavigate, queueUpdate, revision, on
   const { group, page } = position;
   const endpoint = `/loans/queue/returns?group=${group}&page=${page}`;
   const selectedGroup = groups.find(item => item.id === group);
+  const weekend = !isWeekday(loanDateAfter(0));
   const region = useRef<HTMLElement>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -87,7 +88,7 @@ export function ReturnSchedule({ position, onNavigate, queueUpdate, revision, on
             aria-pressed={group === option.id}
             className="min-h-11 w-auto px-3 py-2 text-sm sm:min-w-0"
             onClick={() => { if (group !== option.id) onNavigate({ group: option.id, page: 1 }); }}>
-            {option.label}
+            {option.id === "today" && weekend ? "Até hoje" : option.label}
           </Button>
         ))}
       </div>
@@ -108,7 +109,7 @@ export function ReturnSchedule({ position, onNavigate, queueUpdate, revision, on
             {result.total} {result.total === 1 ? "empréstimo" : "empréstimos"}
           </p>
           {result.data.length === 0 ? (
-            <EmptyState title={selectedGroup?.empty ?? "Nenhuma devolução prevista."} />
+            <EmptyState title={group === "today" && weekend ? "Nenhuma devolução prevista até hoje." : selectedGroup?.empty ?? "Nenhuma devolução prevista."} />
           ) : (
             <ul aria-label="Empréstimos da agenda" className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
               {result.data.map(loan => (

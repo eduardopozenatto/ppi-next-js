@@ -4,7 +4,7 @@ import { prisma } from '../config/database';
 import { Prisma } from '../generated/prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import { LOAN_CAMPUS_TIME_ZONE } from '../schemas/loan.schema';
-import { loanDueDaySql } from '../utils/loan-calendar-sql';
+import { businessDaysBetweenSql, loanDueDaySql } from '../utils/loan-calendar-sql';
 
 const CENTS_PER_DAY = 100;
 const PAGE_SIZE = 10;
@@ -60,10 +60,12 @@ export async function listLateLoanEstimates(req: Request, res: Response, next: N
         WHERE (l."status" IN ('active', 'overdue') OR (l."status" = 'returned' AND l."returnedDate" IS NOT NULL))
           ${stateFilter}
           ${borrowerFilter}
-      ), late AS (
-        SELECT *, (COALESCE("returnedDay", "today") - "dueDay") AS "lateDays"
+      ), elapsed AS (
+        SELECT *, ${businessDaysBetweenSql(Prisma.sql`"dueDay"`, Prisma.sql`COALESCE("returnedDay", "today")`)} AS "lateDays"
         FROM calendar_days
         WHERE COALESCE("returnedDay", "today") > "dueDay"
+      ), late AS (
+        SELECT * FROM elapsed WHERE "lateDays" > 0
       ), page_rows AS (
         SELECT "id", "borrowerName", "borrowerEmail", "dueDay", "returnedDay", "lateDays",
           "lateDays" * ${CENTS_PER_DAY}::integer AS "estimatedCents",

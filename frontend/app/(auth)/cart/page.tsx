@@ -210,7 +210,7 @@ export default function CartPage() {
 
             <fieldset className="mt-4 min-w-0" disabled={sending}>
               <ReturnDateInput id="cart-return-date" ref={returnDateField}
-                label="Devolução prevista (7 a 30 dias após o pedido)"
+                label="Devolução prevista (7 a 30 dias úteis após o pedido)"
                 value={returnDate}
                 onChange={value => {
                   if (value !== returnDate) setReturnDateError("");

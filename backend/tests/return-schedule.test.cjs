@@ -60,8 +60,9 @@ test('separa os prazos no fuso do campus e retira da agenda a baixa confirmada',
   for (let i = 0; i < 8; i++) await loan('hoje-' + i, '2018-06-20T15:00:00Z');
   const lastToday = await loan('z-hoje-fim', '2018-06-21T02:59:59.999Z', 'active', true);
   await loan('amanha', '2018-06-21T03:00:00Z');
-  await loan('limite', '2018-06-28T02:59:59.999Z');
-  await loan('fora', '2018-06-28T03:00:00Z');
+  await loan('limite', '2018-06-30T02:59:59.999Z');
+  await loan('fora', '2018-07-02T03:00:00Z');
+  await loan('fim-de-semana', '2018-06-23T12:00:00Z');
   await loan('pendente', '2018-06-20T12:00:00Z', 'pending');
   await loan('cancelado', '2018-06-20T12:00:00Z', 'cancelled');
 
@@ -105,6 +106,32 @@ test('separa os prazos no fuso do campus e retira da agenda a baixa confirmada',
   assert.equal(after.totalPages, 1);
   const stock = await prisma.inventoryItem.findUniqueOrThrow({ where: { id: item.id } });
   assert.deepEqual([stock.availableQuantity, stock.loanedQuantity], [1, 0]);
+
+  const friday = await loan('sexta', '2018-06-22T12:00:00Z');
+  const saturdayReturn = await loan('retorno-sabado', '2018-06-22T12:00:00Z');
+  t.mock.timers.setTime(new Date('2018-06-23T15:00:00Z').getTime());
+  const saturday = await schedule('today');
+  assert.ok(saturday.data.some(row => row.id === friday.id && row.pastDue === false));
+  assert.ok((await schedule('overdue')).data.every(row => row.id !== friday.id));
+  assert.equal((await request('/' + friday.id + '/status', reviewer, {
+    method: 'PUT', body: JSON.stringify({ status: 'overdue' }),
+  })).status, 409);
+  assert.equal((await request('/' + saturdayReturn.id + '/status', reviewer, {
+    method: 'PUT', body: JSON.stringify({ status: 'returned', returnCondition: 'normal' }),
+  })).status, 200);
+  const returned = await prisma.loan.findUniqueOrThrow({ where: { id: saturdayReturn.id } });
+  assert.equal(returned.returnedLate, false);
+  t.mock.timers.setTime(new Date('2018-06-25T03:00:00Z').getTime());
+  const overdueDetail = await request('/queue/' + friday.id);
+  assert.equal((await overdueDetail.json()).data.pastDue, true);
+
+  const pending = await loan('em-analise', '2018-06-28T12:00:00Z', 'in_review');
+  await prisma.loan.update({ where: { id: pending.id }, data: { loanDate: new Date('2018-06-20T12:00:00Z') } });
+  const approve = dueDate => request('/' + pending.id + '/status', reviewer, {
+    method: 'PUT', body: JSON.stringify({ status: 'active', dueDate }),
+  });
+  assert.equal((await approve('2018-06-28T12:00:00Z')).status, 400);
+  assert.equal((await approve('2018-06-29T12:00:00Z')).status, 200);
 
   assert.equal((await request('/queue/returns', borrower)).status, 403);
   assert.equal((await request('/queue/returns?group=invalid')).status, 400);
