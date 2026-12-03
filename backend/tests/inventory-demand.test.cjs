@@ -1,0 +1,129 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { once } = require('node:events');
+
+test('mede demanda efetiva por item e cruza com o saldo atual, inclusive reservas', {
+  skip: !process.env.TEST_DATABASE_URL,
+}, async t => {
+  process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+  process.env.JWT_SECRET = 'segredo-local-para-testes-de-demanda';
+  const { prisma } = require('../src/config/database.ts');
+  const { signToken } = require('../src/utils/jwt.ts');
+  const app = require('../src/app.ts').default;
+  const prefix = randomUUID();
+  const accountIds = [];
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await prisma.loan.deleteMany({ where: { borrowerId: { in: accountIds } } });
+    await prisma.inventoryItem.deleteMany({ where: { id: { startsWith: prefix } } });
+    await prisma.category.deleteMany({ where: { name: { startsWith: prefix } } });
+    await prisma.user.deleteMany({ where: { id: { in: accountIds } } });
+    await prisma.tag.deleteMany({ where: { name: { startsWith: prefix } } });
+    await prisma.$disconnect();
+  });
+
+  const reporterTag = await prisma.tag.create({ data: {
+    name: prefix + 'Relator', color: '#000000', description: '', permissions: { gerar_relatorios: true },
+  } });
+  const borrowerTag = await prisma.tag.create({ data: {
+    name: prefix + 'Aluno', color: '#000000', description: '', permissions: { pedir_emprestimos: true },
+  } });
+  async function account(name, tagId) {
+    const user = await prisma.user.create({ data: {
+      name, email: prefix + name + '@example.test', password: 'fixture', tagId,
+    } });
+    accountIds.push(user.id);
+    return user;
+  }
+  const reporter = await account('relator', reporterTag.id);
+  const borrower = await account('aluno', borrowerTag.id);
+  const cables = await prisma.category.create({ data: { name: prefix + ' Cabos' } });
+  const accessories = await prisma.category.create({ data: { name: prefix + ' Acessórios' } });
+
+  async function item(suffix, categoryId, availableQuantity, isActive = true, quantity = 10) {
+    return prisma.inventoryItem.create({ data: {
+      id: prefix + suffix, name: prefix + ' ' + suffix, categoryId, quantity, availableQuantity, isActive,
+    } });
+  }
+  const renamed = await item('Antigo', cables.id, 1);
+  const inactive = await item('Inativo', cables.id, 0, false);
+  const alfa = await item('Alfa', cables.id, 1);
+  const beta = await item('Beta', cables.id, 2);
+  const reserved = await item('Reservável', accessories.id, 1, true, 1);
+
+  async function historicalLoan(label, status, createdAt, entries) {
+    await prisma.loan.create({ data: {
+      id: prefix + label, borrowerId: borrower.id, status, createdAt: new Date(createdAt),
+      loanDate: new Date('2019-12-08T12:00:00Z'), dueDate: new Date('2019-12-13T12:00:00Z'),
+      items: { create: entries.map(([stock, quantity]) => ({
+        inventoryItemId: stock.id, inventoryItemName: stock.name, quantity,
+      })) },
+    } });
+  }
+  await historicalLoan('inicio', 'active', '2024-09-01T03:00:00Z', [[renamed, 2], [renamed, 3], [alfa, 5], [beta, 5]]);
+  const current = await prisma.inventoryItem.update({
+    where: { id: renamed.id }, data: { name: prefix + ' Atual' },
+  });
+  await historicalLoan('fim', 'returned', '2024-09-02T02:59:59.999Z', [[current, 2], [inactive, 7], [reserved, 1]]);
+  await historicalLoan('atraso', 'overdue', '2024-09-01T12:00:00Z', [[inactive, 1]]);
+  for (const state of ['pending', 'in_review', 'cancelled']) {
+    await historicalLoan(state, state, '2024-09-01T16:00:00Z', [[current, 50]]);
+  }
+  await historicalLoan('anterior', 'active', '2024-09-01T02:59:59.999Z', [[current, 30]]);
+  await historicalLoan('posterior', 'returned', '2024-09-02T03:00:00Z', [[current, 30]]);
+
+  const base = `http://127.0.0.1:${server.address().port}/api`;
+  function request(path, params, user = reporter) {
+    return fetch(`${base}/reports${path}?${new URLSearchParams(params)}`, {
+      headers: { Cookie: 'token=' + signToken(user.id) },
+    });
+  }
+  const future = new Date();
+  future.setUTCHours(12, 0, 0, 0);
+  future.setUTCDate(future.getUTCDate() + 12);
+  while ([0, 6].includes(future.getUTCDay())) future.setUTCDate(future.getUTCDate() + 1);
+  const reservation = await fetch(`${base}/loans`, {
+    method: 'POST',
+    headers: { Cookie: 'token=' + signToken(borrower.id), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: [{ inventoryItemId: reserved.id, quantity: 1 }], dueDate: future.toISOString() }),
+  });
+  assert.equal(reservation.status, 201);
+
+  const period = { period: 'custom', startDate: '2024-09-01', endDate: '2024-09-01' };
+  const response = await request('/inventory/demand', { ...period, categoryId: cables.id });
+  assert.equal(response.status, 200);
+  const { data } = await response.json();
+  assert.deepEqual(data.range, { startDate: period.startDate, endDate: period.endDate });
+  assert.deepEqual(data.ranking.map(row => [row.itemId, row.borrowedQuantity, row.requestCount]), [
+    [inactive.id, 8, 2], [renamed.id, 7, 2], [alfa.id, 5, 1], [beta.id, 5, 1],
+  ]);
+  assert.equal(data.ranking[0].isActive, false);
+  assert.equal(data.ranking[1].itemName, current.name);
+  assert.equal(data.ranking[1].availableQuantity, 1);
+  const testStock = data.lowStock.items.filter(row => row.id.startsWith(prefix));
+  assert.deepEqual(testStock.map(row => [row.id, row.availableQuantity]), [
+    [reserved.id, 0], [alfa.id, 1], [renamed.id, 1],
+  ]);
+  assert.equal(data.lowStock.emptyCount, data.lowStock.items.filter(row => row.availableQuantity === 0).length);
+  assert.equal(data.lowStock.oneLeftCount, data.lowStock.items.filter(row => row.availableQuantity === 1).length);
+
+  const other = await request('/inventory/demand', { ...period, categoryId: accessories.id });
+  const otherData = (await other.json()).data;
+  assert.deepEqual(otherData.ranking.map(row => [row.itemId, row.borrowedQuantity, row.availableQuantity]), [[reserved.id, 1, 0]]);
+  const empty = await request('/inventory/demand', {
+    ...period, startDate: '2024-09-03', endDate: '2024-09-03', categoryId: cables.id,
+  });
+  const emptyData = (await empty.json()).data;
+  assert.deepEqual(emptyData.ranking, []);
+  assert.deepEqual(emptyData.lowStock.items.filter(row => row.id.startsWith(prefix)), testStock);
+  assert.equal((await request('/inventory/demand', period, borrower)).status, 403);
+  assert.equal((await request('/inventory/demand', { ...period, categoryId: ' ' })).status, 400);
+  const baseline = (await (await request('/inventory', { includeDemand: 'false' })).json()).data;
+  assert.deepEqual(baseline.mostBorrowed, []);
+  assert.ok(baseline.itemsByCategory.some(row => row.categoryId === cables.id));
+  assert.ok(baseline.summary.totalItems >= 5);
+});
