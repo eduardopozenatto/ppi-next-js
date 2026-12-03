@@ -41,6 +41,7 @@ function ApprovalsQueue() {
   const changedLoan = latest?.id === selectedId && latest?.updatedAt !== selected?.updatedAt ? latest : null;
   const [action, setAction] = useState<"review" | "approve" | "reject" | "return" | "history">("review");
   const trigger = useRef<HTMLButtonElement>(null);
+  const closingFocus = useRef<HTMLElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const returningFromHistory = useRef(false);
   const searchField = useRef<HTMLInputElement>(null);
@@ -51,28 +52,32 @@ function ApprovalsQueue() {
   const returnModal = action === "return" ? selected : null;
   const historyLoan = action === "history" ? selected : null;
   const detailModal = action === "review" ? selected : null;
+  const dialogOpen = Boolean(selected);
 
   useEffect(() => {
     const element = dialog.current;
     const fallback = view === "queue" ? searchField.current : returnsView.current;
-    if (!selected || !element) return;
+    if (!dialogOpen || !element) return;
     element.showModal();
     return () => {
       element.close();
-      if (trigger.current?.isConnected) trigger.current.focus();
+      const target = closingFocus.current ?? trigger.current;
+      if (target?.isConnected) target.focus();
       else fallback?.focus();
     };
-  }, [selected, view]);
+  }, [dialogOpen, view]);
 
   useEffect(() => {
     if (action === "review" && returningFromHistory.current) {
       returningFromHistory.current = false;
       document.getElementById("open-borrower-history")?.focus();
+    } else if (action === "review") {
+      document.getElementById("review-title")?.focus();
     }
     if (action === "approve") document.getElementById("approve-date")?.focus();
     if (action === "return") document.getElementById("return-condition")?.focus();
     if (action === "reject") document.getElementById("reject-reason")?.focus();
-  }, [action]);
+  }, [action, selectedId, selected?.updatedAt]);
 
   const [dueDate, setDueDate] = useState("");
   const [returnCondition, setReturnCondition] = useState<LoanReturnCondition>("normal");
@@ -113,10 +118,6 @@ function ApprovalsQueue() {
     return () => { current = false; };
   }, [selectedId, queueUpdate, revision, handleAccessDenied]);
 
-
-  const pending = loans.filter(l => l.status === "pending" || l.status === "in_review");
-  const approved = loans.filter((l) => l.status === "active" || l.status === "overdue");
-  const rejected = loans.filter((l) => l.status === "cancelled");
 
   useEffect(() => {
     if (view !== "queue") return;
@@ -174,17 +175,19 @@ function ApprovalsQueue() {
   }
 
   function filterByBorrower(loan: Loan) {
+    closingFocus.current = searchField.current;
     setView("queue");
     applySearch("");
     setBorrower({ borrowerId: loan.borrowerId, borrowerName: loan.borrowerName, borrowerEmail: loan.borrowerEmail });
     setSelected(null);
   }
 
-  function openLoan(loan: Loan, button: HTMLButtonElement) {
+  function openLoan(loan: Loan, button: HTMLButtonElement, initialAction: "review" | "return" = "review") {
     trigger.current = button;
+    closingFocus.current = null;
     setLatest(null);
     setActionError("");
-    setAction("review");
+    setAction(initialAction);
     setDueDate("");
     setDueDateError("");
     setReturnCondition("normal");
@@ -194,6 +197,25 @@ function ApprovalsQueue() {
     setRejectReason("");
     setReasonError(false);
     setSelected(loan);
+  }
+
+  function finishAction() {
+    const row = trigger.current?.closest("li");
+    closingFocus.current = row?.nextElementSibling?.querySelector("button")
+      ?? row?.previousElementSibling?.querySelector("button")
+      ?? (view === "queue" ? searchField.current : returnsView.current);
+    setSelected(null);
+    // Keep the current rows mounted during revalidation so focus and scroll stay in place.
+    setRevision(n => n + 1);
+  }
+
+  function handleActionError(error: unknown, message: string) {
+    if (error instanceof ApiRequestError && (error.statusCode === 401 || error.statusCode === 403)) {
+      handleAccessDenied();
+    } else {
+      setActionError(error instanceof Error ? error.message : message);
+    }
+    setRevision(n => n + 1);
   }
 
   async function updateReviewOrReturn(loan: Loan, status: "in_review" | "returned") {
@@ -218,18 +240,15 @@ function ApprovalsQueue() {
         ...(status === "returned" && { returnCondition, returnObservation }),
         ...(withDamage && { damagedItems: damagedItems.map(({ loanItemId, quantity }) => ({ loanItemId, quantity })) }),
       });
-      if (status === "returned" && view === "returns") trigger.current = null;
-      setSelected(null);
+      finishAction();
       if (loanPopupsEnabled(currentUser?.id)) {
         addToast({
           title: status === "returned" ? "Devolução registrada" : "Análise iniciada",
           variant: "success",
         });
       }
-      refreshQueue();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Falha ao atualizar o empréstimo");
-      setRevision(n => n + 1);
+      handleActionError(err, "Falha ao atualizar o empréstimo");
     } finally {
       setSaving(false);
     }
@@ -253,13 +272,9 @@ function ApprovalsQueue() {
         labObservation: observation || undefined,
       });
       if (loanPopupsEnabled(currentUser?.id)) addToast({ title: "Aprovado", message: "Empréstimo aprovado com sucesso", variant: "success" });
-      setSelected(null);
-      setDueDate("");
-      setObservation("");
-      refreshQueue();
+      finishAction();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Falha ao aprovar");
-      setRevision(n => n + 1);
+      handleActionError(err, "Falha ao aprovar");
     } finally {
       setSaving(false);
     }
@@ -277,12 +292,9 @@ function ApprovalsQueue() {
         labObservation: rejectReason,
       });
       if (loanPopupsEnabled(currentUser?.id)) addToast({ title: "Rejeitado", message: "Empréstimo rejeitado", variant: "info" });
-      setSelected(null);
-      setRejectReason("");
-      refreshQueue();
+      finishAction();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Falha ao rejeitar");
-      setRevision(n => n + 1);
+      handleActionError(err, "Falha ao rejeitar");
     } finally {
       setSaving(false);
     }
@@ -310,31 +322,34 @@ function ApprovalsQueue() {
 
       {view === "returns" ? (
         <ReturnSchedule position={schedule} onNavigate={setSchedule} queueUpdate={queueUpdate}
-          revision={revision} onOpen={openLoan} onAccessDenied={handleAccessDenied} />
+          revision={revision} onOpen={(loan, button) => openLoan(loan, button, "return")} onAccessDenied={handleAccessDenied} />
       ) : (
         <div>
           <form role="search" aria-label="Buscar empréstimos por solicitante" className="mb-3 flex flex-wrap items-end gap-2"
             onSubmit={event => { event.preventDefault(); applySearch(term); }}>
-            <div className="w-full">
+            <div className="min-w-0 flex-[1_1_16rem]">
               <Input ref={searchField} label="Solicitante" type="search" placeholder="Nome, e-mail ou CPF" value={term} maxLength={254} onChange={event => setTerm(event.target.value)} />
             </div>
-            <label className="flex w-full flex-col gap-1.5 text-sm font-medium sm:w-auto">
+            <label className="flex min-w-0 flex-[1_1_12rem] flex-col gap-1.5 text-sm font-medium lg:flex-[0_1_13rem]">
               Situação
               <select value={statusFilter} onChange={event => {
                 setStatusFilter(event.target.value);
                 setPage(1);
                 refreshQueue();
-              }} className="min-h-11 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+              }} className="min-h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
                 <option value="">Todas</option>
                 <option value="pending">Pendente</option>
                 <option value="in_review">Em análise</option>
-                <option value="in_progress">Em empréstimo (inclui atrasados)</option>
+                <option value="in_progress">Ativos e atrasados</option>
                 <option value="returned">Devolvido</option>
                 <option value="cancelled">Cancelado</option>
               </select>
             </label>
-            <Button type="submit">Buscar</Button>
-            {hasFilters && <Button variant="secondary" onClick={() => { setStatusFilter(""); applySearch(""); }}>Limpar filtros</Button>}
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" className="min-h-11 w-auto py-2 text-sm sm:min-w-0">Buscar</Button>
+              {hasFilters && <Button variant="secondary" className="min-h-11 w-auto py-2 text-sm sm:min-w-0"
+                onClick={() => { setStatusFilter(""); applySearch(""); searchField.current?.focus(); }}>Limpar filtros</Button>}
+            </div>
           </form>
 
           {borrower && (
@@ -344,7 +359,7 @@ function ApprovalsQueue() {
             </p>
           )}
           <p aria-live="polite" className="mb-2 text-sm text-[var(--color-text-subtle)]">
-            {!loading && !loadError && `${total} resultados. `}Nesta página: {pending.length} aguardando decisão · {approved.length} em empréstimo · {rejected.length} rejeitados
+            {!loading && !loadError && `${total} ${total === 1 ? "resultado" : "resultados"}`}
           </p>
           {loadError && (
             <div className="mb-3 space-y-2">
@@ -358,32 +373,39 @@ function ApprovalsQueue() {
             <EmptyState title="Nenhum empréstimo encontrado" description={hasFilters ? "Revise ou limpe os filtros para ampliar a busca." : "Os pedidos aparecerão aqui."} />
           ) : (
             <ul aria-label="Fila de empréstimos" className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
-              {loans.map(loan => (
-                <li key={loan.id}>
-                  <button type="button" aria-haspopup="dialog"
-                    onClick={event => openLoan(loan, event.currentTarget)}
-                    className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 text-left text-sm hover:bg-[var(--color-bg-subtle)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] md:py-1.5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_9rem_7rem]">
+              {loans.map(loan => {
+                const canAnalyze = loan.status === "pending" || loan.status === "in_review";
+                const label = canAnalyze ? "Analisar" : "Ver detalhes";
+                return (
+                  <li key={loan.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto_7rem_auto] md:px-4">
                     <strong className="break-words font-semibold">{loan.borrowerName}</strong>
                     <span className="row-start-2 truncate text-[var(--color-text-subtle)] md:row-start-auto">
                       {loan.items[0]?.quantity} × {loan.items[0]?.inventoryItemName}
                       {loan.items.length > 1 && ` · +${loan.items.length - 1}`}
                     </span>
-                    <span className="col-start-2 row-start-2 whitespace-nowrap text-xs tabular-nums text-[var(--color-text-subtle)] md:col-auto md:row-auto">
-                      Até {requestedReturnDay(loan.dueDate).split("-").reverse().join("/")}
+                    <span className="col-start-1 row-start-3 text-xs tabular-nums text-[var(--color-text-subtle)] md:col-auto md:row-auto">
+                      Até {displayReturnDay(requestedReturnDay(loan.dueDate))}
                     </span>
                     <span className="col-start-2 row-start-1 justify-self-end md:col-auto md:row-auto">
                       <LoanStatusBadge status={loan.pastDue ? "overdue" : loan.status} />
                     </span>
-                  </button>
-                </li>
-              ))}
+                    <Button variant="ghost" aria-haspopup="dialog" aria-label={`${label} — ${loan.borrowerName}`}
+                      onClick={event => openLoan(loan, event.currentTarget)}
+                      className="col-start-2 row-span-2 row-start-2 min-h-10 w-auto justify-self-end px-2 py-1.5 text-sm sm:min-w-0 md:col-auto md:row-span-1 md:row-auto">
+                      {label}
+                    </Button>
+                  </li>
+                );
+              })}
             </ul>
           )}
           {totalPages > 1 && (
-            <nav aria-label="Páginas de empréstimos" className="mt-4 flex items-center gap-3">
-              <Button variant="secondary" disabled={page <= 1 || loading} onClick={() => { setLoading(true); setPage(page - 1); }}>Anterior</Button>
-              {page} / {totalPages}
-              <Button variant="secondary" disabled={page >= totalPages || loading} onClick={() => { setLoading(true); setPage(page + 1); }}>Próxima</Button>
+            <nav aria-label="Páginas de empréstimos" className="mt-4 flex flex-wrap items-center gap-3">
+              <Button variant="secondary" className="min-h-11 w-auto py-2 text-sm sm:min-w-0" disabled={page <= 1 || loading}
+                onClick={() => { setLoading(true); setPage(page - 1); }}>Anterior</Button>
+              <span className="whitespace-nowrap text-sm tabular-nums">Página {page} de {totalPages}</span>
+              <Button variant="secondary" className="min-h-11 w-auto py-2 text-sm sm:min-w-0" disabled={page >= totalPages || loading}
+                onClick={() => { setLoading(true); setPage(page + 1); }}>Próxima</Button>
             </nav>
           )}
         </div>
@@ -409,7 +431,7 @@ function ApprovalsQueue() {
           )}
           {detailModal && (
             <div>
-              <h2 id="review-title" className="text-lg font-semibold text-[var(--color-text)]">Detalhes do empréstimo</h2>
+              <h2 id="review-title" tabIndex={-1} className="text-lg font-semibold text-[var(--color-text)]">Detalhes do empréstimo</h2>
               <dl className="mt-4 space-y-3 text-sm">
                 <div><dt className="text-[var(--color-text-subtle)]">Item</dt> <dd className="font-medium text-[var(--color-text)]">{detailModal.items.map((i) => `${i.quantity} × ${i.inventoryItemName}`).join(", ")}</dd></div>
                 <div><dt className="text-[var(--color-text-subtle)]">Solicitante</dt> <dd className="font-medium text-[var(--color-text)]">{detailModal.borrowerName}
