@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/Button/Button";
@@ -9,12 +9,16 @@ import { useToast } from "@/components/shared/Toast";
 import { loanPopupsEnabled } from "@/lib/loan-popups";
 import { useAuth } from "@/hooks/useAuth";
 import { useCart } from "@/contexts/CartContext";
-import { cartDueDate } from "@/lib/validations/loan";
+import { ReturnDateInput } from "@/components/loans/ReturnDateInput";
+import { cartDueDate, displayReturnDay, loanDateAfter, loanReturnDateSchema } from "@/lib/validations/loan";
 import Link from "next/link";
 
 export default function CartPage() {
   const { items: lines, updateQuantity, removeItem, clearCart, totalCount: totalUnits, totalDistinct: totalItems } = useCart();
   const [showModal, setShowModal] = useState(false);
+  const [returnDate, setReturnDate] = useState("");
+  const [returnDateError, setReturnDateError] = useState("");
+  const returnDateField = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState("");
   const [messageError, setMessageError] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -35,6 +39,14 @@ export default function CartPage() {
       return;
     }
     setMessageError(false);
+    const date = loanReturnDateSchema.safeParse(returnDate);
+    if (!date.success) {
+      setReturnDateError(date.error.issues[0].message);
+      returnDateField.current?.focus();
+      return;
+    }
+
+    setReturnDateError("");
     setSending(true);
     try {
       await api.post("/loans", {
@@ -43,7 +55,7 @@ export default function CartPage() {
           quantity: l.quantity,
         })),
         notes: message,
-        dueDate: cartDueDate().toISOString(),
+        dueDate: new Date(date.data + "T12:00:00Z").toISOString(),
       });
       setShowModal(false);
       setMessage("");
@@ -162,7 +174,10 @@ export default function CartPage() {
                   <dd className="font-medium text-[var(--color-text)]">{totalUnits}</dd>
                 </div>
               </dl>
-              <Button type="button" className="mt-6 w-full" onClick={() => setShowModal(true)}>
+              <Button type="button" className="mt-6 w-full" onClick={() => {
+                  if (!returnDate) setReturnDate(displayReturnDay(cartDueDate().toISOString().slice(0, 10)));
+                  setShowModal(true);
+                }}>
                 Revisar pedido
               </Button>
             </div>
@@ -182,7 +197,7 @@ export default function CartPage() {
           >
             <h2 className="text-lg font-semibold text-[var(--color-text)]">Confirmar solicitação</h2>
             <p className="mt-1 text-sm text-[var(--color-text-subtle)]">
-              Revise os itens e escreva uma mensagem para o laboratorista.
+              Revise os itens, escolha a data de devolução e escreva uma mensagem para o laboratorista.
             </p>
 
             <ul className="mt-4 space-y-1 text-sm text-[var(--color-text)]">
@@ -193,6 +208,17 @@ export default function CartPage() {
               ))}
             </ul>
 
+            <fieldset className="mt-4 min-w-0" disabled={sending}>
+              <ReturnDateInput id="cart-return-date" ref={returnDateField}
+                label="Devolução prevista (7 a 30 dias após o pedido)"
+                value={returnDate}
+                onChange={value => {
+                  if (value !== returnDate) setReturnDateError("");
+                  setReturnDate(value);
+                }}
+                min={loanDateAfter(7)} max={loanDateAfter(30)} error={returnDateError} />
+            </fieldset>
+
             <div className="mt-4">
               <label htmlFor="cart-message" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
                 Mensagem para o laboratorista *
@@ -200,7 +226,7 @@ export default function CartPage() {
               <textarea
                 id="cart-message" aria-invalid={messageError} aria-describedby={messageError ? "cart-message-error" : undefined}
                 rows={3}
-                placeholder="Explique o motivo do empréstimo e sugira uma data de devolução desejada..."
+                placeholder="Explique o motivo do empréstimo..."
                 value={message}
                 onChange={(e) => {
                   setMessage(e.target.value);
