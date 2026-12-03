@@ -1,12 +1,13 @@
 "use client";
 
 import { Input } from "@/components/Input/Input";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api/client";
 import { Tag, TagPermissions } from "@/types/settings";
 import { Button } from "@/components/Button/Button";
-import { useToast } from "@/components/shared/Toast";
+import { UserAccessDialog } from "./UserAccessDialog";
+import { canOpenAdminPage } from "@/lib/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import { PERMISSION_LABELS } from "./CategoriesList";
 import type { ApiResponse } from "@/types/api";
@@ -27,7 +28,6 @@ const PRESET_COLORS = [
 type FormTag = { id?: string; name: string; color: string; description: string; permissions: TagPermissions };
 
 export function TagsList() {
-  const { addToast } = useToast();
   const { user, refreshUser } = useAuth();
   const [tags, setTags] = useState<Tag[]>([]);
   const [loading, setLoading] = useState(true);
@@ -36,23 +36,29 @@ export function TagsList() {
   const [deleteModal, setDeleteModal] = useState<Tag | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [hexInput, setHexInput] = useState("");
+  const [loadError, setLoadError] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [status, setStatus] = useState("");
+  const [saving, setSaving] = useState(false);
+  const writing = useRef(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
 
   const fetchTags = useCallback(() => (
-    api.get<ApiResponse<Tag[]>>("/tags")
+    api.get<ApiResponse<Tag[]>>("/tags", { cache: "no-store" })
       .then((res) => {
         setTags(res.data ?? []);
+        setLoadError(false);
       })
-      .catch(() => {
-        addToast({ title: "Erro", message: "Falha ao carregar perfis", variant: "error" });
-      })
+      .catch(() => setLoadError(true))
       .finally(() => setLoading(false))
-  ), [addToast]);
+  ), []);
 
   useEffect(() => {
     void fetchTags();
   }, [fetchTags]);
 
-  const filtered = tags.filter((t) => t.name.toLowerCase().includes(search.toLowerCase()));
+  const filtered = tags.filter((t) => t.name.toLowerCase().includes(search.trim().toLowerCase()));
 
   /** Nome da tag do usuário logado */
   const currentUserTagName = user?.tag?.name?.toLowerCase() ?? "";
@@ -63,15 +69,33 @@ export function TagsList() {
     );
   }
 
-  function openCreate() {
+  function resetFeedback(button: HTMLButtonElement) {
+    trigger.current = button;
+    setActionError("");
+    setStatus("");
+  }
+
+  function close() {
+    setFormModal(null);
+    setDeleteModal(null);
+    setActionError("");
+    window.requestAnimationFrame(() => {
+      if (trigger.current?.isConnected) trigger.current.focus();
+      else searchInput.current?.focus();
+    });
+  }
+
+  function openCreate(button: HTMLButtonElement) {
+    resetFeedback(button);
     const initialColor = PRESET_COLORS[0];
     setFormModal({ mode: "create", tag: { name: "", color: initialColor, description: "", permissions: { ...DEFAULT_PERMISSIONS } } });
     setHexInput(initialColor);
     setErrors({});
   }
 
-  function openEdit(tag: Tag) {
-    setFormModal({ mode: "edit", tag: { id: tag.id, name: tag.name, color: tag.color, description: tag.description, permissions: { ...tag.permissions } } });
+  function openEdit(tag: Tag, button: HTMLButtonElement) {
+    resetFeedback(button);
+    setFormModal({ mode: "edit", tag: { id: tag.id, name: tag.name, color: tag.color, description: tag.description ?? "", permissions: { ...tag.permissions } } });
     setHexInput(tag.color);
     setErrors({});
   }
@@ -90,79 +114,47 @@ export function TagsList() {
     }
   }
 
-  async function handleSave() {
-    if (!formModal) return;
-    const errs: Record<string, string> = {};
-    if (!formModal.tag.name.trim()) errs.name = "Nome é obrigatório";
-    if (!formModal.tag.description.trim()) errs.description = "Descrição é obrigatória";
-    setErrors(errs);
-    if (Object.keys(errs).length > 0) return;
-
-    // Verificação de nome duplicado (case-insensitive)
-    if (isDuplicateName(formModal.tag.name, formModal.tag.id)) {
-      addToast({
-        variant: "error",
-        title: "Nome duplicado",
-        message: "Já existe uma tag com este nome.",
-      });
-      return;
-    }
-
-    // Aviso ao editar a própria tag do laboratorista logado
-    if (
-      formModal.mode === "edit" &&
-      formModal.tag.name.toLowerCase() === currentUserTagName
-    ) {
-      const confirm = window.confirm(
-        "Atenção: você está editando sua própria tag de acesso. As alterações serão aplicadas imediatamente. Deseja continuar?"
-      );
-      if (!confirm) return;
-    }
-
-    try {
-      if (formModal.mode === "create") {
-        await api.post("/tags", formModal.tag);
-        addToast({ variant: "success", title: "Tag criada", message: `"${formModal.tag.name}" foi adicionada com sucesso.` });
-      } else if (formModal.tag.id) {
-        await api.put(`/tags/${formModal.tag.id}`, formModal.tag);
-  
-        void refreshUser();
-  
-        addToast({
-          variant: "success",
-          title: "Tag atualizada",
-          message: `As permissões da tag "${formModal.tag.name}" foram atualizadas com sucesso.`,
-        });
+  async function submit() {
+    if (writing.current || (!formModal && !deleteModal)) return;
+    if (deleteModal && (deleteModal.name.toLowerCase() === currentUserTagName || (deleteModal.userCount ?? 0) > 0)) return;
+    if (formModal) {
+      const errs: Record<string, string> = {};
+      if (!formModal.tag.name.trim()) errs.name = "Nome é obrigatório";
+      else if (isDuplicateName(formModal.tag.name, formModal.tag.id)) errs.name = "Já existe uma tag com este nome.";
+      if (!formModal.tag.description.trim()) errs.description = "Descrição é obrigatória";
+      setErrors(errs);
+      if (errs.name || errs.description) {
+        document.getElementById(errs.name ? "tag-name" : "tag-desc")?.focus();
+        return;
       }
-      setFormModal(null);
-      setErrors({});
-      await fetchTags();
-    } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao salvar tag", variant: "error" });
-    }
-  }
 
-  async function handleDelete() {
-    if (!deleteModal) return;
-
-    // Não pode excluir a própria tag
-    if (deleteModal.name.toLowerCase() === currentUserTagName) {
-      addToast({
-        variant: "error",
-        title: "Exclusão bloqueada",
-        message: "Você não pode excluir sua própria tag de acesso.",
-      });
-      setDeleteModal(null);
-      return;
+      const original = tags.find(tag => tag.id === formModal.tag.id);
+      if (original?.name.toLowerCase() === currentUserTagName &&
+        !window.confirm("Você está editando sua própria tag de acesso. As alterações serão aplicadas imediatamente. Deseja continuar?")) return;
     }
 
+    writing.current = true;
+    setSaving(true);
+    setActionError("");
     try {
-      await api.del(`/tags/${deleteModal.id}`);
-      addToast({ variant: "success", title: "Tag excluída", message: `"${deleteModal.name}" foi removida com sucesso.` });
-      setDeleteModal(null);
+      if (formModal) {
+        if (formModal.mode === "create") await api.post("/tags", formModal.tag);
+        else {
+          await api.put(`/tags/${formModal.tag.id}`, formModal.tag);
+          void refreshUser();
+        }
+        setStatus(`Tag “${formModal.tag.name}” ${formModal.mode === "create" ? "criada" : "atualizada"}.`);
+      } else if (deleteModal) {
+        await api.del(`/tags/${deleteModal.id}`);
+        setStatus(`Tag “${deleteModal.name}” excluída.`);
+      }
       await fetchTags();
-    } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao excluir", variant: "error" });
+      close();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Não foi possível salvar a alteração.");
+    } finally {
+      writing.current = false;
+      setSaving(false);
     }
   }
 
@@ -180,107 +172,83 @@ export function TagsList() {
     }`;
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:items-start">
-        <div className="w-full">
-          <Input label="Buscar tag" type="search" placeholder="Buscar tag por nome..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)} />
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-end gap-3 border-b border-[var(--color-border)] pb-3">
+        <div className="min-w-0 flex-[1_1_14rem]">
+          <Input ref={searchInput} label="Buscar tag" type="search" value={search}
+            onChange={event => setSearch(event.target.value)} />
         </div>
-        <Button onClick={openCreate}>+ Nova tag</Button>
+        <Button aria-haspopup="dialog" className="min-h-11 w-auto py-2 text-sm sm:min-w-0 [.dark_&]:text-slate-950"
+          onClick={event => openCreate(event.currentTarget)}>Nova tag</Button>
       </div>
-
-      {/* Grid */}
-      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-        {loading ? (
-          <p className="col-span-full py-8 text-center text-sm text-[var(--color-text-subtle)]">Carregando tags...</p>
-        ) : filtered.length === 0 ? (
-          <p className="col-span-full py-8 text-center text-sm text-[var(--color-text-subtle)]">Nenhuma tag encontrada.</p>
-        ) : (
-          filtered.map((tag) => (
-            <div key={tag.id} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
-              <div className="flex items-center justify-between border-b border-[var(--color-border)] p-5">
-                <div className="flex items-center gap-3">
-                  <span className="h-3 w-3 rounded-full" style={{ backgroundColor: tag.color }} aria-hidden="true" />
-                  <h3 className="font-semibold text-[var(--color-text)]">{tag.name}</h3>
-                  <Link
-                    href={`/admin/users?tag=${tag.id}`}
-                    className="rounded-full bg-[var(--color-bg-subtle)] px-2.5 py-0.5 text-xs font-medium text-[var(--color-text-subtle)] transition-colors hover:bg-[var(--color-primary)]/10 hover:text-[var(--color-primary)] hover:underline"
-                    title="Filtrar usuários com esta tag"
-                  >
-                    {tag.userCount || 0} usuários
-                  </Link>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    className="rounded px-2 py-1 text-xs font-medium text-[var(--color-text-subtle)] transition-colors hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
-                    onClick={() => openEdit(tag)}
-                  >
-                    Editar
-                  </button>
-                  <button
-                    className="rounded px-2 py-1 text-xs font-medium text-[var(--color-danger)] transition-colors hover:bg-red-50 dark:hover:bg-red-950/30"
-                    onClick={() => setDeleteModal(tag)}
-                  >
-                    Excluir
-                  </button>
-                </div>
-              </div>
-
-              <div className="p-5">
-                <p className="mb-4 text-sm text-[var(--color-text-subtle)]">{tag.description}</p>
-                <div className="space-y-2">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-subtle)]">
-                    Permissões ativas:
-                  </h4>
-                  <div className="flex flex-wrap gap-2 text-xs">
-                    {Object.entries(tag.permissions)
-                      .filter(([, active]) => active)
-                      .map(([key]) => (
-                        <span key={key} className="rounded bg-[var(--color-bg-subtle)] px-2 py-1 text-[var(--color-text-subtle)]">
-                          {PERMISSION_LABELS[key] || key}
-                        </span>
-                      ))}
-                    {Object.values(tag.permissions).every((v) => !v) && (
-                      <span className="text-[var(--color-text-subtle)] italic">Nenhuma permissão ativa</span>
-                    )}
+      {status && <p role="status" className="text-sm text-[var(--color-text-subtle)]">{status}</p>}
+      {loadError && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-[var(--color-danger)]">Não foi possível carregar as tags.</p>
+          <Button variant="secondary" onClick={() => void fetchTags()}>Tentar novamente</Button>
+        </div>
+      )}
+      {loading && <p role="status">Carregando tags…</p>}
+      {!loading && !loadError && filtered.length === 0 && <p className="p-3 text-sm text-[var(--color-text-subtle)]">Nenhuma tag encontrada.</p>}
+      {filtered.length > 0 && (
+        <ul aria-label="Tags cadastradas" className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
+          {filtered.map(tag => {
+            const activePermissions = Object.entries(tag.permissions)
+              .filter(([, enabled]) => enabled)
+              .map(([key]) => PERMISSION_LABELS[key] || key);
+            const count = tag.userCount ?? 0;
+            const members = `${count} ${count === 1 ? "usuário" : "usuários"}`;
+            return (
+              <li key={tag.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-4">
+                <div className="min-w-0 flex-[1_1_18rem] space-y-1 break-words">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+                      <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: tag.color }} aria-hidden="true" />
+                      <span className="min-w-0 break-words">{tag.name}</span>
+                    </span>
+                    {user && canOpenAdminPage("/admin/users", user) ? (
+                      <Link href={`/admin/users?tag=${encodeURIComponent(tag.id)}`}
+                        className="rounded-sm text-xs text-[var(--color-text-subtle)] underline underline-offset-2"
+                        aria-label={`Ver ${members} da tag ${tag.name}`}>{members}</Link>
+                    ) : <span className="text-xs text-[var(--color-text-subtle)]">{members}</span>}
                   </div>
+                  {tag.description && <p className="text-sm text-[var(--color-text-subtle)]">{tag.description}</p>}
+                  <p className="text-xs text-[var(--color-text-subtle)]">
+                    {activePermissions.length > 0 ? activePermissions.join(" · ") : "Nenhuma permissão ativa"}
+                  </p>
                 </div>
-              </div>
-            </div>
-          ))
-        )}
-      </div>
+                <div className="flex gap-1">
+                  <Button variant="ghost" aria-haspopup="dialog" aria-label={`Editar tag ${tag.name}`} className="min-h-10 w-auto px-2 py-1 text-sm sm:min-w-0"
+                    onClick={event => openEdit(tag, event.currentTarget)}>Editar</Button>
+                  <Button variant="ghost" aria-haspopup="dialog" aria-label={`Excluir tag ${tag.name}`} className="min-h-10 w-auto px-2 py-1 text-sm text-[var(--color-danger)] sm:min-w-0"
+                    onClick={event => { resetFeedback(event.currentTarget); setDeleteModal(tag); }}>Excluir</Button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
-      {/* Create/Edit Modal */}
       {formModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setFormModal(null)}>
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h2 className="text-lg font-semibold text-[var(--color-text)]">
-              {formModal.mode === "create" ? "Nova tag" : "Editar tag"}
-            </h2>
-            <p className="mt-1 text-sm text-[var(--color-text-subtle)]">
-              {formModal.mode === "create" ? "Configure o perfil de acesso e suas permissões." : "Edite as configurações desta tag."}
-            </p>
-
-            <div className="mt-5 space-y-4">
+        <UserAccessDialog title={formModal.mode === "create" ? "Nova tag" : "Editar tag"} busy={saving} onClose={close}>
+          <form noValidate onSubmit={event => { event.preventDefault(); void submit(); }}>
+            <fieldset disabled={saving} className="mt-4 min-w-0 space-y-4">
               {/* Name */}
               <div>
                 <label htmlFor="tag-name" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Nome *</label>
-                <input id="tag-name" type="text" value={formModal.tag.name}
+                <input id="tag-name" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? "tag-name-error" : undefined} type="text" value={formModal.tag.name}
                   onChange={(e) => setFormModal({ ...formModal, tag: { ...formModal.tag, name: e.target.value } })}
                   className={inputClass("name")} />
-                {errors.name && <p className="mt-1 text-xs text-[var(--color-danger)]">{errors.name}</p>}
+                {errors.name && <p id="tag-name-error" className="mt-1 text-xs text-[var(--color-danger)]">{errors.name}</p>}
               </div>
 
               {/* Description */}
               <div>
                 <label htmlFor="tag-desc" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Descrição *</label>
-                <input id="tag-desc" type="text" value={formModal.tag.description}
+                <input id="tag-desc" aria-invalid={Boolean(errors.description)} aria-describedby={errors.description ? "tag-description-error" : undefined} type="text" value={formModal.tag.description}
                   onChange={(e) => setFormModal({ ...formModal, tag: { ...formModal.tag, description: e.target.value } })}
                   className={inputClass("description")} />
-                {errors.description && <p className="mt-1 text-xs text-[var(--color-danger)]">{errors.description}</p>}
+                {errors.description && <p id="tag-description-error" className="mt-1 text-xs text-[var(--color-danger)]">{errors.description}</p>}
               </div>
 
               {/* Color */}
@@ -296,7 +264,7 @@ export function TagsList() {
                         formModal.tag.color === c ? "border-[var(--color-text)] scale-110 ring-2 ring-[var(--color-primary)] ring-offset-2" : "border-transparent"
                       }`}
                       style={{ backgroundColor: c }}
-                      aria-label={`Selecionar cor ${c}`}
+                      aria-label={`Selecionar cor ${c}`} aria-pressed={formModal.tag.color === c}
                     />
                   ))}
                 </div>
@@ -327,7 +295,7 @@ export function TagsList() {
                     <label key={key} className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-[var(--color-border)] px-3 py-2 transition-colors hover:bg-[var(--color-bg-subtle)]">
                       <input
                         type="checkbox"
-                        checked={formModal.tag.permissions[key as keyof TagPermissions]}
+                        checked={Boolean(formModal.tag.permissions[key as keyof TagPermissions])}
                         onChange={() => togglePermission(key as keyof TagPermissions)}
                         className="h-4 w-4 rounded border-[var(--color-border)] text-[var(--color-primary)] focus:ring-[var(--color-primary)]"
                       />
@@ -339,68 +307,44 @@ export function TagsList() {
                   É permitido salvar uma tag sem permissões ativas (ex.: tag de acesso bloqueado temporário).
                 </p>
               </div>
-            </div>
-
-            <div className="mt-6 flex justify-end gap-3">
-              <Button type="button" variant="secondary" onClick={() => setFormModal(null)}>Cancelar</Button>
-              <Button type="button" onClick={handleSave}>{formModal.mode === "create" ? "Criar" : "Salvar"}</Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Delete Modal */}
-      {deleteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-fade-in" onClick={() => setDeleteModal(null)}>
-          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-lg bg-[var(--color-bg)] p-6 shadow-xl space-y-4 animate-slide-up" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <div>
-              <h2 className="text-lg font-bold text-[var(--color-text)]">Exclusão de Tag</h2>
-              <p className="mt-1 text-sm text-[var(--color-text-subtle)]">
-                Perfil: <strong className="text-[var(--color-text)]">&quot;{deleteModal.name}&quot;</strong>
-              </p>
-            </div>
-
-            {deleteModal.name.toLowerCase() === currentUserTagName ? (
-              <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
-                Esta é a sua própria tag de acesso. A exclusão está bloqueada para sua segurança.
-              </div>
-            ) : (deleteModal.userCount ?? 0) > 0 ? (
-              <div className="space-y-3">
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs font-medium text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
-                  <p className="font-bold text-sm mb-1">⚠ Exclusão Bloqueada</p>
-                  Existem <strong>{deleteModal.userCount} usuário(s)</strong> vinculados a este perfil. Para poder excluí-lo, você deve primeiro reatribuir ou remover a tag desses usuários na tela de Usuários.
-                </div>
-                <Link
-                  href={`/admin/users?tag=${deleteModal.id}`}
-                  onClick={() => setDeleteModal(null)}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90 shadow-sm"
-                >
-                  Ver Usuários com esta Tag
-                </Link>
-              </div>
-            ) : (
-              <p className="text-sm text-[var(--color-text)]">
-                Tem certeza que deseja excluir a tag &quot;{deleteModal.name}&quot;? Esta ação não poderá ser desfeita.
-              </p>
-            )}
-
-            <div className="flex justify-end gap-3 pt-2">
-              <Button type="button" variant="secondary" onClick={() => setDeleteModal(null)}>
-                {(deleteModal.userCount ?? 0) > 0 ? "Fechar" : "Cancelar"}
+            </fieldset>
+            {actionError && <p role="alert" className="mt-3 text-sm text-[var(--color-danger)]">{actionError}</p>}
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <Button variant="secondary" disabled={saving} onClick={close}>Cancelar</Button>
+              <Button type="submit" disabled={saving} className="[.dark_&]:text-slate-950">
+                {saving ? "Salvando…" : formModal.mode === "create" ? "Criar" : "Salvar"}
               </Button>
-              {deleteModal.name.toLowerCase() !== currentUserTagName && (deleteModal.userCount ?? 0) === 0 && (
-                <button
-                  type="button"
-                  onClick={handleDelete}
-                  className="rounded-xl bg-[var(--color-danger)] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-700"
-                >
-                  Excluir Tag
-                </button>
-              )}
             </div>
-          </div>
-        </div>
+          </form>
+        </UserAccessDialog>
       )}
+
+      {deleteModal && (() => {
+        const ownTag = deleteModal.name.toLowerCase() === currentUserTagName;
+        const linkedUsers = deleteModal.userCount ?? 0;
+        const blocked = ownTag || linkedUsers > 0;
+        return (
+          <UserAccessDialog title="Excluir tag" busy={saving} onClose={close}>
+            <div className="mt-3 space-y-3 text-sm">
+              <p className="break-words font-semibold">{deleteModal.name}</p>
+              <p>{ownTag ? "A exclusão da sua própria tag de acesso está bloqueada."
+                : linkedUsers === 1 ? "Há 1 usuário vinculado a esta tag. Reatribua a tag do usuário antes de excluí-la."
+                : linkedUsers > 1 ? `Há ${linkedUsers} usuários vinculados a esta tag. Reatribua suas tags antes de excluí-la.`
+                : "A tag será excluída permanentemente."}</p>
+              {!ownTag && linkedUsers > 0 && user && canOpenAdminPage("/admin/users", user) && (
+                <Link href={`/admin/users?tag=${encodeURIComponent(deleteModal.id)}`} onClick={close}
+                  className="inline-block rounded-sm font-medium underline underline-offset-2">Ver usuários desta tag</Link>
+              )}
+              {actionError && <p role="alert" className="text-[var(--color-danger)]">{actionError}</p>}
+            </div>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <Button variant="secondary" disabled={saving} onClick={close}>{blocked ? "Fechar" : "Cancelar"}</Button>
+              {!blocked && <Button variant="ghost" disabled={saving} onClick={() => void submit()}
+                className="text-[var(--color-danger)]">{saving ? "Excluindo…" : "Excluir"}</Button>}
+            </div>
+          </UserAccessDialog>
+        );
+      })()}
     </div>
   );
 }
