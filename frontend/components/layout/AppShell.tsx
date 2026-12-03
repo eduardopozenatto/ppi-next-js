@@ -1,10 +1,6 @@
 "use client";
 
-import { useAuth } from "@/hooks/useAuth";
-import { useToast } from "@/components/shared/Toast";
-import { BASE_URL } from "@/lib/api/client";
-import { loanPopupsEnabled, useLoanPopups } from "@/lib/loan-popups";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { Slogan } from "@/components/Body/Slogan";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
@@ -16,26 +12,6 @@ export interface AppShellProps {
 
 export function AppShell({ children }: AppShellProps) {
   const [open, setOpen] = useState(false);
-
-  const { user } = useAuth();
-  const id = user?.id;
-  const enabled = useLoanPopups(id);
-  const { addToast } = useToast();
-
-  useEffect(() => {
-    if (!enabled || !id) return;
-    const stream = new EventSource(`${BASE_URL}/notifications/decisions`, { withCredentials: true });
-    stream.onmessage = event => {
-      if (!loanPopupsEnabled(id) || (event.data !== "approval" && event.data !== "rejection")) return;
-      const approved = event.data === "approval";
-      addToast({
-        title: approved ? "Seu empréstimo foi aprovado" : "Seu empréstimo foi rejeitado",
-        message: "Confira os detalhes em Notificações.",
-        variant: approved ? "success" : "info",
-      });
-    };
-    return () => stream.close();
-  }, [enabled, id, addToast]);
 
   return (
     <div className="lab-shell min-h-dvh bg-[var(--color-bg)]">

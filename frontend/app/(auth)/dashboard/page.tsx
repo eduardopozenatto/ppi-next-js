@@ -5,6 +5,7 @@ import Link from "next/link";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { formatDate } from "@/lib/utils";
 import { api } from "@/lib/api/client";
+import { useLoanUpdate } from "@/contexts/LiveUpdatesContext";
 import { useUnreadNotifications } from "@/contexts/NotificationsContext";
 import { useAuth } from "@/hooks/useAuth";
 import type { ApiResponse, PaginatedResponse } from "@/types/api";
@@ -18,6 +19,7 @@ interface DashboardStats {
 
 export default function DashboardPage() {
   const { user } = useAuth();
+  const loanUpdate = useLoanUpdate("loans");
   const unreadNotifications = useUnreadNotifications();
   const canReadReports = user?.userPermissions?.gerar_relatorios === true;
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -25,6 +27,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let current = true;
     async function load() {
       try {
         const [loansRes, active, pending, inventoryRes] = await Promise.all([
@@ -36,6 +39,7 @@ export default function DashboardPage() {
             : Promise.resolve(null),
         ]);
 
+        if (!current) return;
         setStats({
           activeLoans: active.total,
           pendingLoans: pending.total,
@@ -45,11 +49,12 @@ export default function DashboardPage() {
       } catch {
         // Silently fail — stats will remain null (show loading/empty)
       } finally {
-        setLoading(false);
+        if (current) setLoading(false);
       }
     }
     load();
-  }, [canReadReports]);
+    return () => { current = false; };
+  }, [canReadReports, loanUpdate]);
 
   if (loading) {
     return (

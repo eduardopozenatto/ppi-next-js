@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { api } from "@/lib/api/client";
 import type { ApiResponse, PaginatedResponse } from "@/types/api";
@@ -55,6 +55,7 @@ type UpdateList = (notifications: LabNotification[]) => LabNotification[];
 const NotificationsContext = createContext<{
   store: ReturnType<typeof createNotificationsStore>;
   notifyChange: (update?: UpdateList) => void;
+  refreshFromServer: () => void;
 } | null>(null);
 
 export function NotificationsProvider({ children }: { children: ReactNode }) {
@@ -101,7 +102,12 @@ function NotificationsScope({ userId, children }: { userId?: number; children: R
     if (userId != null) channel.current?.postMessage({ domain: "notifications", userId });
   }
 
-  return <NotificationsContext.Provider value={{ store, notifyChange }}>{children}</NotificationsContext.Provider>;
+  const refreshFromServer = useCallback(() => {
+    store.list.invalidate();
+    store.unread.invalidate();
+  }, [store]);
+
+  return <NotificationsContext.Provider value={{ store, notifyChange, refreshFromServer }}>{children}</NotificationsContext.Provider>;
 }
 
 function useNotificationsContext() {
@@ -120,4 +126,8 @@ export function useUnreadNotifications() {
   const { store } = useNotificationsContext();
   const snapshot = useSyncExternalStore(store.unread.subscribe, store.unread.snapshot, store.unread.snapshot);
   return { ...snapshot, retry: store.unread.refresh };
+}
+
+export function useRefreshNotifications() {
+  return useNotificationsContext().refreshFromServer;
 }

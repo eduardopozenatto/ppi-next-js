@@ -3,6 +3,7 @@ import {
   listOwnLoans,
   listAdministrativeLoans,
   getOwnLoan,
+  getQueueLoan,
   createLoan,
   editOwnPendingLoan,
   cancelOwnPendingLoan,
@@ -17,6 +18,7 @@ router.use(requireAuth);
 
 router.get('/', listOwnLoans);
 router.get('/queue', requirePermission('aprovar_emprestimos'), listAdministrativeLoans);
+router.get('/queue/:id', requirePermission('aprovar_emprestimos'), getQueueLoan);
 router.get('/:id', getOwnLoan);
 router.post('/late-fees/search', requirePermission('consultar_atrasos'), listLateLoanEstimates);
 router.post('/search', requirePermission('aprovar_emprestimos'), listAdministrativeLoans);

@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { effectivePermissions } from '../utils/permissions';
-import { notifyLoanDecision } from '../services/loan-notifications';
+import { notifyLoanDecision, notifyLoansChanged, notifyNotificationsChanged } from '../services/loan-notifications';
 import { prisma } from '../config/database';
 import { AppError } from '../middlewares/errorHandler';
 import { sendPaginated, sendSuccess, sendCreated } from '../utils/response';
@@ -64,11 +64,19 @@ function formatLoan(l: Prisma.LoanGetPayload<{ include: typeof loanDetails }>) {
   };
 }
 
-export async function getOwnLoan(req: Request, res: Response, next: NextFunction) {
+export function getOwnLoan(req: Request, res: Response, next: NextFunction) {
+  return getLoan(req, res, next, true);
+}
+
+export function getQueueLoan(req: Request, res: Response, next: NextFunction) {
+  return getLoan(req, res, next, false);
+}
+
+async function getLoan(req: Request, res: Response, next: NextFunction, own: boolean) {
   try {
     if (!req.user) throw new AppError('Usuário não autenticado', 401);
     const loan = await prisma.loan.findFirst({
-      where: { id: getParam(req.params.id), borrowerId: req.user.id },
+      where: { id: getParam(req.params.id), ...(own && { borrowerId: req.user.id }) },
       include: loanDetails,
     });
     if (!loan) throw new AppError('Empréstimo não encontrado', 404);
@@ -280,10 +288,12 @@ export async function createLoan(
           })),
         });
       }
-      return newLoan;
+      return { loan: newLoan, notified: approvers.map(user => user.id) };
     });
 
-    sendCreated(res, result, 'Pedido de empréstimo realizado');
+    for (const id of result.notified) notifyNotificationsChanged(id);
+    notifyLoansChanged(borrowerId);
+    sendCreated(res, result.loan, 'Pedido de empréstimo realizado');
   } catch (err) {
     if (err instanceof z.ZodError) {
       next(
@@ -378,6 +388,7 @@ async function changeOwnPendingLoan(
       await releaseReservation(tx, items);
     }
   });
+  notifyLoansChanged(borrowerId);
 }
 
 export async function editOwnPendingLoan(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -411,12 +422,16 @@ export async function updateLoanStatus(
 ): Promise<void> {
   try {
     const id = getParam(req.params.id);
-    const { status, labObservation, dueDate, returnCondition, returnObservation } = updateLoanStatusSchema.parse(req.body);
+    const { status, labObservation, dueDate, returnCondition, returnObservation, expectedUpdatedAt } = updateLoanStatusSchema.parse(req.body);
 
-    const decision = await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       const loan = await tx.loan.findUnique({ where: { id } });
 
       if (!loan) throw new AppError('Empréstimo não encontrado', 404);
+
+      if (expectedUpdatedAt && loan.updatedAt.toISOString() !== expectedUpdatedAt) {
+        throw new AppError('O pedido mudou. Confira os dados atualizados antes de tentar novamente.', 409);
+      }
 
       if (status === LoanStatus.active && loan.borrowerId === req.user?.id) {
         throw new AppError('Você não pode aprovar seu próprio empréstimo', 403);
@@ -483,7 +498,7 @@ export async function updateLoanStatus(
 
       // Disputa a transição antes de movimentar o estoque, inclusive contra cancelamento pelo titular.
       const { count } = await tx.loan.updateMany({
-        where: { id, status: loan.status },
+        where: { id, status: loan.status, ...(expectedUpdatedAt && { updatedAt: new Date(expectedUpdatedAt) }) },
         data: updatePayload,
       });
       if (!count) throw new AppError('O estado do empréstimo mudou. Atualize e tente novamente.', 409);
@@ -514,7 +529,7 @@ export async function updateLoanStatus(
 
       if (wasAwaitingDecision && isDecision) {
         const approved = status === LoanStatus.active;
-        return tx.notification.create({
+        const decision = await tx.notification.create({
           data: {
             title: approved ? 'Empréstimo Aprovado' : 'Empréstimo Rejeitado',
             body: approved
@@ -523,15 +538,19 @@ export async function updateLoanStatus(
             type: approved ? 'approval' : 'rejection',
             userId: loan.borrowerId,
           },
-          select: { userId: true, type: true },
+          select: { id: true, type: true },
         });
+        return { borrowerId: loan.borrowerId, decision };
       }
-      return null;
+      return { borrowerId: loan.borrowerId, decision: null };
     });
 
+    const { borrowerId, decision } = result;
     if (decision && (decision.type === 'approval' || decision.type === 'rejection')) {
-      notifyLoanDecision(decision.userId, decision.type);
+      notifyNotificationsChanged(borrowerId);
+      notifyLoanDecision(borrowerId, decision.type, decision.id);
     }
+    notifyLoansChanged(borrowerId);
     sendSuccess(res, null, 'Status do empréstimo atualizado');
   } catch (err) {
     if (err instanceof z.ZodError) {

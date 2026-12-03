@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { prisma } from '../config/database';
 import { sendPaginated } from '../utils/response';
+import { notifyNotificationsChanged } from '../services/loan-notifications';
 import { getParam } from '../utils/params';
 import { updateNotificationSchema } from '../schemas/notification.schema';
 
@@ -49,11 +50,12 @@ export const markAllAsRead = async (req: Request, res: Response) => {
   try {
     const userId = req.user!.id;
 
-    await prisma.notification.updateMany({
+    const { count } = await prisma.notification.updateMany({
       where: { userId, read: false },
       data: { read: true },
     });
 
+    if (count) notifyNotificationsChanged(userId);
     return res.json({ success: true, message: 'Todas as notificações foram marcadas como lidas' });
   } catch (error) {
     console.error('[markAllAsRead]', error);
@@ -83,6 +85,7 @@ export const markAsRead = async (req: Request, res: Response) => {
       data: { read: validatedData.read },
     });
 
+    notifyNotificationsChanged(userId);
     return res.json({ success: true, message: 'Notificação atualizada com sucesso', data: notification });
   } catch (error: any) {
     if (error.name === 'ZodError') {
@@ -110,6 +113,7 @@ export const deleteNotification = async (req: Request, res: Response) => {
     }
 
     await prisma.notification.delete({ where: { id } });
+    notifyNotificationsChanged(userId);
 
     return res.json({ success: true, message: 'Notificação excluída' });
   } catch (error) {
