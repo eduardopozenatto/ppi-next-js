@@ -1,8 +1,43 @@
-import { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { prisma } from '../config/database';
 import ExcelJS from 'exceljs';
 
-import { getParam } from '../utils/params';
+import { z } from 'zod';
+import type { Prisma } from '../generated/prisma/client';
+import { AppError } from '../middlewares/errorHandler';
+import { LOAN_CAMPUS_TIME_ZONE, loanCalendarDay, loanQuerySchema } from '../schemas/loan.schema';
+import { reportLoanPeriod } from '../schemas/report-period';
+import { sendPaginated } from '../utils/response';
+import { formatLoan, loanDetails } from './loans.controller';
+
+const reportLoanOrder = [{ createdAt: 'desc' }, { id: 'desc' }] satisfies Prisma.LoanOrderByWithRelationInput[];
+const reportListSchema = loanQuerySchema.pick({ status: true }).extend({
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+});
+const campusDateLabel = new Intl.DateTimeFormat('pt-BR', { timeZone: LOAN_CAMPUS_TIME_ZONE });
+const displayDay = (day: string) => day.split('-').reverse().join('/');
+
+export const listReportLoans = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { where } = reportLoanPeriod(req.query);
+    const parsed = reportListSchema.safeParse(req.query);
+    if (!parsed.success) throw new AppError('Parâmetros de listagem inválidos.', 400);
+    const { status, page, limit } = parsed.data;
+    const filter: Prisma.LoanWhereInput = { ...where };
+    if (status) filter.status = status === 'awaiting_decision' ? { in: ['pending', 'in_review'] } : status;
+
+    const [total, loans] = await prisma.$transaction([
+      prisma.loan.count({ where: filter }),
+      prisma.loan.findMany({
+        where: filter, include: loanDetails, skip: (page - 1) * limit, take: limit, orderBy: reportLoanOrder,
+      }),
+    ], { isolationLevel: 'RepeatableRead' });
+    sendPaginated(res, loans.map(formatLoan), total, page, limit);
+  } catch (error) {
+    next(error);
+  }
+};
 
 export const getInventoryReport = async (_req: Request, res: Response) => {
   try {
@@ -88,24 +123,14 @@ export const getInventoryReport = async (_req: Request, res: Response) => {
   }
 };
 
-export const getLoansReport = async (req: Request, res: Response) => {
+export const getLoansReport = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const period = getParam(req.query.period) || 'all'; // 7, 30, 90, all
-
-    let dateFilter = {};
-    if (period !== 'all') {
-      const days = parseInt(period, 10);
-      if (!isNaN(days)) {
-        const date = new Date();
-        date.setDate(date.getDate() - days);
-        dateFilter = { loanDate: { gte: date } };
-      }
-    }
+    const { range, where } = reportLoanPeriod(req.query);
 
     // Status counts
     const loansByStatus = await prisma.loan.groupBy({
       by: ['status'],
-      where: dateFilter,
+      where,
       _count: { _all: true },
     });
 
@@ -123,10 +148,11 @@ export const getLoansReport = async (req: Request, res: Response) => {
       if (group.status === 'pending' || group.status === 'in_review') pendingLoans += group._count._all;
     });
 
-    return res.json({
+    res.json({
       success: true,
       message: 'Relatório de empréstimos gerado',
       data: {
+        range,
         summary: {
           totalLoans,
           activeLoans,
@@ -137,8 +163,7 @@ export const getLoansReport = async (req: Request, res: Response) => {
       }
     });
   } catch (error) {
-    console.error('[getLoansReport]', error);
-    return res.status(500).json({ success: false, message: 'Erro interno ao gerar relatório', errors: [String(error)] });
+    next(error);
   }
 };
 
@@ -216,27 +241,17 @@ export const exportInventoryXlsx = async (_req: Request, res: Response) => {
   }
 };
 
-export const exportLoansXlsx = async (req: Request, res: Response) => {
+export const exportLoansXlsx = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const period = getParam(req.query.period) || 'all';
-
-    let dateFilter: any = {};
-    if (period !== 'all') {
-      const days = parseInt(period, 10);
-      if (!isNaN(days)) {
-        const date = new Date();
-        date.setDate(date.getDate() - days);
-        dateFilter = { loanDate: { gte: date } };
-      }
-    }
+    const { range, where } = reportLoanPeriod(req.query);
 
     const loans = await prisma.loan.findMany({
-      where: dateFilter,
+      where,
       include: {
         borrower: { select: { name: true, email: true } },
         items: true,
       },
-      orderBy: { loanDate: 'desc' },
+      orderBy: reportLoanOrder,
     });
 
     const workbook = new ExcelJS.Workbook();
@@ -250,7 +265,7 @@ export const exportLoansXlsx = async (req: Request, res: Response) => {
       { header: 'Email', key: 'email', width: 30 },
       { header: 'Itens', key: 'items', width: 40 },
       { header: 'Qtd Total', key: 'quantity', width: 12 },
-      { header: 'Data Empréstimo', key: 'loanDate', width: 18 },
+      { header: 'Data do pedido', key: 'createdAt', width: 18 },
       { header: 'Devolução Prevista', key: 'dueDate', width: 18 },
       { header: 'Devolvido em', key: 'returnedDate', width: 18 },
       { header: 'Status', key: 'status', width: 14 },
@@ -270,13 +285,25 @@ export const exportLoansXlsx = async (req: Request, res: Response) => {
         email: loan.borrower.email,
         items: loan.items.map((i) => i.inventoryItemName).join(', '),
         quantity: loan.items.reduce((sum, i) => sum + i.quantity, 0),
-        loanDate: loan.loanDate.toLocaleDateString('pt-BR'),
-        dueDate: loan.dueDate.toLocaleDateString('pt-BR'),
-        returnedDate: loan.returnedDate?.toLocaleDateString('pt-BR') || '—',
+        createdAt: campusDateLabel.format(loan.createdAt),
+        dueDate: displayDay(loanCalendarDay(loan.dueDate)),
+        returnedDate: loan.returnedDate ? campusDateLabel.format(loan.returnedDate) : '—',
         status: STATUS_LABELS[loan.status] || loan.status,
         notes: loan.notes || '',
       });
     });
+
+    const periodSheet = workbook.addWorksheet('Período');
+    periodSheet.getColumn(1).width = 24;
+    periodSheet.getColumn(2).width = 28;
+    periodSheet.addRow(['Referência', 'Data de criação do pedido']);
+    periodSheet.addRow(['Fuso', LOAN_CAMPUS_TIME_ZONE]);
+    if (range) {
+      periodSheet.addRow(['Data inicial', displayDay(range.startDate)]);
+      periodSheet.addRow(['Data final', displayDay(range.endDate)]);
+    } else {
+      periodSheet.addRow(['Período', 'Histórico completo']);
+    }
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename=emprestimos-${new Date().toISOString().split('T')[0]}.xlsx`);
@@ -285,7 +312,10 @@ export const exportLoansXlsx = async (req: Request, res: Response) => {
     res.end();
     return;
   } catch (error) {
-    console.error('[exportLoansXlsx]', error);
-    return res.status(500).json({ success: false, message: 'Erro ao exportar relatório de empréstimos' });
+    if (res.headersSent) {
+      res.destroy(error instanceof Error ? error : undefined);
+      return;
+    }
+    next(error);
   }
 };

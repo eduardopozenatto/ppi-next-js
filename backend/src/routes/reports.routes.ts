@@ -4,11 +4,10 @@ import { requirePermission } from '../middlewares/auth';
 import {
   getInventoryReport,
   getLoansReport,
+  listReportLoans,
   exportInventoryXlsx,
   exportLoansXlsx,
 } from '../controllers/reports.controller';
-
-import { listAdministrativeLoans } from '../controllers/loans.controller';
 
 const router: RouterType = Router();
 
@@ -17,7 +16,7 @@ router.use(requirePermission('gerar_relatorios'));
 
 router.get('/inventory', getInventoryReport);
 router.get('/loans', getLoansReport);
-router.get('/loans/list', listAdministrativeLoans);
+router.get('/loans/list', listReportLoans);
 router.get('/export/inventory', exportInventoryXlsx);
 router.get('/export/loans', exportLoansXlsx);
 

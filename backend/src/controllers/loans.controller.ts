@@ -33,12 +33,12 @@ function getParam(value: string | string[] | undefined): string {
   return value ?? '';
 }
 
-const loanDetails = {
+export const loanDetails = {
   borrower: { select: { name: true, email: true } },
   items: true,
 } satisfies Prisma.LoanInclude;
 
-function formatLoan(l: Prisma.LoanGetPayload<{ include: typeof loanDetails }>) {
+export function formatLoan(l: Prisma.LoanGetPayload<{ include: typeof loanDetails }>) {
   return {
     id: l.id,
     borrowerId: l.borrowerId,
