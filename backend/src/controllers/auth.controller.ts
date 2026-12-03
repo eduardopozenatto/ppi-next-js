@@ -255,6 +255,7 @@ export async function getMe(
   res: Response,
   _next: NextFunction
 ): Promise<void> {
+  res.set('Cache-Control', 'no-store');
   // A tipagem vem injetada no req.user pelo *requireAuth*
   if (!req.user) {
     throw new AppError('Falha ao obter sessão do usuário', 401);

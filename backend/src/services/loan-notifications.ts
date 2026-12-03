@@ -31,7 +31,7 @@ export function streamLoanDecisions(req: Request, res: Response) {
 }
 
 type LiveEvent =
-  | { type: 'notifications' | 'loans' | 'queue' }
+  | { type: 'notifications' | 'loans' | 'queue' | 'session' }
   | { type: 'decision'; notificationId: string; decision: 'approval' | 'rejection' };
 
 type LiveListener = { send: (event: LiveEvent) => void; watchesQueue: boolean };
@@ -39,6 +39,23 @@ const liveListeners = new Map<string, Set<LiveListener>>();
 
 export function notifyNotificationsChanged(userId: string) {
   publish(userId, { type: 'notifications' });
+}
+
+export function notifySessionChanged(userId: string) {
+  publish(userId, { type: 'session' });
+}
+
+export function notifyTagSessionsChanged(tagId: string) {
+  const ids = [...liveListeners.keys()];
+  if (!ids.length) return;
+  void prisma.user.findMany({
+    where: { id: { in: ids }, tagId, isActive: true },
+    select: { id: true },
+  }).then(users => {
+    for (const user of users) notifySessionChanged(user.id);
+  }).catch(error => {
+    console.error('[live-updates] Falha ao atualizar sessões da tag', error instanceof Error ? error.name : 'Erro');
+  });
 }
 
 function publish(userId: string, event: LiveEvent) {

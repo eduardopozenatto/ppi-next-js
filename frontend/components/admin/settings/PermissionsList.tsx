@@ -15,7 +15,7 @@ type UserWithOverrides = User & { permissionOverrides?: UserPermissionOverride[]
 
 export function PermissionsList() {
   const { addToast } = useToast();
-  const { user: sessionUser, updateSessionPermissions } = useAuth();
+  const { user: sessionUser, refreshUser } = useAuth();
   
   const [users, setUsers] = useState<UserWithOverrides[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
@@ -91,25 +91,6 @@ export function PermissionsList() {
     return tag ? tag.permissions[key] : false;
   }
 
-  function computeEffectivePermissions(tagId: string, userOverrides: Partial<TagPermissions>): TagPermissions {
-    const tag = tags.find((t) => t.id === tagId);
-    const base: TagPermissions = tag
-      ? { ...tag.permissions }
-      : {
-          ver_itens: false, pedir_emprestimos: false, ver_notificacoes: false,
-          consultar_atrasos: false,
-          manipular_estoque: false, gerar_relatorios: false, aprovar_emprestimos: false,
-          gerenciar_itens: false, gerenciar_usuarios: false, gerenciar_roles: false,
-          gerenciar_categorias: false, gerenciar_permissoes: false,
-        };
-    for (const [key, value] of Object.entries(userOverrides)) {
-      if (value !== undefined) {
-        base[key as keyof TagPermissions] = value;
-      }
-    }
-    return base;
-  }
-
   function isCurrentSessionUser(userItem: User): boolean {
     return sessionUser?.email?.toLowerCase() === userItem.email.toLowerCase();
   }
@@ -170,8 +151,7 @@ export function PermissionsList() {
 
       const userItem = users.find((u) => u.id === editModal.userId);
       if (userItem && isCurrentSessionUser(userItem)) {
-        const effective = computeEffectivePermissions(editModal.tagId, editModal.overrides);
-        updateSessionPermissions(effective);
+        void refreshUser();
       }
 
       addToast({ variant: "success", title: "Permissões atualizadas", message: `As permissões de "${editModal.userName}" foram salvas.` });
@@ -189,12 +169,10 @@ export function PermissionsList() {
     try {
       await api.put(`/users/${userId}`, { tagId: newTagId });
       
-      const userOverrides = userItem.permissionOverrides?.find((o) => o.tagId === newTagId)?.customOverrides ?? {};
       const newTag = tags.find((t) => t.id === newTagId);
       
       if (isCurrentSessionUser(userItem)) {
-        const effective = computeEffectivePermissions(newTagId, userOverrides);
-        updateSessionPermissions(effective);
+        void refreshUser();
       }
       
       addToast({ variant: "success", title: "Tag alterada", message: `Tag alterada para ${newTag?.name || "nova tag"}.` });

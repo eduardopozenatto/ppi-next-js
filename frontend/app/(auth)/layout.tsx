@@ -7,14 +7,14 @@ import { CartProvider } from "@/contexts/CartContext";
 
 export default function AuthenticatedLayout({ children }: { children: ReactNode }) {
   return (
-    <AuthGate>
-      <CartProvider>
-        <NotificationsProvider>
-          <LiveUpdatesProvider>
+    <NotificationsProvider>
+      <LiveUpdatesProvider>
+        <AuthGate>
+          <CartProvider>
             <AppShell>{children}</AppShell>
-          </LiveUpdatesProvider>
-        </NotificationsProvider>
-      </CartProvider>
-    </AuthGate>
+          </CartProvider>
+        </AuthGate>
+      </LiveUpdatesProvider>
+    </NotificationsProvider>
   );
 }

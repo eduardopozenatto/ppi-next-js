@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { prisma } from '../config/database';
+import { notifySessionChanged } from '../services/loan-notifications';
 import { sendPaginated } from '../utils/response';
 import { getParam } from '../utils/params';
 import { updateUserSchema, updatePermissionOverrideSchema, createUserSchema } from '../schemas/user.schema';
@@ -124,6 +125,7 @@ export const updateUser = async (req: Request, res: Response) => {
       : await update;
 
     const { password, ...sanitizedUser } = user;
+    notifySessionChanged(id);
     return res.json({ success: true, message: 'Usuário atualizado com sucesso', data: sanitizedUser });
   } catch (error: any) {
     if (error.code === 'P2025') {
@@ -279,6 +281,7 @@ export const deleteUser = async (req: Request, res: Response) => {
       });
     });
 
+    notifySessionChanged(id);
     return res.json({ success: true, message: 'Usuário excluído permanentemente' });
   } catch (error: any) {
     if (error.code === 'P2025') {
@@ -318,6 +321,7 @@ export const updateUserPermissionOverride = async (req: Request, res: Response) 
       },
     });
 
+    notifySessionChanged(userId);
     return res.json({ success: true, message: 'Override de permissões atualizado', data: override });
   } catch (error: any) {
     if (error.name === 'ZodError') {

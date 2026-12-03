@@ -25,6 +25,7 @@ async function request<T>(
   method: string,
   path: string,
   body?: unknown,
+  options?: Pick<RequestInit, "cache">,
 ): Promise<T> {
   const url = `${BASE_URL}${path}`;
 
@@ -34,6 +35,7 @@ async function request<T>(
   }
 
   const res = await fetch(url, {
+    ...options,
     method,
     headers,
     credentials: "include",
@@ -55,7 +57,7 @@ async function request<T>(
 /* ────────────────────────────────────── public API ─── */
 
 export const api = {
-  get: <T>(path: string) => request<T>("GET", path),
+  get: <T>(path: string, options?: Pick<RequestInit, "cache">) => request<T>("GET", path, undefined, options),
 
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, body),
 

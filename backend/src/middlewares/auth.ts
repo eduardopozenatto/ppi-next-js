@@ -49,7 +49,12 @@ export async function requireAuth(
     }
 
     // 2. Verificar a validade
-    const decoded = verifyToken(token);
+    let decoded;
+    try {
+      decoded = verifyToken(token);
+    } catch {
+      throw new AppError('Token inválido ou expirado', 401);
+    }
 
     // 3. Buscar o usuário com a Role/Tag e Overrides de Permissão
     const currentUser = await prisma.user.findUnique({
@@ -89,11 +94,9 @@ export async function requireAuth(
 
     next();
   } catch (err) {
-    if (err instanceof AppError) {
-      next(err);
-    } else {
-      next(new AppError('Token inválido ou expirado', 401));
-    }
+    if (err instanceof AppError) return next(err);
+    console.error('[auth] Falha ao verificar sessão', err instanceof Error ? err.name : 'Erro');
+    next(new AppError('Não foi possível verificar a sessão. Tente novamente.', 503));
   }
 }
 

@@ -28,7 +28,7 @@ type FormTag = { id?: string; name: string; color: string; description: string; 
 
 export function TagsList() {
   const { addToast } = useToast();
-  const { user, updateSessionPermissions } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [tags, setTags] = useState<Tag[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -126,10 +126,7 @@ export function TagsList() {
       } else if (formModal.tag.id) {
         await api.put(`/tags/${formModal.tag.id}`, formModal.tag);
   
-        // Propagar permissões ao contexto se a tag editada é a do user logado
-        if (formModal.tag.name.toLowerCase() === currentUserTagName) {
-          updateSessionPermissions(formModal.tag.permissions);
-        }
+        void refreshUser();
   
         addToast({
           variant: "success",

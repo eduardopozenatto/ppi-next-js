@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { prisma } from '../config/database';
+import { notifyTagSessionsChanged } from '../services/loan-notifications';
 import { sendPaginated } from '../utils/response';
 import { getParam } from '../utils/params';
 import { createTagSchema, updateTagSchema } from '../schemas/tag.schema';
@@ -122,6 +123,7 @@ export const updateTag = async (req: Request, res: Response) => {
       },
     });
 
+    notifyTagSessionsChanged(id);
     return res.json({ success: true, message: 'Tag atualizada com sucesso', data: tag });
   } catch (error: any) {
     if (error.code === 'P2025') {
