@@ -15,15 +15,13 @@ export function isWeekdayDueDate(date: Date): boolean {
   return day >= 1 && day <= 5;
 }
 
+const loanItemsSchema = z.array(z.object({
+  inventoryItemId: z.string().min(1),
+  quantity: z.number().int().min(1, 'Quantidade deve ser no mínimo 1').max(2_147_483_647),
+})).min(1, 'Você deve solicitar ao menos um item');
+
 export const createLoanSchema = z.object({
-  items: z
-    .array(
-      z.object({
-        inventoryItemId: z.string(),
-        quantity: z.number().int().min(1, 'Quantidade deve ser no mínimo 1'),
-      })
-    )
-    .min(1, 'Você deve solicitar ao menos um item'),
+  items: loanItemsSchema,
   dueDate: z.string({ error: 'Informe a data de devolução' }).min(1, 'Informe a data de devolução')
     .pipe(z.iso.datetime({ error: 'Data de devolução inválida' }))
     .superRefine((val, ctx) => {
@@ -53,7 +51,13 @@ export const updateLoanStatusSchema = z.object({
 });
 
 export const updateOwnLoanSchema = z.strictObject({
-  notes: z.string(),
+  notes: z.string().optional(),
+  items: loanItemsSchema.refine(
+    items => new Set(items.map(item => item.inventoryItemId)).size === items.length,
+    'Inclua cada item apenas uma vez.',
+  ).optional(),
+}).refine(data => data.notes !== undefined || data.items !== undefined, {
+  message: 'Informe a mensagem ou os itens que deseja editar.',
 });
 
 export const loanQuerySchema = z.object({

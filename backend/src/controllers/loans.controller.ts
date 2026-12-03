@@ -144,6 +144,14 @@ async function listLoans(
   }
 }
 
+async function reserveStock(tx: Prisma.TransactionClient, itemId: string, quantity: number) {
+  const { count } = await tx.inventoryItem.updateMany({
+    where: { id: itemId, isActive: true, availableQuantity: { gte: quantity } },
+    data: { availableQuantity: { decrement: quantity } },
+  });
+  if (count !== 1) throw new AppError('A disponibilidade de um item mudou. Confira o estoque e tente novamente.', 409);
+}
+
 export async function createLoan(
   req: Request,
   res: Response,
@@ -186,7 +194,7 @@ export async function createLoan(
       // Confirma e captura todos os items solicitados
       const itensComDetalhes = [];
 
-      for (const loanReq of data.items) {
+      for (const loanReq of [...data.items].sort((a, b) => a.inventoryItemId.localeCompare(b.inventoryItemId))) {
         const itemDb = await tx.inventoryItem.findUnique({
           where: { id: loanReq.inventoryItemId },
         });
@@ -225,13 +233,7 @@ export async function createLoan(
           requestedQty: loanReq.quantity,
         });
 
-        // Deduz da available Quantity (como uma Reserva)
-        await tx.inventoryItem.update({
-          where: { id: itemDb.id },
-          data: {
-            availableQuantity: { decrement: loanReq.quantity },
-          },
-        });
+        await reserveStock(tx, itemDb.id, loanReq.quantity);
       }
 
       // Se tudo ocorreu bem, cria e atrela
@@ -305,27 +307,73 @@ async function releaseReservation(
   }
 }
 
-async function changeOwnPendingLoan(req: Request, data: Prisma.LoanUpdateManyMutationInput) {
+async function replaceReservedItems(
+  tx: Prisma.TransactionClient,
+  loanId: string,
+  requested: { inventoryItemId: string; quantity: number }[],
+) {
+  const previous = await tx.loanItem.findMany({ where: { loanId } });
+  const previousQuantities = new Map<string, number>();
+  const previousNames = new Map<string, string>();
+  for (const item of previous) {
+    previousQuantities.set(item.inventoryItemId, (previousQuantities.get(item.inventoryItemId) ?? 0) + item.quantity);
+    previousNames.set(item.inventoryItemId, item.inventoryItemName);
+  }
+  const requestedQuantities = new Map(requested.map(item => [item.inventoryItemId, item.quantity]));
+  const itemIds = [...new Set([...previousQuantities.keys(), ...requestedQuantities.keys()])]
+    .sort((a, b) => a.localeCompare(b));
+  for (const itemId of itemIds) {
+    const difference = (requestedQuantities.get(itemId) ?? 0) - (previousQuantities.get(itemId) ?? 0);
+    if (difference > 0) await reserveStock(tx, itemId, difference);
+    if (difference < 0) await releaseReservation(tx, [{ inventoryItemId: itemId, quantity: -difference }]);
+  }
+
+  const added = requested.filter(item => !previousNames.has(item.inventoryItemId));
+  const addedNames = await tx.inventoryItem.findMany({
+    where: { id: { in: added.map(item => item.inventoryItemId) } },
+    select: { id: true, name: true },
+  });
+  for (const item of addedNames) previousNames.set(item.id, item.name);
+
+  await tx.loanItem.deleteMany({ where: { loanId } });
+  await tx.loanItem.createMany({
+    data: requested.map(item => ({
+      ...item, loanId, inventoryItemName: previousNames.get(item.inventoryItemId)!,
+    })),
+  });
+}
+
+async function changeOwnPendingLoan(
+  req: Request,
+  data: Prisma.LoanUpdateManyMutationInput,
+  items?: { inventoryItemId: string; quantity: number }[],
+) {
   const borrowerId = req.user?.id;
   if (!borrowerId) throw new AppError('Usuário não autenticado', 401);
 
   const where = { id: getParam(req.params.id), borrowerId };
   await prisma.$transaction(async (tx) => {
+    const cancelling = data.status === LoanStatus.cancelled;
     const { count } = await tx.loan.updateMany({
-      where: { ...where, status: { in: awaitingDecision } },
-      data,
+      where: { ...where, status: { in: cancelling ? awaitingDecision : [LoanStatus.pending] } },
+      data: { ...data, updatedAt: new Date() },
     });
 
     if (!count) {
       const ownLoan = await tx.loan.findFirst({ where, select: { id: true } });
       if (!ownLoan) throw new AppError('Empréstimo não encontrado', 404);
-      throw new AppError('Este empréstimo já recebeu uma decisão', 409);
+      throw new AppError(cancelling
+        ? 'Este empréstimo já recebeu uma decisão'
+        : 'Somente pedidos pendentes podem ser editados.', 409);
     }
 
-    if (data.status === LoanStatus.cancelled) {
+    if (items) await replaceReservedItems(tx, where.id, items);
+
+    if (cancelling) {
       const items = await tx.loanItem.findMany({
         where: { loanId: where.id },
         select: { inventoryItemId: true, quantity: true },
+        orderBy: { inventoryItemId: 'asc' },
       });
       await releaseReservation(tx, items);
     }
@@ -339,7 +387,8 @@ export async function editOwnPendingLoan(req: Request, res: Response, next: Next
     return;
   }
   try {
-    await changeOwnPendingLoan(req, result.data);
+    const { items, notes } = result.data;
+    await changeOwnPendingLoan(req, { notes }, items);
     sendSuccess(res, null, 'Empréstimo atualizado');
   } catch (err) {
     next(err);
@@ -365,10 +414,7 @@ export async function updateLoanStatus(
     const { status, labObservation, dueDate, returnCondition, returnObservation } = updateLoanStatusSchema.parse(req.body);
 
     const decision = await prisma.$transaction(async (tx) => {
-      const loan = await tx.loan.findUnique({
-        where: { id },
-        include: { items: true },
-      });
+      const loan = await tx.loan.findUnique({ where: { id } });
 
       if (!loan) throw new AppError('Empréstimo não encontrado', 404);
 
@@ -442,35 +488,28 @@ export async function updateLoanStatus(
       });
       if (!count) throw new AppError('O estado do empréstimo mudou. Atualize e tente novamente.', 409);
 
-      // Regras de negócio de estoque:
-      if (wasAwaitingDecision) {
-        // Na aprovação, a reserva passa a contar como emprestada.
-        if (status === LoanStatus.active) {
-          for (const item of loan.items) {
-            await tx.inventoryItem.update({
-              where: { id: item.inventoryItemId },
-              data: { loanedQuantity: { increment: item.quantity } },
-            });
-          }
-        }
-        // Ao rejeitar, devolve a reserva ao estoque.
-        else if (status === LoanStatus.cancelled) {
-          await releaseReservation(tx, loan.items);
-        }
-      } else if (loan.status === LoanStatus.active || loan.status === LoanStatus.overdue) {
-        // Se active -> returned: aumenta available, reduz loaned
-        if (status === LoanStatus.returned) {
-          for (const item of loan.items) {
-            await tx.inventoryItem.update({
-              where: { id: item.inventoryItemId },
-              data: {
-                availableQuantity: { increment: item.quantity },
-                loanedQuantity: { decrement: item.quantity },
-              },
-            });
-          }
-        }
+      // Read the current items after claiming the transition, so a preceding edit is visible.
+      if ((wasAwaitingDecision && isDecision) || status === LoanStatus.returned) {
+        const items = await tx.loanItem.findMany({
+          where: { loanId: id },
+          orderBy: { inventoryItemId: 'asc' },
+        });
 
+        if (status === LoanStatus.cancelled) {
+          await releaseReservation(tx, items);
+        } else {
+          for (const item of items) {
+            await tx.inventoryItem.update({
+              where: { id: item.inventoryItemId },
+              data: status === LoanStatus.active
+                ? { loanedQuantity: { increment: item.quantity } }
+                : {
+                    availableQuantity: { increment: item.quantity },
+                    loanedQuantity: { decrement: item.quantity },
+                  },
+            });
+          }
+        }
       }
 
       if (wasAwaitingDecision && isDecision) {
