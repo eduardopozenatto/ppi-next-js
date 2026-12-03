@@ -3,9 +3,11 @@ export type LoanStatus = "pending" | "in_review" | "active" | "overdue" | "retur
 export type LoanReturnCondition = "normal" | "damaged";
 
 export interface LoanItem {
+  id?: string;
   inventoryItemId: string;
   inventoryItemName: string;
   quantity: number;
+  damagedQuantity?: number | null;
 }
 
 export interface Loan {

@@ -6,6 +6,7 @@ export interface LabInventoryListItem {
   quantity: number;
   availableQuantity: number;
   loanedQuantity: number;
+  quarantinedQuantity?: number;
   image: string;
   category: string;
   description: string;

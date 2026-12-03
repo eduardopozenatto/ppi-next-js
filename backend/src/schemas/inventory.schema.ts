@@ -35,6 +35,12 @@ export const inventoryQuerySchema = z.object({
   includeInactive: z.string().optional(),
 });
 
+export const quarantineReleaseSchema = z.object({
+  requestId: z.uuid(),
+  quantity: z.number().int().min(1).max(2_147_483_647),
+  reason: z.string().trim().min(1).max(500),
+});
+
 export type CreateInventoryInput = z.infer<typeof createInventorySchema>;
 export type UpdateInventoryInput = z.infer<typeof updateInventorySchema>;
 export type InventoryQueryInput = z.infer<typeof inventoryQuerySchema>;

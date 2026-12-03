@@ -6,10 +6,12 @@ import {
   createInventorySchema,
   updateInventorySchema,
   inventoryQuerySchema,
+  quarantineReleaseSchema,
 } from '../schemas/inventory.schema';
 import { z } from 'zod';
 import { Prisma } from '../generated/prisma/client';
 import { storageService } from '../services/storage.service';
+import { isQuarantineBalanceConflict, releaseQuarantinedStock } from '../services/inventory-quarantine';
 
 /**
  * Helper to safely extract a single string param from Express 5 params.
@@ -72,6 +74,7 @@ export async function listItems(
       quantity: item.quantity,
       availableQuantity: item.availableQuantity,
       loanedQuantity: item.loanedQuantity,
+      ...(req.user?.userPermissions.manipular_estoque === true && { quarantinedQuantity: item.quarantinedQuantity }),
       image: item.image || '',
       category: item.category?.name || '',
       description: item.description,
@@ -207,7 +210,9 @@ export async function updateItem(
 
     sendSuccess(res, updatedItem, 'Item atualizado com sucesso');
   } catch (err) {
-    if (isDuplicateItemName(err)) {
+    if (isQuarantineBalanceConflict(err)) {
+      next(new AppError('O saldo informado não comporta as unidades em quarentena.', 409));
+    } else if (isDuplicateItemName(err)) {
       next(new AppError('Já existe um item com esse nome.', 409));
     } else if (err instanceof z.ZodError) {
       next(
@@ -219,14 +224,38 @@ export async function updateItem(
   }
 }
 
+export async function releaseQuarantine(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const parsed = quarantineReleaseSchema.safeParse(req.body);
+  if (!parsed.success) {
+    next(new AppError('Informe uma quantidade válida e o motivo da liberação.', 400, parsed.error.flatten().fieldErrors));
+    return;
+  }
+  if (!req.user) {
+    next(new AppError('Você não está autenticado.', 401));
+    return;
+  }
+
+  try {
+    const release = await releaseQuarantinedStock({
+      id: parsed.data.requestId,
+      inventoryItemId: getParam(req.params.id),
+      releasedById: req.user.id,
+      quantity: parsed.data.quantity,
+      reason: parsed.data.reason,
+    });
+    sendSuccess(res, release, 'Liberação registrada.');
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function deleteItem(
   req: Request,
   res: Response,
   next: NextFunction
 ): Promise<void> {
+  const id = getParam(req.params.id);
   try {
-    const id = getParam(req.params.id);
-
     // Verificar se existem empréstimos vinculados a esse item
     const loanItemCount = await prisma.loanItem.count({
       where: { inventoryItemId: id },
@@ -241,12 +270,17 @@ export async function deleteItem(
 
     // Se não houver empréstimos vinculados, deleta fisicamente do banco
     const deletedItem = await prisma.inventoryItem.delete({
-      where: { id },
+      where: { id, quarantinedQuantity: 0 },
     });
 
     sendSuccess(res, deletedItem, 'Item excluído com sucesso');
   } catch (err) {
-    next(err);
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+      const item = await prisma.inventoryItem.findUnique({ where: { id }, select: { id: true } });
+      next(item ? new AppError('O item ainda tem unidades em quarentena.', 409) : new AppError('Item não encontrado.', 404));
+    } else {
+      next(err);
+    }
   }
 }
 

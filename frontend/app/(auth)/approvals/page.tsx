@@ -76,6 +76,7 @@ function ApprovalsQueue() {
 
   const [dueDate, setDueDate] = useState("");
   const [returnCondition, setReturnCondition] = useState<LoanReturnCondition>("normal");
+  const [damagedQuantities, setDamagedQuantities] = useState<Record<string, string>>({});
   const [returnObservation, setReturnObservation] = useState("");
   const [observation, setObservation] = useState("");
   const [rejectReason, setRejectReason] = useState("");
@@ -187,6 +188,7 @@ function ApprovalsQueue() {
     setDueDate("");
     setDueDateError("");
     setReturnCondition("normal");
+    setDamagedQuantities({});
     setReturnObservation("");
     setObservation("");
     setRejectReason("");
@@ -196,6 +198,17 @@ function ApprovalsQueue() {
 
   async function updateReviewOrReturn(loan: Loan, status: "in_review" | "returned") {
     if (saving || changedLoan) return;
+    const withDamage = status === "returned" && returnCondition === "damaged";
+    const damagedItems = withDamage ? loan.items.flatMap(item => {
+      if (!item.id) return [];
+      const quantity = Number(damagedQuantities[item.id] ?? 0);
+      return quantity === 0 ? [] : [{ loanItemId: item.id, quantity, borrowed: item.quantity }];
+    }) : [];
+    if (withDamage && (!damagedItems.length || damagedItems.some(item =>
+      !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > item.borrowed))) {
+      setActionError("Informe quantas unidades foram danificadas, respeitando a quantidade de cada material.");
+      return;
+    }
     setActionError("");
     setSaving(true);
     try {
@@ -203,6 +216,7 @@ function ApprovalsQueue() {
         status,
         expectedUpdatedAt: loan.updatedAt,
         ...(status === "returned" && { returnCondition, returnObservation }),
+        ...(withDamage && { damagedItems: damagedItems.map(({ loanItemId, quantity }) => ({ loanItemId, quantity })) }),
       });
       if (status === "returned" && view === "returns") trigger.current = null;
       setSelected(null);
@@ -503,20 +517,38 @@ function ApprovalsQueue() {
               <p className="mt-2 text-sm">Confirme o retorno de todos os itens de {returnModal.borrowerName}.</p>
               <ul className="mt-2 list-inside list-disc break-words text-sm">
                 {returnModal.items.map(item => (
-                  <li key={item.inventoryItemId}>{item.quantity} × {item.inventoryItemName}</li>
+                  <li key={item.id ?? item.inventoryItemId}>{item.quantity} × {item.inventoryItemName}</li>
                 ))}
               </ul>
               <label className="mt-4 flex flex-col gap-1 text-sm font-medium">
                 Condição dos materiais
                 <select id="return-condition" value={returnCondition} disabled={saving}
-                  onChange={event => setReturnCondition(event.target.value as LoanReturnCondition)}
+                  onChange={event => {
+                    setReturnCondition(event.target.value as LoanReturnCondition);
+                    setActionError("");
+                  }}
                   className="min-h-11 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3">
                   <option value="normal">Sem danos</option>
                   <option value="damaged">Com dano</option>
                 </select>
               </label>
               {returnCondition === "damaged" && (
-                <p className="mt-2 text-sm">Identifique o material danificado na observação. Revise sua disponibilidade no estoque após a baixa.</p>
+                <fieldset className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <legend className="mb-2 text-sm font-medium">Unidades danificadas</legend>
+                  <p className="text-sm text-[var(--color-text-subtle)] sm:col-span-2">As unidades informadas vão para quarentena.</p>
+                  {returnModal.items.map(item => item.id && (
+                    <Input key={item.id}
+                      label={`${item.inventoryItemName} (até ${item.quantity})`}
+                      type="number" min={0} max={item.quantity} step={1} disabled={saving}
+                      value={damagedQuantities[item.id] ?? "0"}
+                      onChange={event => {
+                        const id = item.id;
+                        const value = event.target.value;
+                        if (id) setDamagedQuantities(previous => ({ ...previous, [id]: value }));
+                        setActionError("");
+                      }} />
+                  ))}
+                </fieldset>
               )}
               <label className="mt-4 flex flex-col gap-1 text-sm font-medium">
                 Observação de devolução (opcional)

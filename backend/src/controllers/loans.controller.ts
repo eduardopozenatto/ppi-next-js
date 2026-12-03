@@ -19,6 +19,7 @@ import { z } from 'zod';
 import { LoanStatus } from '../generated/prisma/enums';
 import { loanDueDaySql } from '../utils/loan-calendar-sql';
 import { businessDayAfter, businessDaysBetween } from '../utils/business-days';
+import { isQuarantineBalanceConflict, restoreReturnedStock } from '../services/inventory-quarantine';
 
 const awaitingDecision: LoanStatus[] = [LoanStatus.pending, LoanStatus.in_review];
 
@@ -48,9 +49,11 @@ export function formatLoan(l: Prisma.LoanGetPayload<{ include: typeof loanDetail
     borrowerName: l.borrower.name,
     borrowerEmail: l.borrower.email,
     items: l.items.map((i) => ({
+      id: i.id,
       inventoryItemId: i.inventoryItemId,
       inventoryItemName: i.inventoryItemName,
       quantity: i.quantity,
+      damagedQuantity: i.damagedQuantity,
     })),
     status: l.status,
     loanDate: l.loanDate.toISOString(),
@@ -483,7 +486,8 @@ export async function updateLoanStatus(
 ): Promise<void> {
   try {
     const id = getParam(req.params.id);
-    const { status, labObservation, dueDate, returnCondition, returnObservation, expectedUpdatedAt } = updateLoanStatusSchema.parse(req.body);
+    const { status, labObservation, dueDate, returnCondition, returnObservation, damagedItems, expectedUpdatedAt } =
+      updateLoanStatusSchema.parse(req.body);
 
     const result = await prisma.$transaction(async (tx) => {
       const loan = await tx.loan.findUnique({ where: { id } });
@@ -573,16 +577,13 @@ export async function updateLoanStatus(
 
         if (status === LoanStatus.cancelled) {
           await releaseReservation(tx, items);
+        } else if (status === LoanStatus.returned) {
+          await restoreReturnedStock(tx, items, damagedItems ?? []);
         } else {
           for (const item of items) {
             await tx.inventoryItem.update({
               where: { id: item.inventoryItemId },
-              data: status === LoanStatus.active
-                ? { loanedQuantity: { increment: item.quantity } }
-                : {
-                    availableQuantity: { increment: item.quantity },
-                    loanedQuantity: { decrement: item.quantity },
-                  },
+              data: { loanedQuantity: { increment: item.quantity } },
             });
           }
         }
@@ -614,7 +615,9 @@ export async function updateLoanStatus(
     notifyLoansChanged(borrowerId);
     sendSuccess(res, null, 'Status do empréstimo atualizado');
   } catch (err) {
-    if (err instanceof z.ZodError) {
+    if (isQuarantineBalanceConflict(err)) {
+      next(new AppError('O saldo do item precisa ser conferido antes de registrar a devolução.', 409));
+    } else if (err instanceof z.ZodError) {
       next(
         new AppError('Status inválido', 400, err.flatten().fieldErrors as any)
       );

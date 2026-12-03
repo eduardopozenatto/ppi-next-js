@@ -9,6 +9,7 @@ import { getStaticUrl } from "@/lib/static-url";
 import { useToast } from "@/components/shared/Toast";
 import { Button } from "@/components/Button/Button";
 import { InventoryLabelDialog } from "@/components/inventory/InventoryLabelDialog";
+import { QuarantineReleaseDialog } from "@/components/inventory/QuarantineReleaseDialog";
 import { inventoryLabelUrl } from "@/lib/inventory-links";
 import { useAuth } from "@/hooks/useAuth";
 import type { ApiResponse } from "@/types/api";
@@ -54,13 +55,14 @@ function ItemThumbnail({ name, image }: { name: string; image?: string | null })
 
 export function InventoryManagementTable() {
   const { user } = useAuth();
-  const canPrint = user?.userPermissions.manipular_estoque === true;
+  const canManageStock = user?.userPermissions.manipular_estoque === true;
   const [rows, setRows] = useState<LabInventoryListItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [editModal, setEditModal] = useState<EditableItem | null>(null);
   const [deleteModal, setDeleteModal] = useState<LabInventoryListItem | null>(null);
   const [label, setLabel] = useState<{ id: string; name: string; url: string } | null>(null);
+  const [release, setRelease] = useState<{ id: string; name: string; quarantinedQuantity: number } | null>(null);
   const labelTrigger = useRef<HTMLButtonElement>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -70,7 +72,7 @@ export function InventoryManagementTable() {
 
   const fetchItems = useCallback(() => (
     Promise.all([
-      api.get<ApiResponse<LabInventoryListItem[]>>("/inventory?limit=100&includeInactive=true"),
+      api.get<ApiResponse<LabInventoryListItem[]>>("/inventory/management?limit=100&includeInactive=true", { cache: "no-store" }),
       api.get<ApiResponse<Category[]>>("/categories"),
     ])
       .then(([invRes, catRes]) => {
@@ -200,15 +202,16 @@ export function InventoryManagementTable() {
               <th className="text-right tabular-nums hidden px-4 py-3 sm:table-cell">Total</th>
               <th className="text-right tabular-nums px-4 py-3">Disponível</th>
               <th className="text-right tabular-nums px-4 py-3">Emprestados</th>
+              <th className="text-right tabular-nums px-4 py-3">Quarentena</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3 text-end">Ações</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--color-border)]">
             {loading ? (
-               <tr><td colSpan={6} className="px-4 py-4 text-center text-[var(--color-text-subtle)]">Carregando...</td></tr>
+               <tr><td colSpan={8} className="px-4 py-4 text-center text-[var(--color-text-subtle)]">Carregando...</td></tr>
             ) : rows.length === 0 ? (
-               <tr><td colSpan={6} className="px-4 py-4 text-center text-[var(--color-text-subtle)]">Nenhum item encontrado.</td></tr>
+               <tr><td colSpan={8} className="px-4 py-4 text-center text-[var(--color-text-subtle)]">Nenhum item encontrado.</td></tr>
             ) : rows.map((item) => (
               <tr key={item.id} className="hover:bg-[var(--color-bg-subtle)]/60">
                 <td className="px-4 py-3">
@@ -221,6 +224,16 @@ export function InventoryManagementTable() {
                 <td className="text-right tabular-nums hidden px-4 py-3 sm:table-cell">{item.quantity}</td>
                 <td className="text-right tabular-nums px-4 py-3">{item.availableQuantity}</td>
                 <td className="text-right tabular-nums px-4 py-3">{item.loanedQuantity}</td>
+                <td className="text-right tabular-nums px-4 py-3">
+                  {item.quarantinedQuantity ?? 0}
+                  {canManageStock && (item.quarantinedQuantity ?? 0) > 0 && (
+                    <button type="button" aria-haspopup="dialog" aria-label={`Liberar unidades de ${item.name}`}
+                      onClick={() => setRelease({ id: item.id, name: item.name, quarantinedQuantity: item.quarantinedQuantity ?? 0 })}
+                      className="ml-2 rounded px-2 py-1 text-xs font-medium text-[var(--color-primary)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+                      Liberar
+                    </button>
+                  )}
+                </td>
                 <td className="px-4 py-3">
                   <button
                     type="button"
@@ -251,7 +264,7 @@ export function InventoryManagementTable() {
                       onClick={() => openEditModal(item)}
                       className="rounded px-2 py-1 text-xs font-medium text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
                     >Editar</button>
-                    {canPrint && item.isActive && (
+                    {canManageStock && item.isActive && (
                       <button type="button" aria-haspopup="dialog"
                         aria-label={`Imprimir etiqueta de ${item.name}`}
                         onClick={event => openLabel(item, event.currentTarget)}
@@ -271,10 +284,21 @@ export function InventoryManagementTable() {
         </table>
       </div>
 
-      {canPrint && label && (
+      {canManageStock && label && (
         <InventoryLabelDialog {...label} onClose={() => {
           setLabel(null);
           window.requestAnimationFrame(() => labelTrigger.current?.focus());
+        }} />
+      )}
+
+      {canManageStock && release && (
+        <QuarantineReleaseDialog item={release} onClose={() => {
+          setRelease(null);
+          void fetchItems();
+        }} onReleased={() => {
+          setRelease(null);
+          void fetchItems();
+          addToast({ title: "Liberação registrada", variant: "success" });
         }} />
       )}
 
