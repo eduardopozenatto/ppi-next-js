@@ -5,6 +5,7 @@ import { useEffect, type ReactNode } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/Button/Button";
+import { inventoryReturnPath } from "@/lib/inventory-links";
 import { PasswordResetForce } from "../auth/PasswordResetForce";
 import { FirstLoginWelcomeModal } from "../auth/FirstLoginWelcomeModal";
 
@@ -22,11 +23,12 @@ export function AuthGate({ children }: AuthGateProps) {
 
   useEffect(() => {
     if (status === "guest") {
-      router.replace("/login");
+      const returnTo = inventoryReturnPath(path);
+      router.replace(returnTo ? `/login?${new URLSearchParams({ retorno: returnTo })}` : "/login");
     } else if (denied) {
       router.replace("/dashboard");
     }
-  }, [denied, status, router]);
+  }, [denied, path, status, router]);
 
   useEffect(() => {
     if (status !== "unavailable") return;
