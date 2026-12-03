@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const createInventorySchema = z.object({
-  name: z.string().min(2, 'Nome deve ter no mínimo 2 caracteres'),
+  name: z.string().trim().min(2, 'Nome deve ter no mínimo 2 caracteres'),
   description: z.string().optional().default(''),
   isActive: z.boolean().optional().default(true),
   quantity: z.number().int().min(0, 'A quantidade não pode ser negativa'),
@@ -14,7 +14,7 @@ export const createInventorySchema = z.object({
 });
 
 export const updateInventorySchema = z.object({
-  name: z.string().min(2).optional(),
+  name: z.string().trim().min(2).optional(),
   description: z.string().optional(),
   isActive: z.boolean().optional(),
   quantity: z.number().int().min(0).optional(),

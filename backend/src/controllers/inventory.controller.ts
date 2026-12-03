@@ -8,6 +8,7 @@ import {
   inventoryQuerySchema,
 } from '../schemas/inventory.schema';
 import { z } from 'zod';
+import { Prisma } from '../generated/prisma/client';
 import { storageService } from '../services/storage.service';
 
 /**
@@ -118,6 +119,16 @@ export async function getItemById(
   }
 }
 
+function isDuplicateItemName(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
+    return false;
+  }
+  const adapterError = error.meta?.driverAdapterError as {
+    cause?: { constraint?: { index?: string } };
+  } | undefined;
+  return adapterError?.cause?.constraint?.index === 'inventory_items_normalized_name_key';
+}
+
 export async function createItem(
   req: Request,
   res: Response,
@@ -145,7 +156,9 @@ export async function createItem(
 
     sendSuccess(res, newItem, 'Item criado com sucesso', 201);
   } catch (err) {
-    if (err instanceof z.ZodError) {
+    if (isDuplicateItemName(err)) {
+      next(new AppError('Já existe um item com esse nome.', 409));
+    } else if (err instanceof z.ZodError) {
       next(
         new AppError('Dados inválidos', 400, err.flatten().fieldErrors as any)
       );
@@ -186,7 +199,9 @@ export async function updateItem(
 
     sendSuccess(res, updatedItem, 'Item atualizado com sucesso');
   } catch (err) {
-    if (err instanceof z.ZodError) {
+    if (isDuplicateItemName(err)) {
+      next(new AppError('Já existe um item com esse nome.', 409));
+    } else if (err instanceof z.ZodError) {
       next(
         new AppError('Dados inválidos', 400, err.flatten().fieldErrors as any)
       );
