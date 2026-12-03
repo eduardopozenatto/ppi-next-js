@@ -11,6 +11,7 @@ import { useToast } from "@/components/shared/Toast";
 import type { ApiResponse, PaginatedResponse } from "@/types/api";
 import type { Loan } from "@/types/loan";
 import { LoanActivityChart } from "./LoanActivityChart";
+import { InventoryDemandPanels } from "./InventoryDemandPanels";
 
 type Tab = "estoque" | "emprestimos";
 type Period = "7" | "30" | "90" | "all" | "custom";
@@ -18,8 +19,7 @@ const campusDate = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Pau
 
 interface InventoryReport {
   summary: { totalItems: number; availableQuantity: number; totalUsers: number; activeUsers: number };
-  itemsByCategory: Array<{ categoryName: string; totalItems: number; totalQuantity: number; availableQuantity: number }>;
-  mostBorrowed: Array<{ itemName: string; borrowedQuantity: number }>;
+  itemsByCategory: Array<{ categoryId: string; categoryName: string; totalItems: number; totalQuantity: number; availableQuantity: number }>;
 }
 
 interface LoansReport {
@@ -36,6 +36,7 @@ function returnDateLabel(loan: Loan) {
 export default function AdminReportsPage() {
   const [tab, setTab] = useState<Tab>("estoque");
   const [period, setPeriod] = useState<Period>("30");
+  const [demandCategory, setDemandCategory] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("period=30");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
@@ -70,7 +71,7 @@ export default function AdminReportsPage() {
 
   useEffect(() => {
     let current = true;
-    api.get<ApiResponse<InventoryReport>>("/reports/inventory")
+    api.get<ApiResponse<InventoryReport>>("/reports/inventory?includeDemand=false")
       .then(response => { if (current) setInvReport(response.data); })
       .catch(() => {
         if (current) addToast({ title: "Erro", message: "Falha ao carregar relatório de estoque", variant: "error" });
@@ -270,7 +271,16 @@ export default function AdminReportsPage() {
 
       {/* Estoque Tab */}
       {tab === "estoque" && (
-        <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
+        <div className="min-w-0 space-y-4">
+          {loansReport && (
+            <InventoryDemandPanels
+              query={resolvedQuery}
+              rangeLabel={rangeLabel}
+              categories={invReport?.itemsByCategory ?? []}
+              categoryId={demandCategory}
+              onCategoryChange={setDemandCategory}
+            />
+          )}
           {/* Items by category */}
           <div className="min-w-0 overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
             <h2 id="report-categories" className="border-b border-[var(--color-border)] px-3 py-2.5 sm:px-4 font-semibold text-[var(--color-text)]">Itens por categoria</h2>
@@ -299,31 +309,7 @@ export default function AdminReportsPage() {
             </table>
           </div>
 
-          {/* Most borrowed */}
-          <div className="min-w-0 overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
-            <h2 id="report-borrowed" className="border-b border-[var(--color-border)] px-3 py-2.5 sm:px-4 font-semibold text-[var(--color-text)]">Itens mais emprestados · histórico</h2>
-            <table aria-labelledby="report-borrowed" className="w-full text-left text-sm">
-              <thead className="bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)]">
-                <tr>
-                  <th className="px-3 py-2.5 sm:px-4">Item</th>
-                  <th className="px-3 py-2.5 sm:px-4 text-right">Quantidade total emprestada</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--color-border)]">
-                {invReport?.mostBorrowed.map((row) => (
-                  <tr key={row.itemName} className="hover:bg-[var(--color-bg-subtle)]/50">
-                    <td className="px-3 py-2.5 sm:px-4 font-medium text-[var(--color-text)]">{row.itemName}</td>
-                    <td className="px-3 py-2.5 sm:px-4 text-right tabular-nums text-[var(--color-text-subtle)]">{row.borrowedQuantity}</td>
-                  </tr>
-                ))}
-                {!invReport?.mostBorrowed.length && !inventoryLoading && (
-                  <tr>
-                    <td colSpan={2} className="px-5 py-4 text-center text-[var(--color-text-subtle)]">Sem dados de empréstimos.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+
         </div>
       )}
 

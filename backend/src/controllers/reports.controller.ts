@@ -8,6 +8,7 @@ import { AppError } from '../middlewares/errorHandler';
 import { LOAN_CAMPUS_TIME_ZONE, loanCalendarDay, loanQuerySchema } from '../schemas/loan.schema';
 import { reportLoanPeriod } from '../schemas/report-period';
 import { loanReportActivity } from '../services/loan-report-activity';
+import { inventoryDemand, rankInventoryDemand } from '../services/inventory-demand';
 import { sendPaginated, sendSuccess } from '../utils/response';
 import { formatLoan, loanDetails } from './loans.controller';
 
@@ -48,7 +49,21 @@ export const getReportLoanActivity = async (req: Request, res: Response, next: N
   }
 };
 
-export const getInventoryReport = async (_req: Request, res: Response) => {
+const inventoryDemandQuery = z.object({
+  categoryId: z.string().trim().min(1).max(128).optional(),
+});
+
+export const getInventoryDemand = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = inventoryDemandQuery.safeParse(req.query);
+    if (!parsed.success) throw new AppError('Categoria inválida.', 400);
+    sendSuccess(res, await inventoryDemand(reportLoanPeriod(req.query), parsed.data.categoryId));
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getInventoryReport = async (req: Request, res: Response) => {
   try {
     // 1. Total items and available quantity
     const totalItemsCount = await prisma.inventoryItem.count();
@@ -85,32 +100,16 @@ export const getInventoryReport = async (_req: Request, res: Response) => {
     const itemsByCategory = itemsByCategoryRaw.map((group) => {
       const category = categories.find((c) => c.id === group.categoryId);
       return {
-        categoryName: category?.name || 'Unknown',
+        categoryId: group.categoryId,
+        categoryName: category?.name || 'Sem categoria',
         totalItems: group._count._all,
         totalQuantity: group._sum.quantity || 0,
         availableQuantity: group._sum.availableQuantity || 0,
       };
     });
 
-    // 4. Most borrowed items
-    const mostBorrowedRaw = await prisma.loanItem.groupBy({
-      by: ['inventoryItemId'],
-      _sum: { quantity: true },
-      orderBy: { _sum: { quantity: 'desc' } },
-      take: 5,
-    });
-
-    const inventoryItems = await prisma.inventoryItem.findMany({
-      where: { id: { in: mostBorrowedRaw.map((i) => i.inventoryItemId) } },
-    });
-
-    const mostBorrowed = mostBorrowedRaw.map((group) => {
-      const item = inventoryItems.find((i) => i.id === group.inventoryItemId);
-      return {
-        itemName: item?.name || 'Unknown',
-        borrowedQuantity: group._sum.quantity || 0,
-      };
-    });
+    const ranked = req.query.includeDemand === 'false' ? [] : await rankInventoryDemand(reportLoanPeriod({}));
+    const mostBorrowed = ranked.map(({ itemName, borrowedQuantity }) => ({ itemName, borrowedQuantity }));
 
     return res.json({
       success: true,
