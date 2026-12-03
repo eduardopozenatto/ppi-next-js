@@ -10,6 +10,7 @@ import { api, BASE_URL } from "@/lib/api/client";
 import { useToast } from "@/components/shared/Toast";
 import type { ApiResponse, PaginatedResponse } from "@/types/api";
 import type { Loan } from "@/types/loan";
+import { LoanActivityChart } from "./LoanActivityChart";
 
 type Tab = "estoque" | "emprestimos";
 type Period = "7" | "30" | "90" | "all" | "custom";
@@ -326,6 +327,7 @@ export default function AdminReportsPage() {
         </div>
       )}
 
+      {tab === "emprestimos" && loansReport && <LoanActivityChart query={resolvedQuery} />}
       {tab === "emprestimos" && (
         <section ref={tableRegion} tabIndex={-1} aria-label="Resultados de empréstimos" className="min-w-0 space-y-3 rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
           {tableResult === "error" ? (

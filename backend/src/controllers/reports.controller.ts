@@ -7,7 +7,8 @@ import type { Prisma } from '../generated/prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import { LOAN_CAMPUS_TIME_ZONE, loanCalendarDay, loanQuerySchema } from '../schemas/loan.schema';
 import { reportLoanPeriod } from '../schemas/report-period';
-import { sendPaginated } from '../utils/response';
+import { loanReportActivity } from '../services/loan-report-activity';
+import { sendPaginated, sendSuccess } from '../utils/response';
 import { formatLoan, loanDetails } from './loans.controller';
 
 const reportLoanOrder = [{ createdAt: 'desc' }, { id: 'desc' }] satisfies Prisma.LoanOrderByWithRelationInput[];
@@ -34,6 +35,14 @@ export const listReportLoans = async (req: Request, res: Response, next: NextFun
       }),
     ], { isolationLevel: 'RepeatableRead' });
     sendPaginated(res, loans.map(formatLoan), total, page, limit);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getReportLoanActivity = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    sendSuccess(res, await loanReportActivity(reportLoanPeriod(req.query)));
   } catch (error) {
     next(error);
   }
