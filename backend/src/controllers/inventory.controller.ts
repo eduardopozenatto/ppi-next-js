@@ -26,23 +26,31 @@ export async function listItems(
   next: NextFunction
 ): Promise<void> {
   try {
-    const { search, category, page, limit, includeInactive } = inventoryQuerySchema.parse(
-      req.query
-    );
+    const { search, searchDescription, category, categoryId, availableOnly, page, limit, includeInactive } =
+      inventoryQuerySchema.parse(req.query);
 
-    const whereClause: any = {};
+    const whereClause: Prisma.InventoryItemWhereInput = {};
 
     if (search) {
-      whereClause.name = { contains: search, mode: 'insensitive' };
+      if (searchDescription === 'true') {
+        const literal = search.replace(/[\\%_]/g, '\\$&');
+        whereClause.OR = [
+          { name: { contains: literal, mode: 'insensitive' } },
+          { description: { contains: literal, mode: 'insensitive' } },
+        ];
+      } else {
+        whereClause.name = { contains: search, mode: 'insensitive' };
+      }
     }
 
+    if (categoryId) whereClause.categoryId = categoryId;
     if (category) {
-      // O front pode mandar id ou nome. Filtramos por nome se não for um CUID/UUID.
       whereClause.category = {
         name: { equals: category, mode: 'insensitive' },
       };
     }
 
+    if (availableOnly === 'true') whereClause.availableQuantity = { gt: 0 };
     if (includeInactive !== 'true') {
       whereClause.isActive = true;
     }
@@ -53,7 +61,7 @@ export async function listItems(
       include: { category: true },
       skip: (page - 1) * limit,
       take: limit,
-      orderBy: { name: 'asc' },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
     });
 
     // Mapeamos para o formato esperado pelo frontend (LabInventoryListItem)

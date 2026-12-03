@@ -3,164 +3,103 @@
 import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import type { LabInventoryList } from "@/types/lab-inventory";
-import { cn } from "@/lib/utils";
-import { getStaticUrl } from "@/lib/static-url";
-
-import { useCart } from "@/contexts/CartContext";
+import { Button } from "@/components/Button/Button";
 import { useToast } from "@/components/shared/Toast";
+import { useCart } from "@/contexts/CartContext";
+import { getStaticUrl } from "@/lib/static-url";
+import { cn } from "@/lib/utils";
+import type { LabInventoryListItem } from "@/types/lab-inventory";
 
-export interface InventoryCatalogGridProps {
-  items: LabInventoryList;
-  className?: string;
-  showImages?: boolean;
+interface InventoryCatalogGridProps {
+  items: LabInventoryListItem[];
+  showImages: boolean;
+  catalogQuery: string;
 }
 
-export function InventoryCatalogGrid({
-  items,
-  className,
-  showImages = true,
-}: InventoryCatalogGridProps) {
-  const { addItem } = useCart();
+export function InventoryCatalogGrid({ items, showImages, catalogQuery }: InventoryCatalogGridProps) {
+  const { addItem, items: cartItems } = useCart();
   const { addToast } = useToast();
-  // Estado local para controle individual de exibição de foto por item (ID -> boolean)
   const [expandedImages, setExpandedImages] = useState<Record<string, boolean>>({});
-  // Mapa de erros de carregamento de imagem para fallback gracioso
-  const [imgErrorMap, setImgErrorMap] = useState<Record<string, boolean>>({});
-
-  const [prevShowImages, setPrevShowImages] = useState(showImages);
-
-  // Reset de overrides manuais quando o alternador global de fotos mudar
-  if (prevShowImages !== showImages) {
-    setPrevShowImages(showImages);
-    setExpandedImages({});
-  }
-
-  function toggleSingleImage(id: string) {
-    setExpandedImages((prev) => {
-      const current = prev[id] ?? showImages;
-      return { ...prev, [id]: !current };
-    });
-  }
+  const [imageErrors, setImageErrors] = useState<Record<string, boolean>>({});
 
   return (
-    <section className={cn("grid grid-cols-1 gap-3.5 sm:gap-4 md:grid-cols-2 xl:grid-cols-3", className)}>
-      {Object.entries(items).map(([key, item]) => {
-        const rawSrc = getStaticUrl(item.image);
-        const src = imgErrorMap[item.id] || !rawSrc ? "/buttonIcons/box.svg" : rawSrc;
+    <section aria-label="Equipamentos encontrados" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      {items.map(item => {
+        const photo = imageErrors[item.id] ? "" : getStaticUrl(item.image);
         const available = item.availableQuantity > 0;
+        const cartItem = cartItems.find(line => line.id === item.id);
+        const canAdd = available && (!cartItem ||
+          cartItem.quantity < Math.min(cartItem.availableQuantity, item.availableQuantity));
         const isImageVisible = expandedImages[item.id] ?? showImages;
+        const detailPath = `/inventory/${encodeURIComponent(item.id)}`;
+        const detailHref = catalogQuery ? `${detailPath}?catalogo=${encodeURIComponent(catalogQuery)}` : detailPath;
 
         return (
-          <article
-            key={key}
-            className="flex flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] sm:flex-row"
-          >
-            <div className="flex min-w-0 flex-1 flex-col justify-between gap-3 p-3.5 sm:p-4">
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span
-                    className={cn(
-                      "rounded-full px-2.5 py-0.5 text-xs font-semibold border transition-all duration-200",
-                      available
-                        ? "bg-[var(--color-bg-subtle)] text-[var(--color-text)] border-[var(--color-border-strong)]"
-                        : "bg-[var(--color-bg-subtle)] text-[var(--color-text-subtle)] border-[var(--color-border)]"
-                    )}
-                  >
-                    {available ? `Em estoque: ${item.availableQuantity}` : "Indisponível"}
-                  </span>
-                  <p className="text-xs font-semibold text-[var(--color-text-subtle)]">{item.category}</p>
+          <article key={item.id} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]">
+            <Link href={detailHref} className="group block focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-primary)]">
+              {isImageVisible && (
+                <div className="relative aspect-[16/9] overflow-hidden bg-[var(--color-bg-subtle)]">
+                  <Image
+                    src={photo || "/buttonIcons/box.svg"}
+                    alt=""
+                    fill
+                    sizes="(min-width: 1280px) 30vw, (min-width: 640px) 50vw, 100vw"
+                    className={photo ? "object-cover" : "theme-icon object-contain p-10"}
+                    unoptimized
+                    onError={() => { if (photo) setImageErrors(previous => ({ ...previous, [item.id]: true })); }}
+                  />
                 </div>
-
-                <div>
-                  <Link href={`/inventory/${item.id}`} className="group">
-                    <h2 className="text-sm font-bold text-[var(--color-text)] group-hover:text-[var(--color-primary)] sm:text-base">
-                      {item.name}
-                    </h2>
-                  </Link>
-                  {item.description && (
-                    <p className="mt-1 text-xs leading-relaxed text-[var(--color-text-subtle)] line-clamp-2">
-                      {item.description}
-                    </p>
-                  )}
-                </div>
+              )}
+              <h2 className="break-words px-4 pt-4 text-base font-semibold group-hover:underline">{item.name}</h2>
+            </Link>
+            <div className="flex flex-1 flex-col gap-3 px-4 pb-4 pt-2">
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+                <span className="text-[var(--color-text-subtle)]">{item.category}</span>
+                <span className={cn("font-medium", available ? "text-[var(--color-text)]" : "text-[var(--color-text-subtle)]")}>
+                  {available ? `Disponível · ${item.availableQuantity} ${item.availableQuantity === 1 ? "unidade" : "unidades"}` : "Indisponível"}
+                </span>
               </div>
+              {item.description && <p className="line-clamp-2 break-words text-sm text-[var(--color-text-subtle)]">{item.description}</p>}
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)]/60 pt-2.5">
-                <button
-                  type="button"
-                  onClick={() => toggleSingleImage(item.id)}
-                  className="text-xs font-medium text-[var(--color-text-subtle)] hover:text-[var(--color-primary)] underline underline-offset-2 cursor-pointer"
+              <div className="mt-auto flex flex-wrap gap-x-2 gap-y-2 border-t border-[var(--color-border)] pt-3">
+                <Button
+                  variant="secondary"
+                  className="min-h-11 w-auto flex-1 px-3 py-2 text-sm sm:min-w-0"
+                  aria-label={`Adicionar ${item.name} ao carrinho`}
+                  disabled={!canAdd}
+                  onClick={() => {
+                    addItem(item, 1);
+                    addToast({
+                      title: "Adicionado ao carrinho",
+                      message: `1x ${item.name} foi adicionado ao seu carrinho.`,
+                      variant: "success",
+                    });
+                  }}
                 >
-                  {isImageVisible ? "Ocultar foto" : "Ver foto"}
-                </button>
+                  Carrinho
+                </Button>
 
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={!available}
-                    onClick={() => {
-                      if (!available) return;
-                      addItem(
-                        {
-                          id: item.id,
-                          name: item.name,
-                          category: item.category,
-                          availableQuantity: item.availableQuantity,
-                          image: item.image,
-                        },
-                        1
-                      );
-                      addToast({
-                        title: "Adicionado ao carrinho",
-                        message: `1x ${item.name} foi adicionado ao seu carrinho.`,
-                        variant: "success",
-                      });
-                    }}
-                    className={cn(
-                      "rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg-subtle)]",
-                      !available && "opacity-40 cursor-not-allowed pointer-events-none"
-                    )}
-                  >
-                    Adicionar ao carrinho
-                  </button>
-
+                {available ? (
                   <Link
                     href={`/loans/new?item=${encodeURIComponent(item.id)}`}
-                    className={cn(
-                      "rounded-xl px-3 py-1.5 text-xs font-semibold text-white transition-colors",
-                      available
-                        ? "bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)]"
-                        : "pointer-events-none bg-neutral-300 dark:bg-neutral-700"
-                    )}
-                    aria-disabled={!available}
+                    aria-label={`Solicitar ${item.name}`}
+                    className="inline-flex min-h-11 flex-1 items-center justify-center rounded-xl bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-white hover:bg-[var(--color-primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"
                   >
                     Solicitar
                   </Link>
-                </div>
+                ) : (
+                  <Button className="min-h-11 w-auto flex-1 px-3 py-2 text-sm sm:min-w-0" disabled>Solicitar</Button>
+                )}
               </div>
-            </div>
-
-            {isImageVisible && (
-              <Link
-                href={`/inventory/${item.id}`}
-                className="flex items-center justify-center shrink-0 bg-[var(--color-bg-subtle)] sm:w-32 md:w-36 transition-all duration-200 overflow-hidden"
+              <button
+                type="button"
+                className="min-h-8 self-start text-sm text-[var(--color-text-subtle)] underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]"
+                aria-label={`${isImageVisible ? "Ocultar foto" : "Ver foto"} de ${item.name}`}
+                onClick={() => setExpandedImages(previous => ({ ...previous, [item.id]: !isImageVisible }))}
               >
-                <Image
-                  src={src}
-                  alt={`Imagem do item: ${item.name}`}
-                  width={300}
-                  height={300}
-                  className={cn(
-                    "h-36 w-full sm:h-full transition-all duration-200",
-                    src.endsWith(".svg") ? "object-contain p-6" : "object-cover",
-                    src === "/buttonIcons/box.svg" && "theme-icon",
-                  )}
-                  unoptimized
-                  onError={() => setImgErrorMap((prev) => ({ ...prev, [item.id]: true }))}
-                />
-              </Link>
-            )}
+                {isImageVisible ? "Ocultar foto" : "Ver foto"}
+              </button>
+            </div>
           </article>
         );
       })}
