@@ -9,6 +9,7 @@ import { Input } from "@/components/Input/Input";
 import { CollapsibleNotice } from "@/components/shared/CollapsibleNotice";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
+import { inventoryReturnPath } from "@/lib/inventory-links";
 import { validCpf } from "@/lib/validations/cpf";
 import Link from "next/link";
 
@@ -59,7 +60,9 @@ export function AuthFormBody() {
       setError(err);
       setLoading(false);
     } else {
-      router.push("/dashboard");
+      const returnTo = inventoryReturnPath(new URLSearchParams(window.location.search).get("retorno"));
+      if (returnTo) router.replace(returnTo);
+      else router.push("/dashboard");
     }
   }
 

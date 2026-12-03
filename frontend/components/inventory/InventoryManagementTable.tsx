@@ -8,6 +8,9 @@ import { api, BASE_URL } from "@/lib/api/client";
 import { getStaticUrl } from "@/lib/static-url";
 import { useToast } from "@/components/shared/Toast";
 import { Button } from "@/components/Button/Button";
+import { InventoryLabelDialog } from "@/components/inventory/InventoryLabelDialog";
+import { inventoryLabelUrl } from "@/lib/inventory-links";
+import { useAuth } from "@/hooks/useAuth";
 import type { ApiResponse } from "@/types/api";
 import type { LabInventoryListItem } from "@/types/lab-inventory";
 import type { Category } from "@/types/settings";
@@ -50,11 +53,15 @@ function ItemThumbnail({ name, image }: { name: string; image?: string | null })
 }
 
 export function InventoryManagementTable() {
+  const { user } = useAuth();
+  const canPrint = user?.userPermissions.manipular_estoque === true;
   const [rows, setRows] = useState<LabInventoryListItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [editModal, setEditModal] = useState<EditableItem | null>(null);
   const [deleteModal, setDeleteModal] = useState<LabInventoryListItem | null>(null);
+  const [label, setLabel] = useState<{ id: string; name: string; url: string } | null>(null);
+  const labelTrigger = useRef<HTMLButtonElement>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -79,6 +86,16 @@ export function InventoryManagementTable() {
   useEffect(() => {
     void fetchItems();
   }, [fetchItems]);
+
+  function openLabel(item: LabInventoryListItem, trigger: HTMLButtonElement) {
+    const url = inventoryLabelUrl(item.id, process.env.NEXT_PUBLIC_APP_URL || window.location.origin);
+    if (!url) {
+      addToast({ title: "Etiqueta indisponível", message: "Confira a URL pública do LabControl e a referência do item.", variant: "error" });
+      return;
+    }
+    labelTrigger.current = trigger;
+    setLabel({ id: item.id, name: item.name, url });
+  }
 
   function openEditModal(item: LabInventoryListItem) {
     const cat = categories.find((c) => c.name === item.category);
@@ -234,6 +251,13 @@ export function InventoryManagementTable() {
                       onClick={() => openEditModal(item)}
                       className="rounded px-2 py-1 text-xs font-medium text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
                     >Editar</button>
+                    {canPrint && item.isActive && (
+                      <button type="button" aria-haspopup="dialog"
+                        aria-label={`Imprimir etiqueta de ${item.name}`}
+                        onClick={event => openLabel(item, event.currentTarget)}
+                        className="rounded px-2 py-1 text-xs font-medium text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]"
+                      >Imprimir etiqueta</button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setDeleteModal(item)}
@@ -246,6 +270,13 @@ export function InventoryManagementTable() {
           </tbody>
         </table>
       </div>
+
+      {canPrint && label && (
+        <InventoryLabelDialog {...label} onClose={() => {
+          setLabel(null);
+          window.requestAnimationFrame(() => labelTrigger.current?.focus());
+        }} />
+      )}
 
       {/* Edit Modal */}
       {editModal && (
