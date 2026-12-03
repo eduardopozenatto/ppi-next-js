@@ -29,7 +29,7 @@ function CatalogLoading() {
 export default function CatalogPage() {
   return (
     <div className="space-y-5">
-      <PageHeader title="Buscar itens" description="Consulte a disponibilidade dos equipamentos e faça seu pedido." />
+      <PageHeader title="Buscar itens" />
       <Suspense fallback={<CatalogLoading />}>
         <CatalogResults />
       </Suspense>
@@ -58,6 +58,7 @@ function CatalogResults() {
 
   const [revision, setRevision] = useState(0);
   const [showImages, setShowImages] = useState(true);
+  const searchInput = useRef<HTMLInputElement>(null);
   const resultsRegion = useRef<HTMLElement>(null);
   const [snapshot, setSnapshot] = useState<{
     key: string;
@@ -65,6 +66,10 @@ function CatalogResults() {
   } | null>(null);
   const key = `${endpoint}#${revision}`;
   const result = snapshot?.key === key ? snapshot.response : null;
+
+  useEffect(() => {
+    if (searchInput.current) searchInput.current.value = filters.search;
+  }, [filters.search]);
 
   useEffect(() => {
     let current = true;
@@ -80,7 +85,13 @@ function CatalogResults() {
     window.history.pushState(null, "", nextQuery ? `/items?${nextQuery}` : "/items");
   }
 
-  const clearFilters = () => navigate(emptyFilters, 1);
+  function clearFilters() {
+    if (searchInput.current) {
+      searchInput.current.value = "";
+      searchInput.current.focus();
+    }
+    navigate(emptyFilters, 1);
+  }
   const hasFilters = Boolean(filters.search || filters.category || filters.availableOnly);
 
   function goToPage(nextPage: number) {
@@ -90,7 +101,7 @@ function CatalogResults() {
 
   return (
     <>
-      <CatalogSearchBar filters={filters} onSearch={next => navigate(next, 1)} onClear={clearFilters} />
+      <CatalogSearchBar filters={filters} input={searchInput} onSearch={next => navigate(next, 1)} onClear={clearFilters} />
       <section ref={resultsRegion} tabIndex={-1} aria-label="Resultados da busca" className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--color-primary)]">
         {result === null ? <CatalogLoading /> : result === "error" ? (
           <div role="alert">
@@ -115,7 +126,7 @@ function CatalogResults() {
               <p className="text-sm font-medium text-[var(--color-text-subtle)]" role="status">
                 {result.total} {result.total === 1 ? "equipamento encontrado" : "equipamentos encontrados"}
               </p>
-              <Button variant="secondary" onClick={() => setShowImages(value => !value)} className="min-h-11 py-2 text-sm sm:min-w-0">
+              <Button variant="secondary" onClick={() => setShowImages(value => !value)} className="min-h-11 w-auto py-2 text-sm sm:min-w-0">
                 {showImages ? "Ocultar fotos" : "Mostrar fotos"}
               </Button>
             </div>
