@@ -17,10 +17,16 @@ enum UserRole {
 
 enum LoanStatus {
   pending
+  in_review
   active
   overdue
   returned
   cancelled
+}
+
+enum LoanReturnCondition {
+  normal
+  damaged
 }
 
 enum NotificationType {
@@ -137,6 +143,8 @@ model Loan {
   returnedDate   DateTime?
   notes          String?
   labObservation String?
+  returnCondition   LoanReturnCondition?
+  returnObservation String?
   returnedLate   Boolean    @default(false)
   createdAt      DateTime   @default(now())
   updatedAt      DateTime   @updatedAt

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, use } from "react";
 import Link from "next/link";
+import { LoanReturnDetails } from "@/components/loans/LoanReturnDetails";
 import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { formatDate } from "@/lib/utils";
@@ -109,6 +110,8 @@ export default function LoanDetailPage({ params }: LoanDetailPageProps) {
           </div>
         ) : null}
         
+        <LoanReturnDetails loan={loan} />
+
         {loan.labObservation ? (
           <div className="mt-4">
             <h3 className="text-sm font-semibold text-[var(--color-text)]">Observação do Laboratorista</h3>

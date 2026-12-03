@@ -17,6 +17,8 @@ import type { Prisma } from '../generated/prisma/client';
 import { z } from 'zod';
 import { LoanStatus } from '../generated/prisma/enums';
 
+const awaitingDecision: LoanStatus[] = [LoanStatus.pending, LoanStatus.in_review];
+
 const campusDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' });
 
 function pastDue(dueDate: Date, now: Date): boolean {
@@ -54,6 +56,8 @@ function formatLoan(l: Prisma.LoanGetPayload<{ include: typeof loanDetails }>) {
     notes: l.notes,
     labObservation: l.labObservation,
     returnedLate: l.returnedLate,
+    returnCondition: l.returnCondition,
+    returnObservation: l.returnObservation,
     pastDue: l.status === LoanStatus.active && pastDue(l.dueDate, new Date()),
     createdAt: l.createdAt.toISOString(),
     updatedAt: l.updatedAt.toISOString(),
@@ -111,9 +115,9 @@ async function listLoans(
     else if (searchInput?.borrowerId) whereClause.borrowerId = searchInput.borrowerId;
 
     if (status) {
-      whereClause.status = status === 'in_progress'
-        ? { in: [LoanStatus.active, LoanStatus.overdue] }
-        : status;
+      if (status === 'in_progress') whereClause.status = { in: [LoanStatus.active, LoanStatus.overdue] };
+      else if (status === 'awaiting_decision') whereClause.status = { in: awaitingDecision };
+      else whereClause.status = status;
     }
 
     const total = await prisma.loan.count({ where: whereClause });
@@ -305,14 +309,14 @@ async function changeOwnPendingLoan(req: Request, data: Prisma.LoanUpdateManyMut
   const where = { id: getParam(req.params.id), borrowerId };
   await prisma.$transaction(async (tx) => {
     const { count } = await tx.loan.updateMany({
-      where: { ...where, status: LoanStatus.pending },
+      where: { ...where, status: { in: awaitingDecision } },
       data,
     });
 
     if (!count) {
       const ownLoan = await tx.loan.findFirst({ where, select: { id: true } });
       if (!ownLoan) throw new AppError('Empréstimo não encontrado', 404);
-      throw new AppError('Este empréstimo não está mais pendente', 409);
+      throw new AppError('Este empréstimo já recebeu uma decisão', 409);
     }
 
     if (data.status === LoanStatus.cancelled) {
@@ -355,7 +359,7 @@ export async function updateLoanStatus(
 ): Promise<void> {
   try {
     const id = getParam(req.params.id);
-    const { status, labObservation, dueDate } = updateLoanStatusSchema.parse(req.body);
+    const { status, labObservation, dueDate, returnCondition, returnObservation } = updateLoanStatusSchema.parse(req.body);
 
     const decision = await prisma.$transaction(async (tx) => {
       const loan = await tx.loan.findUnique({
@@ -378,7 +382,8 @@ export async function updateLoanStatus(
       }
 
       const transitions: Record<LoanStatus, LoanStatus[]> = {
-        pending: [LoanStatus.active, LoanStatus.cancelled],
+        pending: [LoanStatus.in_review, LoanStatus.active, LoanStatus.cancelled],
+        in_review: [LoanStatus.active, LoanStatus.cancelled],
         active: [LoanStatus.overdue, LoanStatus.returned],
         overdue: [LoanStatus.returned],
         returned: [],
@@ -406,7 +411,10 @@ export async function updateLoanStatus(
         }
       }
 
-      const updatePayload: Prisma.LoanUpdateManyMutationInput = { status, labObservation };
+      const wasAwaitingDecision = awaitingDecision.includes(loan.status);
+      const isDecision = status === LoanStatus.active || status === LoanStatus.cancelled;
+      const updatePayload: Prisma.LoanUpdateManyMutationInput = { status };
+      if (isDecision) updatePayload.labObservation = labObservation;
 
       // Se aprovando e dueDate fornecida pelo admin, atualizar a data de devolução
       if (status === LoanStatus.active && dueDate) {
@@ -420,6 +428,8 @@ export async function updateLoanStatus(
         const returnedDate = new Date();
         updatePayload.returnedDate = returnedDate;
         updatePayload.returnedLate = pastDue(loan.dueDate, returnedDate);
+        updatePayload.returnCondition = returnCondition;
+        updatePayload.returnObservation = returnObservation || undefined;
       }
 
       // Disputa a transição antes de movimentar o estoque, inclusive contra cancelamento pelo titular.
@@ -430,8 +440,8 @@ export async function updateLoanStatus(
       if (!count) throw new AppError('O estado do empréstimo mudou. Atualize e tente novamente.', 409);
 
       // Regras de negócio de estoque:
-      if (loan.status === LoanStatus.pending) {
-        // Se pending -> active: aumenta o loanedQuantity
+      if (wasAwaitingDecision) {
+        // Na aprovação, a reserva passa a contar como emprestada.
         if (status === LoanStatus.active) {
           for (const item of loan.items) {
             await tx.inventoryItem.update({
@@ -440,7 +450,7 @@ export async function updateLoanStatus(
             });
           }
         }
-        // Se pending -> rejected/cancelled: readiciona a availableQuantity retida (desmarca reserva)
+        // Ao rejeitar, devolve a reserva ao estoque.
         else if (status === LoanStatus.cancelled) {
           await releaseReservation(tx, loan.items);
         }
@@ -460,7 +470,7 @@ export async function updateLoanStatus(
 
       }
 
-      if (loan.status === LoanStatus.pending && (status === LoanStatus.active || status === LoanStatus.cancelled)) {
+      if (wasAwaitingDecision && isDecision) {
         const approved = status === LoanStatus.active;
         return tx.notification.create({
           data: {

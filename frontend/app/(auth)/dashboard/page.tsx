@@ -29,7 +29,7 @@ export default function DashboardPage() {
         const [loansRes, active, pending, inventoryRes, notifRes] = await Promise.all([
           api.get<PaginatedResponse<Loan>>("/loans?limit=4"),
           api.get<PaginatedResponse<Loan>>("/loans?status=active&limit=1"),
-          api.get<PaginatedResponse<Loan>>("/loans?status=pending&limit=1"),
+          api.get<PaginatedResponse<Loan>>("/loans?status=awaiting_decision&limit=1"),
           canReadReports
             ? api.get<ApiResponse<{ summary: { availableQuantity: number } }>>("/reports/inventory").catch(() => null)
             : Promise.resolve(null),
