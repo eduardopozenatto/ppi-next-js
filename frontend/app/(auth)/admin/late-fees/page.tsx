@@ -48,7 +48,7 @@ function LateLoanList() {
 
   return (
     <div>
-      <PageHeader title="Atrasos" description="Estimativa de R$ 1,00 por dia corrido de atraso, por empréstimo." />
+      <PageHeader title="Atrasos" description="Estimativa de R$ 1,00 por dia útil de atraso, por empréstimo." />
       <form role="search" aria-label="Buscar empréstimos em atraso" className="mb-4 flex flex-wrap items-end gap-2"
         onSubmit={event => { event.preventDefault(); load({ ...query, search: term.trim(), page: 1 }); }}>
         <div className="w-full">
@@ -88,7 +88,7 @@ function LateLoanList() {
               <caption className="sr-only">Empréstimos atrasados e valores estimados</caption>
               <thead className="bg-[var(--color-bg-subtle)]">
                 <tr>
-                  {["Solicitante", "Empréstimo", "Vencimento", "Devolução", "Dias", "Estimativa", "Total por solicitante"].map(label => (
+                  {["Solicitante", "Empréstimo", "Vencimento", "Devolução", "Dias úteis", "Estimativa", "Total por solicitante"].map(label => (
                     <th key={label} scope="col" className="px-3 py-2">{label}</th>
                   ))}
                 </tr>

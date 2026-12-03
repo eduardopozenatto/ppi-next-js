@@ -18,13 +18,14 @@ import { Prisma } from '../generated/prisma/client';
 import { z } from 'zod';
 import { LoanStatus } from '../generated/prisma/enums';
 import { loanDueDaySql } from '../utils/loan-calendar-sql';
+import { businessDayAfter, businessDaysBetween } from '../utils/business-days';
 
 const awaitingDecision: LoanStatus[] = [LoanStatus.pending, LoanStatus.in_review];
 
 const campusDay = new Intl.DateTimeFormat('en-CA', { timeZone: LOAN_CAMPUS_TIME_ZONE });
 
 function pastDue(dueDate: Date, now: Date): boolean {
-  return loanCalendarDay(dueDate) < campusDay.format(now);
+  return businessDaysBetween(loanCalendarDay(dueDate), campusDay.format(now)) > 0;
 }
 
 /**
@@ -57,7 +58,7 @@ export function formatLoan(l: Prisma.LoanGetPayload<{ include: typeof loanDetail
     returnedDate: l.returnedDate?.toISOString(),
     notes: l.notes,
     labObservation: l.labObservation,
-    returnedLate: l.returnedLate,
+    returnedLate: l.returnedDate ? pastDue(l.dueDate, l.returnedDate) : l.returnedLate,
     returnCondition: l.returnCondition,
     returnObservation: l.returnObservation,
     pastDue: l.status === LoanStatus.active && pastDue(l.dueDate, new Date()),
@@ -107,18 +108,22 @@ export async function listReturnSchedule(req: Request, res: Response, next: Next
     const parsed = returnScheduleQuery.safeParse(req.query);
     if (!parsed.success) throw new AppError('Grupo ou página inválidos.', 400);
     const { group, page } = parsed.data;
-    const now = new Date().toISOString();
+    const today = campusDay.format(new Date());
+    const upcomingEnd = businessDayAfter(today, 7);
+    // No fim de semana, o último dia útil continua na faixa atual da agenda.
+    const lastBusinessDay = Prisma.sql`today - greatest(0, extract(isodow FROM today)::int - 5)`;
     const conditions = {
-      overdue: Prisma.sql`due_day < today`,
-      today: Prisma.sql`due_day = today`,
-      upcoming: Prisma.sql`due_day > today AND due_day <= today + 7`,
+      overdue: Prisma.sql`due_day < ${lastBusinessDay}`,
+      today: Prisma.sql`due_day BETWEEN ${lastBusinessDay} AND today`,
+      upcoming: Prisma.sql`due_day > today AND due_day <= ${upcomingEnd}::date
+        AND extract(isodow FROM due_day) <= 5`,
     };
 
     const { loans, total } = await prisma.$transaction(async tx => {
       const [selection] = await tx.$queryRaw<{ ids: string[]; total: number }[]>(Prisma.sql`
         WITH open_loans AS (
           SELECT id, ${loanDueDaySql(Prisma.sql`"dueDate"`)} AS due_day,
-            (${now}::timestamptz AT TIME ZONE ${LOAN_CAMPUS_TIME_ZONE})::date AS today
+            ${today}::date AS today
           FROM loans
           WHERE status IN ('active', 'overdue')
         ),
@@ -513,7 +518,7 @@ export async function updateLoanStatus(
         throw new AppError('Transição inválida para este empréstimo.', 409);
       }
       if (status === LoanStatus.overdue && !pastDue(loan.dueDate, new Date())) {
-        throw new AppError('O prazo de devolução ainda não terminou.', 409);
+        throw new AppError('Ainda não passou um dia útil após o vencimento.', 409);
       }
 
       if (status === LoanStatus.active) {
@@ -522,9 +527,9 @@ export async function updateLoanStatus(
         if (day <= campusDay.format(new Date())) {
           throw new AppError('A data de devolução deve ser posterior a hoje. Escolha outra data.', 400);
         }
-        const daysFromRequest = (Date.parse(day) - Date.parse(campusDay.format(loan.loanDate))) / 86_400_000;
+        const daysFromRequest = businessDaysBetween(campusDay.format(loan.loanDate), day);
         if (daysFromRequest < 7) {
-          throw new AppError('A devolução deve ser pelo menos 7 dias após o pedido.', 400);
+          throw new AppError('A devolução deve ser pelo menos 7 dias úteis após o pedido.', 400);
         }
         if (!isWeekdayDueDate(effectiveDate)) {
           throw new AppError('Escolha uma data de devolução de segunda a sexta-feira', 400);

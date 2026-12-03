@@ -189,7 +189,7 @@ export function NewLoanForm() {
       ) : null}
 
       <Controller name="dueDate" control={control} render={({ field }) => (
-        <ReturnDateInput {...field} id="loan-date" label="Devolução prevista (7 a 30 dias após o pedido)"
+        <ReturnDateInput {...field} id="loan-date" label="Devolução prevista (7 a 30 dias úteis após o pedido)"
           min={loanDateAfter(7)} max={loanDateAfter(30)} error={errors.dueDate?.message} />
       )} />
 

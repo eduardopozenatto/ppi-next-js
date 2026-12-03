@@ -37,7 +37,7 @@ test('pedido com dois itens notifica uma vez por aprovador efetivo', async t => 
     let error;
     await createLoan({
       user: { id: 'titular' },
-      body: { dueDate: '2026-11-30T12:00:00Z', items: ['a', 'b'].map(id => ({ inventoryItemId: id, quantity: 1 })) },
+      body: { dueDate: '2026-12-01T12:00:00Z', items: ['a', 'b'].map(id => ({ inventoryItemId: id, quantity: 1 })) },
     }, { status() { return this; }, json() {} }, err => { error = err; });
     return error;
   }
