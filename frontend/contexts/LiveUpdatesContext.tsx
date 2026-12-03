@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 import { useToast } from "@/components/shared/Toast";
 import { useAuth } from "@/hooks/useAuth";
 import { BASE_URL } from "@/lib/api/client";
@@ -10,12 +11,18 @@ import { useRefreshNotifications } from "@/contexts/NotificationsContext";
 const LoanUpdatesContext = createContext({ loans: 0, queue: 0 });
 
 export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const userId = user?.id;
+  const watchesQueue = user?.userPermissions?.aprovar_emprestimos === true;
+  const pathname = usePathname();
   const { addToast } = useToast();
   const refreshNotifications = useRefreshNotifications();
   const [loans, setLoans] = useState(0);
   const [queue, setQueue] = useState(0);
+
+  useEffect(() => {
+    if (userId != null) void refreshUser();
+  }, [pathname, refreshUser, userId]);
 
   useEffect(() => {
     if (userId == null) return;
@@ -25,26 +32,35 @@ export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
       setQueue(value => value + 1);
     }
 
+    function refreshVisibleSessionAndLoans() {
+      if (document.visibilityState !== "visible") return;
+      void refreshUser();
+      refreshLoans();
+    }
+
     function refreshVisible() {
       if (document.visibilityState !== "visible") return;
+      refreshVisibleSessionAndLoans();
       refreshNotifications();
-      refreshLoans();
     }
 
     const interval = window.setInterval(refreshVisible, 30_000);
     window.addEventListener("online", refreshVisible);
-    window.addEventListener("focus", refreshLoans);
+    window.addEventListener("focus", refreshVisibleSessionAndLoans);
+    document.addEventListener("visibilitychange", refreshVisibleSessionAndLoans);
     const seenDecisions = new Set<string>();
     const stream = typeof EventSource === "undefined" ? null :
       new EventSource(`${BASE_URL}/notifications/live`, { withCredentials: true });
 
     if (stream) {
       // The API may have changed while the stream was disconnected.
-      stream.onopen = () => { refreshNotifications(); refreshLoans(); };
+      stream.onopen = () => { void refreshUser(); refreshNotifications(); refreshLoans(); };
+      stream.onerror = () => { void refreshUser(); };
       stream.onmessage = ({ data }) => {
         let event;
         try { event = JSON.parse(data); } catch { return; }
         switch (event?.type) {
+          case "session": void refreshUser(); break;
           case "notifications": refreshNotifications(); break;
           case "loans": setLoans(value => value + 1); break;
           case "queue": setQueue(value => value + 1); break;
@@ -72,9 +88,11 @@ export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
       stream?.close();
       window.clearInterval(interval);
       window.removeEventListener("online", refreshVisible);
-      window.removeEventListener("focus", refreshLoans);
+      window.removeEventListener("focus", refreshVisibleSessionAndLoans);
+      document.removeEventListener("visibilitychange", refreshVisibleSessionAndLoans);
     };
-  }, [addToast, refreshNotifications, userId]);
+    // The server scopes queue events to permissions held when the stream opens.
+  }, [addToast, refreshNotifications, refreshUser, userId, watchesQueue]);
 
   return <LoanUpdatesContext.Provider value={{ loans, queue }}>{children}</LoanUpdatesContext.Provider>;
 }
