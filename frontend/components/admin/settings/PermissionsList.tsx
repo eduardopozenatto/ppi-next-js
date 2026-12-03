@@ -1,425 +1,286 @@
 "use client";
 
-import { Input } from "@/components/Input/Input";
-import { useCallback, useState, useRef, useEffect } from "react";
-import { Tag, TagPermissions, UserPermissionOverride } from "@/types/settings";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/Button/Button";
+import { Input } from "@/components/Input/Input";
 import { useToast } from "@/components/shared/Toast";
 import { useAuth } from "@/hooks/useAuth";
-import { PERMISSION_LABELS } from "./CategoriesList";
-import type { User } from "@/types/user";
 import { api } from "@/lib/api/client";
 import type { ApiResponse, PaginatedResponse } from "@/types/api";
+import type { Tag, TagPermissions, UserPermissionOverride } from "@/types/settings";
+import type { User } from "@/types/user";
+import { PERMISSION_LABELS } from "./CategoriesList";
+import { UserAccessDialog } from "./UserAccessDialog";
 
 type UserWithOverrides = User & { permissionOverrides?: UserPermissionOverride[] };
+
+type Editor =
+  | { kind: "permissions"; user: UserWithOverrides; tag: Tag; overrides: Partial<TagPermissions> }
+  | { kind: "tag"; user: UserWithOverrides; tagId: string };
+
+function currentOverrides(user: UserWithOverrides): Partial<TagPermissions> {
+  return user.permissionOverrides?.find(item => item.tagId === user.tagId)?.customOverrides ?? {};
+}
+
+const filterClass = "min-h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]";
+const rowButton = "min-h-10 w-auto px-3 py-2 text-sm sm:min-w-0";
 
 export function PermissionsList() {
   const { addToast } = useToast();
   const { user: sessionUser, refreshUser } = useAuth();
-  
   const [users, setUsers] = useState<UserWithOverrides[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
   const [loading, setLoading] = useState(true);
-
+  const [loadError, setLoadError] = useState(false);
   const [search, setSearch] = useState("");
   const [filterTag, setFilterTag] = useState("all");
-  const [filterCustom, setFilterCustom] = useState<"all" | "custom" | "default">("all");
-  
-  const [editModal, setEditModal] = useState<{
-    userId: string;
-    userName: string;
-    tagId: string;
-    overrides: Partial<TagPermissions>;
-    originalOverrides: Partial<TagPermissions>;
-  } | null>(null);
-  const [tagDropdownOpen, setTagDropdownOpen] = useState<string | null>(null);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const [filterCustom, setFilterCustom] = useState("all");
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const writing = useRef(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const editorTrigger = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setTagDropdownOpen(null);
-      }
+  const fetchData = useCallback(async () => {
+    try {
+      const [usersRes, tagsRes] = await Promise.all([
+        api.get<PaginatedResponse<UserWithOverrides>>("/users?limit=100", { cache: "no-store" }),
+        api.get<ApiResponse<Tag[]>>("/tags"),
+      ]);
+      setUsers(usersRes.data ?? []);
+      setTags(tagsRes.data ?? []);
+      setLoadError(false);
+    } catch {
+      setLoadError(true);
+    } finally {
+      setLoading(false);
     }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const fetchData = useCallback(() => (
-    Promise.all([
-      // Assuming limit=100 for now to display all, could be paginated
-      api.get<PaginatedResponse<UserWithOverrides>>("/users?limit=100"),
-      api.get<ApiResponse<Tag[]>>("/tags"),
-    ])
-      .then(([usersRes, tagsRes]) => {
-        setUsers(usersRes.data ?? []);
-        setTags(tagsRes.data ?? []);
-      })
-      .catch(() => {
-        addToast({ title: "Erro", message: "Falha ao carregar dados", variant: "error" });
-      })
-      .finally(() => setLoading(false))
-  ), [addToast]);
-
   useEffect(() => {
-    void fetchData();
+    const timer = window.setTimeout(() => { void fetchData(); }, 0);
+    return () => window.clearTimeout(timer);
   }, [fetchData]);
 
-  function getOverrideCount(userId: string) {
-    const user = users.find((u) => u.id === userId);
-    if (!user || !user.permissionOverrides) return 0;
-    // user.permissionOverrides should match the current tag
-    const ov = user.permissionOverrides.find((o) => o.tagId === user.tagId);
-    return ov ? Object.keys(ov.customOverrides).length : 0;
-  }
-
-  const filteredUsers = users.filter((u) => {
-    const matchSearch =
-      u.name.toLowerCase().includes(search.toLowerCase()) ||
-      u.email.toLowerCase().includes(search.toLowerCase());
-    const matchTag = filterTag === "all" || u.tagId === filterTag;
-    const overrideCount = getOverrideCount(u.id);
-    const matchCustom =
-      filterCustom === "all" ||
-      (filterCustom === "custom" && overrideCount > 0) ||
-      (filterCustom === "default" && overrideCount === 0);
-    return matchSearch && matchTag && matchCustom;
+  const term = search.trim().toLowerCase();
+  const filtered = users.filter(user => {
+    const matchSearch = user.name.toLowerCase().includes(term) || user.email.toLowerCase().includes(term);
+    const matchTag = filterTag === "all" || user.tagId === filterTag;
+    const customized = Object.keys(currentOverrides(user)).length > 0;
+    return matchSearch && matchTag && (filterCustom === "all" || (filterCustom === "custom") === customized);
   });
 
-  function getTagPermission(tagId: string, key: keyof TagPermissions): boolean {
-    const tag = tags.find((t) => t.id === tagId);
-    return tag ? tag.permissions[key] : false;
+  function isCurrentUser(user: UserWithOverrides) {
+    return String(sessionUser?.id) === String(user.id);
   }
 
-  function isCurrentSessionUser(userItem: User): boolean {
-    return sessionUser?.email?.toLowerCase() === userItem.email.toLowerCase();
-  }
-
-  function openEditModal(userId: string, userName: string) {
-    const userItem = users.find((u) => u.id === userId);
-    if (!userItem) return;
-    const tagId = userItem.tagId || (tags[0]?.id ?? "");
-    const ov = userItem.permissionOverrides?.find((o) => o.tagId === tagId);
-    const currentOverrides = ov ? { ...(ov.customOverrides as Partial<TagPermissions>) } : {};
-    
-    setEditModal({
-      userId,
-      userName,
-      tagId,
-      overrides: { ...currentOverrides },
-      originalOverrides: { ...currentOverrides },
+  function closeEditor() {
+    setEditor(null);
+    setSaveError("");
+    window.requestAnimationFrame(() => {
+      if (editorTrigger.current?.isConnected) editorTrigger.current.focus();
+      else searchInput.current?.focus();
     });
   }
 
   function toggleOverride(key: keyof TagPermissions) {
-    if (!editModal) return;
-
-    const userItem = users.find((u) => u.id === editModal.userId);
-    if (key === "gerenciar_permissoes" && userItem && isCurrentSessionUser(userItem)) {
-      return;
-    }
-
-    const current = editModal.overrides;
-    const tagDefault = getTagPermission(editModal.tagId, key);
-
-    if (key in current) {
-      const rest = { ...current };
-      delete rest[key];
-      setEditModal({ ...editModal, overrides: rest });
-    } else {
-      setEditModal({ ...editModal, overrides: { ...current, [key]: !tagDefault } });
-    }
+    if (editor?.kind !== "permissions" || writing.current) return;
+    if (key === "gerenciar_permissoes" && isCurrentUser(editor.user)) return;
+    const overrides = { ...editor.overrides };
+    if (key in overrides) delete overrides[key];
+    else overrides[key] = !editor.tag.permissions[key];
+    setEditor({ ...editor, overrides });
   }
 
-  async function handleSave() {
-    if (!editModal) return;
-
-    const originalKeys = Object.keys(editModal.originalOverrides).sort().join(",");
-    const newKeys = Object.keys(editModal.overrides).sort().join(",");
-    const originalValues = JSON.stringify(editModal.originalOverrides);
-    const newValues = JSON.stringify(editModal.overrides);
-
-    if (originalKeys === newKeys && originalValues === newValues) {
-      setEditModal(null);
-      return;
-    }
-
-    try {
-      await api.put(`/users/${editModal.userId}/permissions/${editModal.tagId}`, {
-        customOverrides: editModal.overrides
-      });
-
-      const userItem = users.find((u) => u.id === editModal.userId);
-      if (userItem && isCurrentSessionUser(userItem)) {
-        void refreshUser();
-      }
-
-      addToast({ variant: "success", title: "Permissões atualizadas", message: `As permissões de "${editModal.userName}" foram salvas.` });
-      setEditModal(null);
-      await fetchData();
-    } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao salvar permissões", variant: "error" });
-    }
+  function restoreTagDefaults() {
+    if (editor?.kind !== "permissions" || writing.current) return;
+    const ownManagement = editor.overrides.gerenciar_permissoes;
+    const overrides = isCurrentUser(editor.user) && ownManagement !== undefined
+      ? { gerenciar_permissoes: ownManagement } : {};
+    setEditor({ ...editor, overrides });
   }
 
-  async function handleChangeTag(userId: string, newTagId: string) {
-    const userItem = users.find((u) => u.id === userId);
-    if (!userItem) return;
-
-    try {
-      await api.put(`/users/${userId}`, { tagId: newTagId });
-      
-      const newTag = tags.find((t) => t.id === newTagId);
-      
-      if (isCurrentSessionUser(userItem)) {
-        void refreshUser();
+  async function save() {
+    if (!editor || writing.current) return;
+    if (editor.kind === "tag" && (!editor.tagId || editor.tagId === editor.user.tagId)) return;
+    if (editor.kind === "permissions") {
+      const original = currentOverrides(editor.user);
+      const entries = Object.entries(editor.overrides) as [keyof TagPermissions, boolean][];
+      if (entries.length === Object.keys(original).length && entries.every(([key, value]) => original[key] === value)) {
+        closeEditor();
+        return;
       }
-      
-      addToast({ variant: "success", title: "Tag alterada", message: `Tag alterada para ${newTag?.name || "nova tag"}.` });
-      setTagDropdownOpen(null);
+    }
+
+    writing.current = true;
+    setSaving(true);
+    setSaveError("");
+    try {
+      const userPath = `/users/${encodeURIComponent(editor.user.id)}`;
+      if (editor.kind === "tag") {
+        await api.put(userPath, { tagId: editor.tagId });
+      } else {
+        await api.put(`${userPath}/permissions/${encodeURIComponent(editor.tag.id)}`, { customOverrides: editor.overrides });
+      }
+      if (isCurrentUser(editor.user)) void refreshUser();
       await fetchData();
-    } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao alterar tag", variant: "error" });
+      addToast({ variant: "success", title: editor.kind === "tag" ? "Tag alterada" : "Permissões atualizadas" });
+      closeEditor();
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Não foi possível salvar a alteração.");
+    } finally {
+      writing.current = false;
+      setSaving(false);
     }
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:items-start">
-        <div className="w-full">
-          <Input label="Buscar por nome ou e-mail" type="search" placeholder="Buscar por nome ou e-mail..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)} />
+    <div className="space-y-3">
+      <div role="search" aria-label="Filtrar permissões individuais" className="flex flex-wrap items-end gap-3 border-b border-[var(--color-border)] pb-3">
+        <div className="min-w-0 flex-[1_1_16rem]">
+          <Input ref={searchInput} label="Buscar por nome ou e-mail" type="search" value={search}
+            onChange={event => setSearch(event.target.value)} />
         </div>
-        <div className="flex max-w-full flex-wrap gap-2">
-          <select
-            value={filterTag}
-            onChange={(e) => setFilterTag(e.target.value)}
-            className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-            aria-label="Filtrar por tag"
-          >
+        <label className="flex min-w-0 flex-[1_1_11rem] flex-col gap-1.5 text-sm font-medium xl:flex-[0_1_12rem]">
+          Tag
+          <select value={filterTag} onChange={event => setFilterTag(event.target.value)} className={filterClass}>
             <option value="all">Todas as tags</option>
-            {tags.map((t) => (
-              <option key={t.id} value={t.id}>{t.name}</option>
-            ))}
+            {tags.map(tag => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
           </select>
-          <select
-            value={filterCustom}
-            onChange={(e) => setFilterCustom(e.target.value as "all" | "custom" | "default")}
-            className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-            aria-label="Filtrar por status"
-          >
-            <option value="all">Todos</option>
-            <option value="custom">Customizado</option>
-            <option value="default">Padrão</option>
+        </label>
+        <label className="flex min-w-0 flex-[1_1_12rem] flex-col gap-1.5 text-sm font-medium xl:flex-[0_1_13rem]">
+          Origem das permissões
+          <select value={filterCustom} onChange={event => setFilterCustom(event.target.value)} className={filterClass}>
+            <option value="all">Todas as origens</option>
+            <option value="custom">Com ajustes individuais</option>
+            <option value="default">Sem ajustes individuais</option>
           </select>
-        </div>
+        </label>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-[var(--color-text)]">
-            <thead className="bg-[var(--color-bg-subtle)] font-medium text-[var(--color-text-subtle)]">
-              <tr>
-                <th className="px-6 py-4">Usuário</th>
-                <th className="px-6 py-4">Tag</th>
-                <th className="px-6 py-4 text-center">Customizado</th>
-                <th className="px-6 py-4 text-right">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--color-border)]">
-              {loading ? (
-                <tr><td colSpan={4} className="px-6 py-8 text-center text-sm text-[var(--color-text-subtle)]">Carregando...</td></tr>
-              ) : filteredUsers.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="px-6 py-8 text-center text-sm text-[var(--color-text-subtle)]">
-                    Nenhum usuário encontrado.
+      {loadError && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-[var(--color-danger)]">Não foi possível carregar usuários e tags.</p>
+          <Button variant="secondary" className={rowButton} onClick={() => void fetchData()}>Tentar novamente</Button>
+        </div>
+      )}
+
+      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
+        <table role="table" aria-label="Permissões por usuário" className="block w-full text-left text-sm md:table">
+          <thead role="rowgroup" className="sr-only border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)] md:not-sr-only md:table-header-group">
+            <tr><th className="px-3 py-2.5">Usuário</th><th className="px-3 py-2.5">Tag</th><th className="px-3 py-2.5">Origem</th><th className="px-3 py-2.5 text-right">Ações</th></tr>
+          </thead>
+          <tbody role="rowgroup" className="block divide-y divide-[var(--color-border)] md:table-row-group">
+            {loading ? (
+              <tr className="block md:table-row"><td colSpan={4} className="block p-4 text-center md:table-cell"><span role="status">Carregando…</span></td></tr>
+            ) : filtered.length === 0 && !loadError ? (
+              <tr className="block md:table-row"><td colSpan={4} className="block p-4 text-center md:table-cell">Nenhum usuário encontrado.</td></tr>
+            ) : filtered.map(user => {
+              const tag = tags.find(item => item.id === user.tagId);
+              const count = Object.keys(currentOverrides(user)).length;
+              return (
+                <tr role="row" key={user.id} className="grid grid-cols-2 items-center gap-2 p-3 hover:bg-[var(--color-bg-subtle)]/50 md:table-row">
+                  <td role="cell" className="col-span-2 min-w-0 break-words md:px-3 md:py-2.5">
+                    <p className="font-semibold">{user.name}</p>
+                    <p className="text-xs text-[var(--color-text-subtle)]">{user.email}</p>
+                  </td>
+                  <td role="cell" className="min-w-0 break-words md:px-3 md:py-2.5">
+                    <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-2.5 py-1 text-xs font-semibold">
+                      {tag && <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: tag.color }} />}
+                      {tag?.name ?? "Sem tag"}
+                    </span>
+                  </td>
+                  <td role="cell" className="text-xs text-[var(--color-text-subtle)] md:px-3 md:py-2.5">
+                    {count > 0 ? `Ajustes individuais: ${count}` : tag ? "Herdadas da tag" : "Sem tag atribuída"}
+                  </td>
+                  <td role="cell" className="col-span-2 md:px-3 md:py-2.5">
+                    <div className="flex flex-wrap gap-1 md:justify-end">
+                      <Button variant="ghost" className={rowButton} aria-haspopup="dialog"
+                        aria-label={`Alterar tag de ${user.name} (${user.email})`}
+                        onClick={event => {
+                          editorTrigger.current = event.currentTarget;
+                          setEditor({ kind: "tag", user, tagId: user.tagId ?? "" });
+                        }}>Alterar tag</Button>
+                      {tag && (
+                        <Button variant="secondary" className={rowButton} aria-haspopup="dialog"
+                          aria-label={`Permissões de ${user.name} (${user.email})`}
+                          onClick={event => {
+                            editorTrigger.current = event.currentTarget;
+                            setEditor({ kind: "permissions", user, tag, overrides: { ...currentOverrides(user) } });
+                          }}>Permissões</Button>
+                      )}
+                    </div>
                   </td>
                 </tr>
-              ) : (
-                filteredUsers.map((userItem) => {
-                  const tagId = userItem.tagId || "";
-                  const tag = tags.find((t) => t.id === tagId);
-                  const overrideCount = getOverrideCount(userItem.id);
-                  const isCustomized = overrideCount > 0;
-
-                  return (
-                    <tr key={userItem.id} className="transition-colors hover:bg-[var(--color-bg-subtle)]/50">
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-3">
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] text-sm font-bold text-white">
-                            {userItem.name.charAt(0).toUpperCase()}
-                          </div>
-                          <div>
-                            <div className="font-semibold">{userItem.name}</div>
-                            <div className="text-[var(--color-text-subtle)]">{userItem.email}</div>
-                          </div>
-                        </div>
-                      </td>
-
-                      <td className="px-6 py-4">
-                        <div className="relative" ref={tagDropdownOpen === userItem.id ? dropdownRef : undefined}>
-                          <button
-                            type="button"
-                            onClick={() => setTagDropdownOpen(tagDropdownOpen === userItem.id ? null : userItem.id)}
-                            className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors hover:opacity-80"
-                            style={{
-                              backgroundColor: (tag?.color || "#888") + "20",
-                              color: tag?.color || "#888",
-                            }}
-                            aria-label={`Alterar tag de ${userItem.name}`}
-                          >
-                            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: tag?.color || "#888" }} />
-                            {tag?.name || "—"}
-                            <span className="text-[10px]">{tagDropdownOpen === userItem.id ? "▲" : "▼"}</span>
-                          </button>
-
-                          {tagDropdownOpen === userItem.id && (
-                            <div className="absolute left-0 top-full z-20 mt-1 w-48 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] py-1 shadow-lg">
-                              {tags.map((t) => (
-                                <button
-                                  key={t.id}
-                                  type="button"
-                                  onClick={() => handleChangeTag(userItem.id, t.id)}
-                                  className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-[var(--color-bg-subtle)] ${
-                                    t.id === tagId ? "font-semibold" : ""
-                                  }`}
-                                >
-                                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: t.color }} />
-                                  {t.name}
-                                  {t.id === tagId && <span className="ml-auto text-[var(--color-primary)]">✓</span>}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </td>
-
-                      <td className="px-6 py-4 text-center">
-                        {isCustomized ? (
-                          <span className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 ring-1 ring-inset ring-blue-700/10 dark:bg-blue-400/10 dark:text-blue-400">
-                            Sim
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center rounded-full bg-gray-50 px-2.5 py-1 text-xs font-medium text-gray-600 ring-1 ring-inset ring-gray-500/10 dark:bg-gray-400/10 dark:text-gray-400">
-                            Não
-                          </span>
-                        )}
-                      </td>
-
-                      <td className="px-6 py-4 text-right">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          onClick={() => openEditModal(userItem.id, userItem.name)}
-                        >
-                          Permissões
-                        </Button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
 
-      {editModal && (() => {
-        const currentTag = tags.find((t) => t.id === editModal.tagId);
-        const userItem = users.find((u) => u.id === editModal.userId);
-        const isEditingSelf = userItem ? isCurrentSessionUser(userItem) : false;
+      {editor && (
+        <UserAccessDialog title={editor.kind === "tag" ? "Alterar tag" : "Permissões individuais"} busy={saving} onClose={closeEditor}>
+          <div className="mb-4 mt-2 break-words border-b border-[var(--color-border)] pb-3 text-sm">
+            <p className="font-semibold">{editor.user.name}</p>
+            <p className="text-[var(--color-text-subtle)]">{editor.user.email}</p>
+          </div>
 
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setEditModal(null)}>
-            <div
-              className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg bg-[var(--color-bg)] p-6 shadow-xl"
-              onClick={(e) => e.stopPropagation()}
-              role="dialog"
-              aria-modal="true"
-            >
-              <h2 className="text-lg font-semibold text-[var(--color-text)]">Permissões de {editModal.userName}</h2>
-              <p className="mt-1 text-sm text-[var(--color-text-subtle)]">
-                Personalize as permissões desse usuário. Permissões personalizadas sobrescrevem as permissões da tag.
-              </p>
-
-              {currentTag && (
-                <div className="mt-3 flex items-center gap-2">
-                  <span className="text-sm text-[var(--color-text-subtle)]">Tag atual:</span>
-                  <span
-                    className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                    style={{
-                      backgroundColor: (currentTag.color) + "20",
-                      color: currentTag.color,
-                    }}
-                  >
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: currentTag.color }} />
-                    {currentTag.name}
-                  </span>
-                </div>
-              )}
-
-              <div className="mt-5 space-y-2">
+          {editor.kind === "tag" ? (
+            <label className="flex flex-col gap-1.5 text-sm font-medium">
+              Nova tag
+              <select className={filterClass} value={editor.tagId} disabled={saving}
+                onChange={event => setEditor({ ...editor, tagId: event.target.value })}>
+                <option value="" disabled>Selecione uma tag</option>
+                {tags.map(tag => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
+              </select>
+            </label>
+          ) : (
+            <>
+              <p className="mb-2 text-sm">Tag atual <strong className="break-words">{editor.tag.name}</strong></p>
+              <ul className="divide-y divide-[var(--color-border)]">
                 {Object.entries(PERMISSION_LABELS).map(([key, label]) => {
-                  const permKey = key as keyof TagPermissions;
-                  const tagDefault = getTagPermission(editModal.tagId, permKey);
-                  const hasOverride = permKey in editModal.overrides;
-                  const effectiveValue = hasOverride ? editModal.overrides[permKey]! : tagDefault;
-                  const isSelfProtected = isEditingSelf && permKey === "gerenciar_permissoes";
-
+                  const permission = key as keyof TagPermissions;
+                  const custom = editor.overrides[permission];
+                  const enabled = custom ?? Boolean(editor.tag.permissions[permission]);
+                  const selfProtected = permission === "gerenciar_permissoes" && isCurrentUser(editor.user);
                   return (
-                    <div
-                      key={key}
-                      className="flex items-center justify-between gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3"
-                    >
-                      <div className="min-w-0">
-                        <span className="block break-words text-sm font-medium text-[var(--color-text)]">
-                          {label}
-                        </span>
-                        <span className="block text-xs text-[var(--color-text-subtle)]">
-                          {hasOverride ? "Personalizado" : "Herdado"}
-                        </span>
+                    <li key={key} className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="min-w-0 break-words">
+                        <p className="text-sm font-medium">{label}</p>
+                        <p className="text-xs text-[var(--color-text-subtle)]" id={`permission-source-${key}`}>
+                          {custom === undefined ? "Herdada da tag" : "Ajuste individual"} · {enabled ? "Permitida" : "Bloqueada"}
+                          {selfProtected && " · Protegida nesta conta"}
+                        </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => !isSelfProtected && toggleOverride(permKey)}
-                        disabled={isSelfProtected}
-                        className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors ${
-                          effectiveValue ? "bg-[var(--color-primary)]" : "bg-gray-300"
-                        } ${isSelfProtected ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
-                        role="switch"
-                        aria-checked={effectiveValue}
-                        aria-label={label}
-                        title={isSelfProtected ? "Você não pode remover sua própria permissão de gestão" : undefined}
-                      >
-                        <span
-                          className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-lg transition ${
-                            effectiveValue ? "translate-x-5" : "translate-x-0"
-                          }`}
-                        />
+                      <button type="button" role="switch" aria-checked={enabled} aria-label={label}
+                        aria-describedby={`permission-source-${key}`} disabled={saving || selfProtected}
+                        onClick={() => toggleOverride(permission)}
+                        className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-transparent disabled:opacity-50 ${enabled ? "bg-[var(--color-primary)]" : "bg-[var(--color-border-strong)]"}`}>
+                        <span className={`size-5 rounded-full bg-white ${enabled ? "translate-x-5" : "translate-x-0"}`} />
                       </button>
-                    </div>
+                    </li>
                   );
                 })}
-              </div>
+              </ul>
+            </>
+          )}
 
-              <div className="mt-6 flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() => setEditModal({ ...editModal, overrides: {} })}
-                  className="text-sm text-[var(--color-text-subtle)] underline hover:text-[var(--color-text)]"
-                >
-                  Resetar todos os overrides
-                </button>
-                <div className="flex gap-3">
-                  <Button type="button" variant="secondary" onClick={() => setEditModal(null)}>Cancelar</Button>
-                  <Button type="button" onClick={handleSave}>Salvar</Button>
-                </div>
-              </div>
-            </div>
+          {saveError && <p role="alert" className="mt-3 text-sm text-[var(--color-danger)]">{saveError}</p>}
+          <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-[var(--color-border)] pt-3">
+            {editor.kind === "permissions" && (
+              <Button variant="ghost" className={rowButton} disabled={saving || Object.keys(editor.overrides).length === 0}
+                onClick={restoreTagDefaults}>Restaurar permissões da tag</Button>
+            )}
+            <Button variant="secondary" className={rowButton} disabled={saving} onClick={closeEditor}>Cancelar</Button>
+            <Button className={`${rowButton} [.dark_&]:text-slate-950`}
+              disabled={saving || (editor.kind === "tag" && (!editor.tagId || editor.tagId === editor.user.tagId))}
+              onClick={() => void save()}>
+              {saving ? "Salvando…" : editor.kind === "tag" ? "Confirmar alteração" : "Salvar permissões"}
+            </Button>
           </div>
-        );
-      })()}
+        </UserAccessDialog>
+      )}
     </div>
   );
 }
