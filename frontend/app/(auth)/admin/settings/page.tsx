@@ -5,7 +5,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { PageHeader } from "@/components/shared/PageHeader";
 import Link from "next/link";
 
-const settingsCards = [
+const settingsLinks = [
   {
     href: "/admin/settings/categories",
     icon: (
@@ -43,12 +43,9 @@ export default function AdminSystemSettingsPage() {
   const { user } = useAuth();
   return (
     <div>
-      <PageHeader
-        title="Configurações do sistema"
-        description="Gerencie tags, categorias e permissões individuais do LabControl."
-      />
-      <div className="max-w-3xl divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
-        {settingsCards.filter(card => user && canOpenAdminPage(card.href, user)).map((card) => (
+      <PageHeader title="Configurações do sistema" />
+      <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
+        {settingsLinks.filter(card => user && canOpenAdminPage(card.href, user)).map((card) => (
           <Link
             key={card.href}
             href={card.href}

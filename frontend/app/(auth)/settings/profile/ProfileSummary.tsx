@@ -42,6 +42,7 @@ export function ProfileSummary() {
   const [showPassword, setShowPassword] = useState(false);
 
   const [savingName, setSavingName] = useState(false);
+  const [nameFeedback, setNameFeedback] = useState<{ text: string; error?: boolean } | null>(null);
   const [requestingEmail, setRequestingEmail] = useState(false);
   const [confirmingEmail, setConfirmingEmail] = useState(false);
   const [requestingPhone, setRequestingPhone] = useState(false);
@@ -57,18 +58,21 @@ export function ProfileSummary() {
 
   /* ─── Salvar nome Completo ─────────────────────────── */
   async function handleSaveName() {
-    if (!name.trim() || name.trim().length < 2) {
-      addToast({ variant: "error", title: "Nome inválido", message: "Informe um nome válido com no mínimo 2 caracteres." });
+    if (savingName) return;
+    if (name.trim().length < 2) {
+      setNameFeedback({ error: true, text: "Informe um nome válido com no mínimo 2 caracteres." });
+      document.getElementById("profile-name")?.focus();
       return;
     }
 
+    setNameFeedback(null);
     setSavingName(true);
     try {
       await api.patch("/auth/me", { name: name.trim() });
       await refreshUser();
-      addToast({ variant: "success", title: "Nome atualizado", message: "Seu nome foi alterado com sucesso." });
+      setNameFeedback({ text: "Nome atualizado." });
     } catch (err) {
-      addToast({ variant: "error", title: "Erro", message: err instanceof Error ? err.message : "Falha ao salvar nome" });
+      setNameFeedback({ error: true, text: err instanceof Error ? err.message : "Falha ao salvar nome." });
     } finally {
       setSavingName(false);
     }
@@ -240,75 +244,39 @@ export function ProfileSummary() {
   const avatarSrc = getStaticUrl(user.avatarUrl);
 
   return (
-    <div className="w-full space-y-5">
-      {/* Photo */}
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5">
-        <h3 className="mb-4 font-semibold text-[var(--color-text)]">Foto de perfil</h3>
-        <div className="flex items-center gap-5">
-          {avatarSrc && avatarSrc !== failedAvatarUrl ? (
-            <Image
-              src={avatarSrc}
-              width={80}
-              height={80}
-              alt={user.name}
-              onError={() => setFailedAvatarUrl(avatarSrc)}
-              className="h-20 w-20 shrink-0 rounded-full object-cover border-2 border-[var(--color-border)]"
-            />
-          ) : (
-            <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] text-2xl font-bold text-white shadow-sm">
-              {user.name.charAt(0).toUpperCase()}
-            </div>
-          )}
-          <div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              className="hidden"
-              onChange={handleAvatarChange}
-            />
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={uploadingAvatar}
-            >
-              {uploadingAvatar ? "Enviando..." : "Alterar foto"}
-            </Button>
-            <p className="mt-1.5 text-xs text-[var(--color-text-subtle)]">JPG, PNG ou WebP, máximo 2 MB</p>
-          </div>
-        </div>
-      </div>
-
+    <div className="grid w-full items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
       {/* Personal Info */}
       <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5 space-y-5">
         <div>
-          <h3 className="font-semibold text-[var(--color-text)]">Dados pessoais</h3>
-          <p className="mt-0.5 text-sm text-[var(--color-text-subtle)]">Atualize seu nome completo e contatos</p>
+          <h2 className="font-semibold text-[var(--color-text)]">Dados pessoais</h2>
         </div>
 
-        {/* Nome */}
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-          <div className="flex-1">
-            <label htmlFor="profile-name" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
-              Nome completo *
-            </label>
-            <input
-              id="profile-name"
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-            />
+        <form className="space-y-2" onSubmit={event => { event.preventDefault(); void handleSaveName(); }}>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-0 flex-[1_1_13rem]">
+              <label htmlFor="profile-name" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
+                Nome completo
+              </label>
+              <input id="profile-name" type="text" autoComplete="name" value={name} disabled={savingName}
+                aria-describedby={nameFeedback ? "profile-name-feedback" : undefined}
+                onChange={event => { setName(event.target.value); setNameFeedback(null); }}
+                className="min-h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5 text-sm focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]" />
+            </div>
+            <Button type="submit" disabled={savingName} className="min-h-11 w-auto py-2 text-sm sm:min-w-0 [.dark_&]:text-slate-950">
+              {savingName ? "Salvando…" : "Salvar nome"}
+            </Button>
           </div>
-          <Button type="button" onClick={handleSaveName} disabled={savingName} className="sm:w-auto">
-            {savingName ? "Salvando..." : "Salvar nome"}
-          </Button>
-        </div>
+          {nameFeedback && (
+            <p id="profile-name-feedback" role={nameFeedback.error ? "alert" : "status"}
+              className={`text-sm ${nameFeedback.error ? "text-[var(--color-danger)]" : "text-[var(--color-text-subtle)]"}`}>
+              {nameFeedback.text}
+            </p>
+          )}
+        </form>
 
         {/* E-mail */}
         <div className="flex flex-col gap-2 border-t border-[var(--color-border)] pt-4 sm:flex-row sm:items-end">
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
             <label htmlFor="profile-email" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
               E-mail * <span className="text-xs font-normal text-[var(--color-text-subtle)]">(Requer código de verificação)</span>
             </label>
@@ -327,7 +295,7 @@ export function ProfileSummary() {
 
         {/* Telefone */}
         <div className="flex flex-col gap-2 border-t border-[var(--color-border)] pt-4 sm:flex-row sm:items-end">
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
             <label htmlFor="profile-phone" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
               Telefone <span className="text-xs font-normal text-[var(--color-text-subtle)]">(Requer código SMS)</span>
             </label>
@@ -346,72 +314,114 @@ export function ProfileSummary() {
         </div>
       </div>
 
-      {/* Password Management */}
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5">
-        <h3 className="mb-4 font-semibold text-[var(--color-text)]">Segurança e Senha</h3>
-
-        {isInstitutional ? (
-          <CollapsibleNotice title="Autenticação Institucional Ativa (SIGAA / LDAP)">
-            <p>
-              Sua conta utiliza as credenciais do portal do IFFarroupilha. Qualquer alteração de senha deve ser realizada diretamente no portal da instituição e será sincronizada automaticamente no seu próximo login no LabControl.
-            </p>
-          </CollapsibleNotice>
-        ) : (
-          <div className="space-y-4">
+      <div className="min-w-0 space-y-4">
+        {/* Photo */}
+        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5">
+          <h2 className="mb-3 font-semibold text-[var(--color-text)]">Foto de perfil</h2>
+          <div className="flex flex-wrap items-center gap-4">
+            {avatarSrc && avatarSrc !== failedAvatarUrl ? (
+              <Image
+                src={avatarSrc}
+                width={80}
+                height={80}
+                alt={user.name}
+                onError={() => setFailedAvatarUrl(avatarSrc)}
+                className="h-20 w-20 shrink-0 rounded-full object-cover border-2 border-[var(--color-border)]"
+              />
+            ) : (
+              <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] text-2xl font-bold text-white shadow-sm">
+                {user.name.charAt(0).toUpperCase()}
+              </div>
+            )}
             <div>
-              <label htmlFor="profile-current-pw" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
-                Insira sua senha atual
-              </label>
-              <div className="relative">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={handleAvatarChange}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploadingAvatar}
+              >
+                {uploadingAvatar ? "Enviando..." : "Alterar foto"}
+              </Button>
+              <p className="mt-1.5 text-xs text-[var(--color-text-subtle)]">JPG, PNG ou WebP, máximo 2 MB</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Password Management */}
+        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5">
+          <h2 className="mb-3 font-semibold text-[var(--color-text)]">Senha</h2>
+
+          {isInstitutional ? (
+            <CollapsibleNotice title="Autenticação Institucional Ativa (SIGAA / LDAP)">
+              <p>
+                Sua conta utiliza as credenciais do portal do IFFarroupilha. Qualquer alteração de senha deve ser realizada diretamente no portal da instituição e será sincronizada automaticamente no seu próximo login no LabControl.
+              </p>
+            </CollapsibleNotice>
+          ) : (
+            <div className="space-y-4">
+              <div>
+                <label htmlFor="profile-current-pw" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
+                  Insira sua senha atual
+                </label>
+                <div className="relative">
+                  <input
+                    id="profile-current-pw"
+                    type={showPassword ? "text" : "password"}
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
+                  />
+                  <button
+                    type="button"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"
+                    onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                  >
+                    {showPassword ? "Ocultar" : "Mostrar"}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="profile-new-pw" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
+                  Digite sua nova senha
+                </label>
                 <input
-                  id="profile-current-pw"
+                  id="profile-new-pw"
                   type={showPassword ? "text" : "password"}
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
                   className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
                 />
-                <button
-                  type="button"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"
-                  onClick={() => setShowPassword(!showPassword)}
-                  aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
-                >
-                  {showPassword ? "Ocultar" : "Mostrar"}
-                </button>
               </div>
-            </div>
 
-            <div>
-              <label htmlFor="profile-new-pw" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
-                Digite sua nova senha
-              </label>
-              <input
-                id="profile-new-pw"
-                type={showPassword ? "text" : "password"}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-              />
-            </div>
+              <div>
+                <label htmlFor="profile-confirm-pw" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
+                  Repita a nova senha
+                </label>
+                <input
+                  id="profile-confirm-pw"
+                  type={showPassword ? "text" : "password"}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
+                />
+              </div>
 
-            <div>
-              <label htmlFor="profile-confirm-pw" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
-                Repita a nova senha
-              </label>
-              <input
-                id="profile-confirm-pw"
-                type={showPassword ? "text" : "password"}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-              />
+              <Button type="button" variant="secondary" onClick={handleChangeLocalPassword} disabled={changingPassword}>
+                {changingPassword ? "Alterando..." : "Alterar Senha Local"}
+              </Button>
             </div>
+          )}
+        </div>
 
-            <Button type="button" onClick={handleChangeLocalPassword} disabled={changingPassword}>
-              {changingPassword ? "Alterando..." : "Alterar Senha Local"}
-            </Button>
-          </div>
-        )}
       </div>
 
       {/* Modal de Confirmação de E-mail */}

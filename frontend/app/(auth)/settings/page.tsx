@@ -1,191 +1,108 @@
 "use client";
 
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { setLoanPopups, useLoanPopups } from "@/lib/loan-popups";
 import { canOpenAdminPage } from "@/lib/navigation";
-import { useState } from "react";
 import { PageHeader } from "@/components/shared/PageHeader";
-import { Button } from "@/components/Button/Button";
-import { useToast } from "@/components/shared/Toast";
 import { useAuth } from "@/hooks/useAuth";
 import { ProfileSummary } from "./profile/ProfileSummary";
 import { CategoriesList } from "@/components/admin/settings/CategoriesList";
 import { TagsList } from "@/components/admin/settings/TagsList";
 import { PermissionsList } from "@/components/admin/settings/PermissionsList";
 
-// TODO: substituir por chamada real quando backend estiver pronto
-
-interface NotifPref {
-  id: string;
-  label: string;
-  description: string;
-  enabled: boolean;
-  channel: "email" | "push";
-}
-
-const INITIAL_PREFS: NotifPref[] = [
-  { id: "email-loans", label: "Novos empréstimos", description: "Receba e-mail quando um empréstimo for aprovado.", enabled: true, channel: "email" },
-  { id: "email-reminders", label: "Lembretes de devolução", description: "Receba lembretes próximos à data de devolução (ex: 3 dias antes).", enabled: true, channel: "email" },
-  { id: "email-items", label: "Novos itens", description: "Receba e-mail quando novos itens forem adicionados ao sistema.", enabled: false, channel: "email" },
-];
-
-type SettingsTab = "perfil" | "notificacoes" | "tags" | "categorias" | "permissoes";
-
-interface TabConfig {
-  id: SettingsTab;
-  label: string;
-  icon: string;
-  path?: string;
-}
-
-const TABS: TabConfig[] = [
-  { id: "perfil", label: "Perfil", icon: "" },
-  { id: "notificacoes", label: "Notificações", icon: "" },
-  { id: "tags", label: "Tags", icon: "", path: "/admin/settings/tags" },
-  { id: "categorias", label: "Categorias", icon: "", path: "/admin/settings/categories" },
-  { id: "permissoes", label: "Permissões", icon: "", path: "/admin/settings/permissions" },
+const sections = [
+  { id: "perfil", label: "Perfil" },
+  { id: "notificacoes", label: "Notificações" },
+  { id: "tags", label: "Tags", path: "/admin/settings/tags" },
+  { id: "categorias", label: "Categorias", path: "/admin/settings/categories" },
+  { id: "permissoes", label: "Permissões", path: "/admin/settings/permissions" },
 ];
 
 export default function SettingsPage() {
-  const { addToast } = useToast();
-  const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<SettingsTab>("perfil");
-  const [prefs, setPrefs] = useState(INITIAL_PREFS);
-
-  const visibleTabs = TABS.filter(tab => !tab.path || (user && canOpenAdminPage(tab.path, user)));
-  const tabVisible = visibleTabs.some(tab => tab.id === activeTab);
-
-  function toggle(id: string) {
-    setPrefs((prev) => prev.map((p) => (p.id === id ? { ...p, enabled: !p.enabled } : p)));
-  }
-
-  function handleSaveNotifications() {
-    // TODO: POST /api/settings/notifications
-    addToast({
-      variant: "success",
-      title: "Preferências salvas",
-      message: "Preferências salvas com sucesso.",
-    });
-  }
-
-  const emailPrefs = prefs.filter((p) => p.channel === "email");
-  const popupsEnabled = useLoanPopups(user?.id);
-
   return (
     <div>
-      <PageHeader
-        title="Configurações"
-        description="Perfil e notificações da sua conta. As opções de administração dependem das suas permissões."
-      />
+      <PageHeader title="Configurações" />
+      <Suspense fallback={<p role="status">Carregando configurações…</p>}><SettingsContent /></Suspense>
+    </div>
+  );
+}
 
-      {/* Tabs */}
-      <div className="mb-6 border-b border-[var(--color-border)]">
-        <nav className="-mb-px flex flex-wrap gap-1" aria-label="Abas de configurações">
-          {visibleTabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2 whitespace-nowrap border-b-2 px-4 py-3 text-sm font-medium transition-colors ${
-                activeTab === tab.id
-                  ? "border-[var(--color-primary)] text-[var(--color-primary)]"
-                  : "border-transparent text-[var(--color-text-subtle)] hover:border-[var(--color-border)] hover:text-[var(--color-text)]"
-              }`}
-              aria-pressed={activeTab === tab.id}
+function SettingsContent() {
+  const { user } = useAuth();
+  const params = useSearchParams();
+  const visibleSections = sections.filter(section => !section.path || (user && canOpenAdminPage(section.path, user)));
+  const active = visibleSections.find(section => section.id === params.get("aba"))?.id ?? "perfil";
 
-            >
-              {tab.path && <span className="sr-only">Administração: </span>}
-              {tab.label}
-            </button>
-          ))}
-        </nav>
-      </div>
+  function selectSection(id: string) {
+    const next = new URLSearchParams(window.location.search);
+    if (id === "perfil") next.delete("aba");
+    else next.set("aba", id);
+    const query = next.toString();
+    window.history.pushState(null, "", query ? `/settings?${query}` : "/settings");
+  }
 
-      {/* Tab Content */}
-      <div>
-        {(activeTab === "perfil" || !tabVisible) && <ProfileSummary />}
+  return (
+    <>
+      <nav className="mb-5 flex flex-wrap gap-x-1 border-b border-[var(--color-border)]" aria-label="Seções de configurações">
+        {visibleSections.map(section => (
+          <button key={section.id} type="button" aria-pressed={active === section.id}
+            onClick={() => { if (active !== section.id) selectSection(section.id); }}
+            className={`min-h-11 border-b-2 px-3 py-2 text-sm font-semibold ${active === section.id
+              ? "border-[var(--color-primary)] text-[var(--color-text)]"
+              : "border-transparent text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"}`}>
+            {section.label}
+          </button>
+        ))}
+      </nav>
 
-        {activeTab === "notificacoes" && (
-          <div className="space-y-4">
-            {/* E-mail notifications */}
-            <section className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5">
-              <h2 className="font-semibold text-[var(--color-text)]">Notificações por e-mail</h2>
-              <p className="mt-1 text-sm text-[var(--color-text-subtle)]">
-                Configure quais notificações deseja receber por e-mail.
-              </p>
-              <ul className="mt-4 divide-y divide-[var(--color-border)]">
-                {emailPrefs.map((pref) => (
-                  <li key={pref.id} className="flex items-center justify-between gap-4 py-3">
-                    <div>
-                      <span className="text-sm font-medium text-[var(--color-text)]">{pref.label}</span>
-                      <p className="text-xs text-[var(--color-text-subtle)]">{pref.description}</p>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={pref.enabled}
-                      aria-label={pref.label}
-                      onClick={() => toggle(pref.id)}
-                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] focus:ring-offset-2 ${
-                        pref.enabled ? "bg-[var(--color-primary)]" : "bg-gray-300"
-                      }`}
-                    >
-                      <span
-                        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                          pref.enabled ? "translate-x-5" : "translate-x-0"
-                        }`}
-                      />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
+      {active === "perfil" && <ProfileSummary />}
+      {active === "notificacoes" && <NotificationPreferences />}
+      {active === "tags" && <TagsList />}
+      {active === "categorias" && <CategoriesList />}
+      {active === "permissoes" && <PermissionsList />}
+    </>
+  );
+}
 
-            <Button type="button" onClick={handleSaveNotifications}>
-              Salvar preferências de e-mail
-            </Button>
-            <section className="rounded-lg border border-[var(--color-border)] p-5">
-              <label className="flex items-center justify-between gap-4">
-                <span>
-                  <strong>Avisos de empréstimos</strong>
-                  <span className="block text-sm text-[var(--color-text-subtle)]">Exibir pop-ups de pedido, aprovação, rejeição e devolução neste navegador. As decisões ficam disponíveis em Notificações.</span>
-                </span>
-                <input type="checkbox" role="switch" checked={popupsEnabled}
-                  onChange={event => user && setLoanPopups(user.id, event.target.checked)} />
-              </label>
-            </section>
-          </div>
+function NotificationPreferences() {
+  const { user } = useAuth();
+  const popupsEnabled = useLoanPopups(user?.id);
+  const [feedback, setFeedback] = useState<{ text: string; error?: boolean } | null>(null);
+
+  function changePopups(enabled: boolean) {
+    if (!user) return;
+    try {
+      setLoanPopups(user.id, enabled);
+      setFeedback({ text: enabled ? "Pop-ups ativados neste navegador." : "Pop-ups desativados neste navegador." });
+    } catch {
+      setFeedback({ text: "Não foi possível salvar a preferência neste navegador.", error: true });
+    }
+  }
+
+  return (
+    <div className="grid items-start gap-4 xl:grid-cols-2">
+      <section aria-labelledby="popup-preferences" className="space-y-3 rounded-lg border border-[var(--color-border)] p-4 sm:p-5">
+        <h2 id="popup-preferences" className="font-semibold">Avisos de empréstimos</h2>
+        <label className="flex items-start justify-between gap-3">
+          <span className="min-w-0">
+            <span className="block text-sm font-medium">Exibir pop-ups neste navegador</span>
+            <span className="mt-1 block text-sm text-[var(--color-text-subtle)]">As decisões ficam disponíveis em Notificações.</span>
+          </span>
+          <input type="checkbox" role="switch" checked={popupsEnabled} aria-label="Exibir pop-ups de empréstimos"
+            className="mt-0.5 size-5 shrink-0 accent-[var(--color-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]"
+            onChange={event => changePopups(event.target.checked)} />
+        </label>
+        {feedback && (
+          <p role={feedback.error ? "alert" : "status"} className={`text-sm ${feedback.error ? "text-[var(--color-danger)]" : "text-[var(--color-text-subtle)]"}`}>
+            {feedback.text}
+          </p>
         )}
-
-        {activeTab === "tags" && tabVisible && (
-          <div className="space-y-6">
-            <div className="mb-2">
-              <h2 className="text-lg font-semibold text-[var(--color-text)]">Gerenciamento de tags</h2>
-              <p className="text-sm text-[var(--color-text-subtle)]">Crie e gerencie tags com permissões predefinidas.</p>
-            </div>
-            <TagsList />
-          </div>
-        )}
-
-        {activeTab === "categorias" && tabVisible && (
-          <div className="space-y-6">
-            <div className="mb-2">
-              <h2 className="text-lg font-semibold text-[var(--color-text)]">Gerenciamento de categorias</h2>
-              <p className="text-sm text-[var(--color-text-subtle)]">Adicione e gerencie categorias de itens.</p>
-            </div>
-            <CategoriesList />
-          </div>
-        )}
-
-        {activeTab === "permissoes" && tabVisible && (
-          <div className="space-y-6">
-            <div className="mb-2">
-              <h2 className="text-lg font-semibold text-[var(--color-text)]">Permissões individuais</h2>
-              <p className="text-sm text-[var(--color-text-subtle)]">Gerencie as permissões de cada usuário individualmente.</p>
-            </div>
-            <PermissionsList />
-          </div>
-        )}
-      </div>
+      </section>
+      <section aria-labelledby="email-preferences" className="space-y-2 rounded-lg border border-[var(--color-border)] p-4 sm:p-5">
+        <h2 id="email-preferences" className="font-semibold">Notificações por e-mail</h2>
+        <p className="text-sm text-[var(--color-text-subtle)]">As preferências de envio por e-mail ainda estão indisponíveis.</p>
+      </section>
     </div>
   );
 }
