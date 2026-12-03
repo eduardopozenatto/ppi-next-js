@@ -41,7 +41,7 @@ export default function AdminReportsPage() {
         const [invRes, loansRepRes, loansRes] = await Promise.all([
           api.get<ApiResponse<InventoryReport>>("/reports/inventory"),
           api.get<ApiResponse<LoansReport>>(`/reports/loans?period=${period}`),
-          api.get<ApiResponse<Loan[]>>("/loans"),
+          api.get<ApiResponse<Loan[]>>("/reports/loans/list"),
         ]);
         setInvReport(invRes.data);
         setLoansReport(loansRepRes.data);

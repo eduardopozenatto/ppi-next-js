@@ -31,13 +31,66 @@ function getParam(value: string | string[] | undefined): string {
   return value ?? '';
 }
 
-export async function listLoans(
+const loanDetails = {
+  borrower: { select: { name: true, email: true } },
+  items: true,
+} satisfies Prisma.LoanInclude;
+
+function formatLoan(l: Prisma.LoanGetPayload<{ include: typeof loanDetails }>) {
+  return {
+    id: l.id,
+    borrowerId: l.borrowerId,
+    borrowerName: l.borrower.name,
+    borrowerEmail: l.borrower.email,
+    items: l.items.map((i) => ({
+      inventoryItemId: i.inventoryItemId,
+      inventoryItemName: i.inventoryItemName,
+      quantity: i.quantity,
+    })),
+    status: l.status,
+    loanDate: l.loanDate.toISOString(),
+    dueDate: l.dueDate.toISOString(),
+    returnedDate: l.returnedDate?.toISOString(),
+    notes: l.notes,
+    labObservation: l.labObservation,
+    returnedLate: l.returnedLate,
+    pastDue: l.status === LoanStatus.active && pastDue(l.dueDate, new Date()),
+    createdAt: l.createdAt.toISOString(),
+    updatedAt: l.updatedAt.toISOString(),
+  };
+}
+
+export async function getOwnLoan(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (!req.user) throw new AppError('Usuário não autenticado', 401);
+    const loan = await prisma.loan.findFirst({
+      where: { id: getParam(req.params.id), borrowerId: req.user.id },
+      include: loanDetails,
+    });
+    if (!loan) throw new AppError('Empréstimo não encontrado', 404);
+    sendSuccess(res, formatLoan(loan));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export function listOwnLoans(req: Request, res: Response, next: NextFunction) {
+  return listLoans(req, res, next, 'own');
+}
+
+export function listAdministrativeLoans(req: Request, res: Response, next: NextFunction) {
+  return listLoans(req, res, next, 'administrative');
+}
+
+async function listLoans(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
+  scope: 'own' | 'administrative'
 ): Promise<void> {
   try {
-    const searchInput = req.method === 'POST' ? loanSearchSchema.parse(req.body) : undefined;
+    if (!req.user) throw new AppError('Usuário não autenticado', 401);
+    const searchInput = scope === 'administrative' && req.method === 'POST' ? loanSearchSchema.parse(req.body) : undefined;
     const { status, page, limit } = loanQuerySchema.parse(searchInput ?? req.query);
     const whereClause: Prisma.LoanWhereInput = {};
     if (searchInput) {
@@ -53,13 +106,7 @@ export async function listLoans(
       }
     }
 
-    // Se o usuário não tem permissão para gerenciar empréstimos de todos, ele só vê os dele.
-    if (
-      !req.user?.userPermissions.aprovar_emprestimos &&
-      !req.user?.userPermissions.gerenciar_itens
-    ) {
-      whereClause.borrowerId = req.user?.id;
-    }
+    if (scope === 'own') whereClause.borrowerId = req.user.id;
 
     if (status) {
       whereClause.status = status;
@@ -68,41 +115,13 @@ export async function listLoans(
     const total = await prisma.loan.count({ where: whereClause });
     const loans = await prisma.loan.findMany({
       where: whereClause,
-      include: {
-        borrower: {
-          select: { name: true, email: true },
-        },
-        items: true,
-      },
+      include: loanDetails,
       skip: (page - 1) * limit,
       take: limit,
       orderBy: [{ loanDate: 'desc' }, { id: 'desc' }],
     });
 
-    // Formatar de acordo com Loan no Frontend (O frontend espera arrays de `items`, `borrowerName` string root).
-    const formattedLoans = loans.map((l) => ({
-      id: l.id,
-      borrowerId: l.borrowerId,
-      borrowerName: l.borrower.name,
-      borrowerEmail: l.borrower.email,
-      items: l.items.map((i) => ({
-        inventoryItemId: i.inventoryItemId,
-        inventoryItemName: i.inventoryItemName,
-        quantity: i.quantity,
-      })),
-      status: l.status,
-      loanDate: l.loanDate.toISOString(),
-      dueDate: l.dueDate.toISOString(),
-      returnedDate: l.returnedDate?.toISOString(),
-      notes: l.notes,
-      labObservation: l.labObservation,
-      returnedLate: l.returnedLate,
-      pastDue: l.status === LoanStatus.active && pastDue(l.dueDate, new Date()),
-      createdAt: l.createdAt.toISOString(),
-      updatedAt: l.updatedAt.toISOString(),
-    }));
-
-    sendPaginated(res, formattedLoans, total, page, limit);
+    sendPaginated(res, loans.map(formatLoan), total, page, limit);
   } catch (err) {
     if (err instanceof z.ZodError) {
       next(

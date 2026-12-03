@@ -73,7 +73,7 @@ function ApprovalsQueue() {
     let current = true;
     const request = search
       ? api.post<PaginatedResponse<Loan>>("/loans/search", { search, page })
-      : api.get<PaginatedResponse<Loan>>(`/loans?page=${page}`);
+      : api.get<PaginatedResponse<Loan>>(`/loans/queue?page=${page}`);
     request.then(res => {
       if (!current) return;
       setLoans(res.data);

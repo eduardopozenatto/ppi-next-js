@@ -1,6 +1,8 @@
 import { Router, type Router as RouterType } from 'express';
 import {
-  listLoans,
+  listOwnLoans,
+  listAdministrativeLoans,
+  getOwnLoan,
   createLoan,
   editOwnPendingLoan,
   cancelOwnPendingLoan,
@@ -12,8 +14,10 @@ const router: RouterType = Router();
 
 router.use(requireAuth);
 
-router.get('/', listLoans);
-router.post('/search', requirePermission('aprovar_emprestimos'), listLoans);
+router.get('/', listOwnLoans);
+router.get('/queue', requirePermission('aprovar_emprestimos'), listAdministrativeLoans);
+router.get('/:id', getOwnLoan);
+router.post('/search', requirePermission('aprovar_emprestimos'), listAdministrativeLoans);
 router.post('/', requirePermission('pedir_emprestimos'), createLoan);
 router.patch('/:id', editOwnPendingLoan);
 router.post('/:id/cancel', cancelOwnPendingLoan);
