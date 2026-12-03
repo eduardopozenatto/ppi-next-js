@@ -64,10 +64,14 @@ export const loanQuerySchema = z.object({
 export const loanSearchSchema = z.object({
   search: z.string().trim().min(1).max(254).optional(),
   borrowerId: z.string().trim().min(1).max(128).optional(),
+  excludeLoanId: z.string().trim().min(1).max(128).optional(),
   status: z.union([z.nativeEnum(LoanStatus), z.literal('in_progress')]).optional(),
   page: z.number().int().min(1).max(1_000_000).default(1),
 }).refine(data => data.search || data.borrowerId || data.status, {
   message: 'Informe um solicitante ou uma situação para filtrar.',
+}).refine(data => !data.excludeLoanId || Boolean(data.borrowerId), {
+  path: ['borrowerId'],
+  message: 'Informe o solicitante ao consultar o histórico.',
 });
 
 export type CreateLoanInput = z.infer<typeof createLoanSchema>;
