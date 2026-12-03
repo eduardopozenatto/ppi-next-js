@@ -4,6 +4,7 @@ import { prisma } from '../config/database';
 import { Prisma } from '../generated/prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import { LOAN_CAMPUS_TIME_ZONE } from '../schemas/loan.schema';
+import { loanDueDaySql } from '../utils/loan-calendar-sql';
 
 const CENTS_PER_DAY = 100;
 const PAGE_SIZE = 10;
@@ -44,7 +45,6 @@ export async function listLateLoanEstimates(req: Request, res: Response, next: N
       : Prisma.empty;
 
   try {
-    // Same due-date convention as loanCalendarDay: legacy UTC midnight stores a civil date.
     const [resultPage] = await prisma.$queryRaw<{
       data: LateLoanEstimate[];
       total: number;
@@ -52,9 +52,7 @@ export async function listLateLoanEstimates(req: Request, res: Response, next: N
     }[]>(Prisma.sql`
       WITH calendar_days AS (
         SELECT l."id", l."borrowerId", u."name" AS "borrowerName", u."email" AS "borrowerEmail",
-          CASE WHEN l."dueDate"::time = TIME '00:00:00' THEN l."dueDate"::date
-            ELSE (l."dueDate" AT TIME ZONE 'UTC' AT TIME ZONE ${LOAN_CAMPUS_TIME_ZONE})::date
-          END AS "dueDay",
+          ${loanDueDaySql(Prisma.sql`l."dueDate"`)} AS "dueDay",
           (l."returnedDate" AT TIME ZONE 'UTC' AT TIME ZONE ${LOAN_CAMPUS_TIME_ZONE})::date AS "returnedDay",
           (CURRENT_TIMESTAMP AT TIME ZONE ${LOAN_CAMPUS_TIME_ZONE})::date AS "today"
         FROM "loans" l
