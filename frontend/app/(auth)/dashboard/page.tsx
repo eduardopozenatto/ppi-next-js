@@ -5,17 +5,20 @@ import Link from "next/link";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { formatDate } from "@/lib/utils";
 import { api } from "@/lib/api/client";
-import type { ApiResponse } from "@/types/api";
+import { useAuth } from "@/hooks/useAuth";
+import type { ApiResponse, PaginatedResponse } from "@/types/api";
 import type { Loan } from "@/types/loan";
 
 interface DashboardStats {
   activeLoans: number;
   pendingLoans: number;
-  totalAvailable: number;
+  totalAvailable: number | null;
   unreadNotifications: number;
 }
 
 export default function DashboardPage() {
+  const { user } = useAuth();
+  const canReadReports = user?.userPermissions?.gerar_relatorios === true;
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [recentLoans, setRecentLoans] = useState<Loan[]>([]);
   const [loading, setLoading] = useState(true);
@@ -23,23 +26,23 @@ export default function DashboardPage() {
   useEffect(() => {
     async function load() {
       try {
-        const [loansRes, inventoryRes, notifRes] = await Promise.all([
-          api.get<ApiResponse<Loan[]>>("/loans"),
-          api.get<ApiResponse<{ totalAvailable: number }>>("/reports/inventory"),
-          api.get<ApiResponse<{ unread: number }>>("/notifications?unread_count=true"),
+        const [loansRes, active, pending, inventoryRes, notifRes] = await Promise.all([
+          api.get<PaginatedResponse<Loan>>("/loans?limit=4"),
+          api.get<PaginatedResponse<Loan>>("/loans?status=active&limit=1"),
+          api.get<PaginatedResponse<Loan>>("/loans?status=pending&limit=1"),
+          canReadReports
+            ? api.get<ApiResponse<{ summary: { availableQuantity: number } }>>("/reports/inventory").catch(() => null)
+            : Promise.resolve(null),
+          api.get<ApiResponse<{ unread: number }>>("/notifications?unread_count=true").catch(() => null),
         ]);
 
-        const loans = loansRes.data ?? [];
-        const activeLoans = loans.filter((l) => l.status === "active").length;
-        const pendingLoans = loans.filter((l) => l.status === "pending").length;
-
         setStats({
-          activeLoans,
-          pendingLoans,
-          totalAvailable: inventoryRes.data?.totalAvailable ?? 0,
-          unreadNotifications: notifRes.data?.unread ?? 0,
+          activeLoans: active.total,
+          pendingLoans: pending.total,
+          totalAvailable: inventoryRes?.data.summary.availableQuantity ?? null,
+          unreadNotifications: notifRes?.data.unread ?? 0,
         });
-        setRecentLoans(loans.slice(0, 4));
+        setRecentLoans(loansRes.data);
       } catch {
         // Silently fail — stats will remain null (show loading/empty)
       } finally {
@@ -47,12 +50,12 @@ export default function DashboardPage() {
       }
     }
     load();
-  }, []);
+  }, [canReadReports]);
 
   if (loading) {
     return (
       <div>
-        <PageHeader title="Painel" description="Resumo do laboratório — estoque, empréstimos e alertas." />
+        <PageHeader title="Painel" description="Acompanhe seus empréstimos e notificações." />
         <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-border)] xl:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="h-28 animate-pulse rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-subtle)]" />
@@ -64,8 +67,8 @@ export default function DashboardPage() {
 
   const statCards = [
     { label: "Empréstimos ativos", value: String(stats?.activeLoans ?? 0), href: "/loans" },
-    { label: "Pedidos pendentes", value: String(stats?.pendingLoans ?? 0), href: "/approvals" },
-    { label: "Itens disponíveis", value: String(stats?.totalAvailable ?? 0), href: "/items" },
+    { label: "Pedidos pendentes", value: String(stats?.pendingLoans ?? 0), href: "/loans" },
+    { label: "Itens disponíveis", value: String(stats?.totalAvailable ?? "—"), href: "/items" },
     { label: "Notificações novas", value: String(stats?.unreadNotifications ?? 0), href: "/notifications" },
   ];
 
@@ -73,7 +76,7 @@ export default function DashboardPage() {
     <div>
       <PageHeader
         title="Painel"
-        description="Resumo do laboratório — estoque, empréstimos e alertas."
+        description="Acompanhe seus empréstimos e notificações."
       />
 
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-border)] xl:grid-cols-4">
