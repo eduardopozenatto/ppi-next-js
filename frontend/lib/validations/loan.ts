@@ -44,18 +44,20 @@ export function cartDueDate(): Date {
   return date;
 }
 
+export const loanReturnDateSchema = z.string({ error: "Informe a data de devolução" }).min(1, "Informe a data de devolução")
+  .transform(parseReturnDay)
+  .pipe(z.iso.date({ error: "Informe uma data válida no formato DD/MM/AAAA." }))
+  .refine((val) => val >= loanDateAfter(0), { message: "A devolução não pode ser anterior à data do pedido", abort: true })
+  .refine((val) => val >= loanDateAfter(7), "A devolução deve ser pelo menos 7 dias após o pedido")
+  .refine((val) => val <= loanDateAfter(30), "O período de empréstimo não pode exceder 30 dias")
+  .refine(isWeekday, "Escolha uma data de devolução de segunda a sexta-feira");
+
 export const newLoanSchema = z.object({
   borrowerName: z.string().min(2, "Nome obrigatório"),
   borrowerEmail: z.string().email("E-mail inválido"),
   itemId: z.string().min(1, "Selecione um item"),
   quantity: z.number().int().min(1).max(99),
-  dueDate: z.string({ error: "Informe a data de devolução" }).min(1, "Informe a data de devolução")
-    .transform(parseReturnDay)
-    .pipe(z.iso.date({ error: "Informe uma data válida no formato DD/MM/AAAA." }))
-    .refine((val) => val >= loanDateAfter(0), { message: "A devolução não pode ser anterior à data do pedido", abort: true })
-    .refine((val) => val >= loanDateAfter(7), "A devolução deve ser pelo menos 7 dias após o pedido")
-    .refine((val) => val <= loanDateAfter(30), "O período de empréstimo não pode exceder 30 dias")
-    .refine(isWeekday, "Escolha uma data de devolução de segunda a sexta-feira"),
+  dueDate: loanReturnDateSchema,
   notes: z.string().optional(),
 });
 
