@@ -8,6 +8,7 @@ export type NavItemId =
   | "aprovations"
   | "users"
   | "reports"
+  | "lateFees"
   | "config"
   | "carshop";
 
@@ -68,6 +69,14 @@ export const NAV_ITEMS: NavItemConfig[] = [
     label: "Usuários",
     iconSrc: "/buttonIcons/users.svg",
     permission: "gerenciar_usuarios",
+    section: "admin",
+  },
+  {
+    id: "lateFees",
+    href: "/admin/late-fees",
+    label: "Atrasos",
+    iconSrc: "/buttonIcons/calendar.svg",
+    permission: "consultar_atrasos",
     section: "admin",
   },
   {
