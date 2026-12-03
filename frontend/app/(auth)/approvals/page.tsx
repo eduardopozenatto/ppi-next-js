@@ -31,6 +31,7 @@ function ApprovalsQueue() {
   const [action, setAction] = useState<"review" | "approve" | "reject">("review");
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
   const [actionError, setActionError] = useState("");
   const [saving, setSaving] = useState(false);
   const approveModal = action === "approve" ? selected : null;
@@ -39,11 +40,13 @@ function ApprovalsQueue() {
 
   useEffect(() => {
     const element = dialog.current;
+    const searchInput = searchField.current;
     if (!selected || !element) return;
     element.showModal();
     return () => {
       element.close();
-      trigger.current?.focus();
+      if (trigger.current?.isConnected) trigger.current.focus();
+      else searchInput?.focus();
     };
   }, [selected]);
 
@@ -61,6 +64,11 @@ function ApprovalsQueue() {
   const [page, setPage] = useState(1);
   const [term, setTerm] = useState("");
   const [search, setSearch] = useState("");
+  const [borrower, setBorrower] = useState<Pick<Loan, "borrowerId" | "borrowerName" | "borrowerEmail"> | null>(null);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [total, setTotal] = useState(0);
+  const [loadError, setLoadError] = useState(false);
+  const hasFilters = Boolean(search || borrower || statusFilter);
   const [revision, setRevision] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
 
@@ -71,28 +79,54 @@ function ApprovalsQueue() {
 
   useEffect(() => {
     let current = true;
-    const request = search
-      ? api.post<PaginatedResponse<Loan>>("/loans/search", { search, page })
+    const request = hasFilters
+      ? api.post<PaginatedResponse<Loan>>("/loans/search", {
+          search: search || undefined,
+          borrowerId: borrower?.borrowerId,
+          status: statusFilter || undefined,
+          page,
+        })
       : api.get<PaginatedResponse<Loan>>(`/loans/queue?page=${page}`);
+    let needsAnotherPage = false;
     request.then(res => {
       if (!current) return;
+      const lastPage = Math.max(1, res.totalPages);
+      if (page > lastPage) {
+        needsAnotherPage = true;
+        setPage(lastPage);
+        return;
+      }
       setLoans(res.data);
+      setTotal(res.total);
+      setLoadError(false);
       setTotalPages(res.totalPages);
     }).catch(() => {
       if (!current) return;
       setLoans([]);
+      setLoadError(true);
+      setTotal(0);
       setTotalPages(0);
-      addToast({ title: "Erro", message: "Falha ao carregar empréstimos", variant: "error" });
-    }).finally(() => { if (current) setLoading(false); });
+    }).finally(() => { if (current && !needsAnotherPage) setLoading(false); });
     return () => { current = false; };
-  }, [addToast, page, search, revision]);
+  }, [borrower, hasFilters, page, search, statusFilter, revision]);
+
+  function refreshQueue() {
+    setLoading(true);
+    setRevision(n => n + 1);
+  }
 
   function applySearch(value: string) {
     setTerm(value);
     setSearch(value.trim());
+    setBorrower(null);
     setPage(1);
-    setLoading(true);
-    setRevision(n => n + 1);
+    refreshQueue();
+  }
+
+  function filterByBorrower(loan: Loan) {
+    applySearch("");
+    setBorrower({ borrowerId: loan.borrowerId, borrowerName: loan.borrowerName, borrowerEmail: loan.borrowerEmail });
+    setSelected(null);
   }
 
   async function registerReturn(loan: Loan) {
@@ -103,7 +137,7 @@ function ApprovalsQueue() {
       await api.put(`/loans/${loan.id}/status`, { status: "returned" });
       setSelected(null);
       if (loanPopupsEnabled(currentUser?.id)) addToast({ title: "Devolução registrada", message: "Os itens voltaram ao estoque.", variant: "success" });
-      setRevision(n => n + 1);
+      refreshQueue();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Falha ao registrar devolução");
     } finally {
@@ -131,7 +165,7 @@ function ApprovalsQueue() {
       setSelected(null);
       setDueDate("");
       setObservation("");
-      setRevision(n => n + 1);
+      refreshQueue();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Falha ao aprovar");
     } finally {
@@ -152,7 +186,7 @@ function ApprovalsQueue() {
       if (loanPopupsEnabled(currentUser?.id)) addToast({ title: "Rejeitado", message: "Empréstimo rejeitado", variant: "info" });
       setSelected(null);
       setRejectReason("");
-      setRevision(n => n + 1);
+      refreshQueue();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Falha ao rejeitar");
     } finally {
@@ -170,19 +204,44 @@ function ApprovalsQueue() {
       <form role="search" aria-label="Buscar empréstimos por solicitante" className="mb-3 flex flex-wrap items-end gap-2"
         onSubmit={event => { event.preventDefault(); applySearch(term); }}>
         <div className="w-full">
-          <Input label="Solicitante" type="search" placeholder="Nome, e-mail ou CPF" value={term} maxLength={254} onChange={event => setTerm(event.target.value)} />
+          <Input ref={searchField} label="Solicitante" type="search" placeholder="Nome, e-mail ou CPF" value={term} maxLength={254} onChange={event => setTerm(event.target.value)} />
         </div>
+        <label className="flex w-full flex-col gap-1.5 text-sm font-medium sm:w-auto">
+          Situação
+          <select value={statusFilter} onChange={event => {
+            setStatusFilter(event.target.value);
+            setPage(1);
+            refreshQueue();
+          }} className="min-h-11 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+            <option value="">Todas</option>
+            <option value="pending">Pendente</option>
+            <option value="in_progress">Em empréstimo (inclui atrasados)</option>
+            <option value="returned">Devolvido</option>
+            <option value="cancelled">Cancelado</option>
+          </select>
+        </label>
         <Button type="submit">Buscar</Button>
-        {search && <Button variant="secondary" onClick={() => applySearch("")}>Limpar busca</Button>}
+        {hasFilters && <Button variant="secondary" onClick={() => { setStatusFilter(""); applySearch(""); }}>Limpar filtros</Button>}
       </form>
 
-      <p className="mb-2 text-sm text-[var(--color-text-subtle)]">
-        Nesta página: {pending.length} pendentes · {approved.length} em empréstimo · {rejected.length} rejeitados
+      {borrower && (
+        <p className="mb-2 break-words text-sm">
+          Solicitante selecionado: <strong>{borrower.borrowerName}</strong> ({borrower.borrowerEmail})
+          <Button variant="ghost" onClick={() => applySearch("")}>Remover solicitante</Button>
+        </p>
+      )}
+      <p aria-live="polite" className="mb-2 text-sm text-[var(--color-text-subtle)]">
+        {!loading && !loadError && `${total} resultados. `}Nesta página: {pending.length} pendentes · {approved.length} em empréstimo · {rejected.length} rejeitados
       </p>
       {loading ? (
         <p role="status">Carregando solicitações...</p>
+      ) : loadError ? (
+        <div className="space-y-2">
+          <p role="alert">Falha ao carregar empréstimos.</p>
+          <Button variant="secondary" onClick={refreshQueue}>Tentar novamente</Button>
+        </div>
       ) : loans.length === 0 ? (
-        <EmptyState title="Nenhum empréstimo encontrado" description={search ? "Confira o nome, o e-mail ou o CPF informado." : "Os pedidos aparecerão aqui."} />
+        <EmptyState title="Nenhum empréstimo encontrado" description={hasFilters ? "Revise ou limpe os filtros para ampliar a busca." : "Os pedidos aparecerão aqui."} />
       ) : (
         <ul aria-label="Fila de empréstimos" className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
           {loans.map(loan => (
@@ -233,12 +292,17 @@ function ApprovalsQueue() {
               <h2 id="review-title" className="text-lg font-semibold text-[var(--color-text)]">Detalhes do empréstimo</h2>
               <dl className="mt-4 space-y-3 text-sm">
                 <div><dt className="text-[var(--color-text-subtle)]">Item</dt> <dd className="font-medium text-[var(--color-text)]">{detailModal.items.map((i) => `${i.quantity} × ${i.inventoryItemName}`).join(", ")}</dd></div>
-                <div><dt className="text-[var(--color-text-subtle)]">Solicitante</dt> <dd className="font-medium text-[var(--color-text)]">{detailModal.borrowerName}</dd></div>
+                <div><dt className="text-[var(--color-text-subtle)]">Solicitante</dt> <dd className="font-medium text-[var(--color-text)]">{detailModal.borrowerName}
+                  <span className="block break-all font-normal">{detailModal.borrowerEmail}</span>
+                </dd></div>
                 <div><dt className="text-[var(--color-text-subtle)]">Quantidade</dt> <dd className="font-medium text-[var(--color-text)]">{detailModal.items.reduce((a, i) => a + i.quantity, 0)}</dd></div>
                 <div><dt className="text-[var(--color-text-subtle)]">Data da solicitação</dt> <dd className="font-medium text-[var(--color-text)]">{formatDate(detailModal.createdAt)}</dd></div>
                 {detailModal.notes && <div><dt className="text-[var(--color-text-subtle)]">Mensagem do aluno</dt><dd className="mt-1 rounded-lg border-l-4 border-l-[var(--color-primary)] bg-[var(--color-bg-subtle)] p-3 text-[var(--color-text)]">{detailModal.notes}</dd></div>}
               </dl>
               <div className="mt-6 flex flex-wrap justify-end gap-2">
+                {borrower?.borrowerId !== detailModal.borrowerId && (
+                  <Button variant="secondary" disabled={saving} onClick={() => filterByBorrower(detailModal)}>Ver empréstimos deste aluno</Button>
+                )}
                 <Button variant="secondary" disabled={saving} onClick={() => setSelected(null)}>Fechar</Button>
                 {detailModal.status === "pending" && (
                   <ApprovalsActions isOwn={String(currentUser?.id) === String(detailModal.borrowerId)}

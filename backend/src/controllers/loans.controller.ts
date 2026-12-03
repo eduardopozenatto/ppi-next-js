@@ -91,10 +91,11 @@ async function listLoans(
   try {
     if (!req.user) throw new AppError('Usuário não autenticado', 401);
     const searchInput = scope === 'administrative' && req.method === 'POST' ? loanSearchSchema.parse(req.body) : undefined;
-    const { status, page, limit } = loanQuerySchema.parse(searchInput ?? req.query);
+    const query = searchInput ? { ...searchInput, limit: 10 } : loanQuerySchema.parse(req.query);
+    const { status, page, limit } = query;
     const whereClause: Prisma.LoanWhereInput = {};
-    if (searchInput) {
-      const term = searchInput.search;
+    const term = searchInput?.search;
+    if (term) {
       if (/^(?:\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/.test(term)) {
         whereClause.borrower = { sigaaIdentity: { cpf: term.replace(/[.-]/g, '') } };
       } else {
@@ -107,9 +108,12 @@ async function listLoans(
     }
 
     if (scope === 'own') whereClause.borrowerId = req.user.id;
+    else if (searchInput?.borrowerId) whereClause.borrowerId = searchInput.borrowerId;
 
     if (status) {
-      whereClause.status = status;
+      whereClause.status = status === 'in_progress'
+        ? { in: [LoanStatus.active, LoanStatus.overdue] }
+        : status;
     }
 
     const total = await prisma.loan.count({ where: whereClause });
