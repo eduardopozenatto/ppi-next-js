@@ -5,6 +5,7 @@ import Link from "next/link";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { formatDate } from "@/lib/utils";
 import { api } from "@/lib/api/client";
+import { useUnreadNotifications } from "@/contexts/NotificationsContext";
 import { useAuth } from "@/hooks/useAuth";
 import type { ApiResponse, PaginatedResponse } from "@/types/api";
 import type { Loan } from "@/types/loan";
@@ -13,11 +14,11 @@ interface DashboardStats {
   activeLoans: number;
   pendingLoans: number;
   totalAvailable: number | null;
-  unreadNotifications: number;
 }
 
 export default function DashboardPage() {
   const { user } = useAuth();
+  const unreadNotifications = useUnreadNotifications();
   const canReadReports = user?.userPermissions?.gerar_relatorios === true;
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [recentLoans, setRecentLoans] = useState<Loan[]>([]);
@@ -26,21 +27,19 @@ export default function DashboardPage() {
   useEffect(() => {
     async function load() {
       try {
-        const [loansRes, active, pending, inventoryRes, notifRes] = await Promise.all([
+        const [loansRes, active, pending, inventoryRes] = await Promise.all([
           api.get<PaginatedResponse<Loan>>("/loans?limit=4"),
           api.get<PaginatedResponse<Loan>>("/loans?status=active&limit=1"),
           api.get<PaginatedResponse<Loan>>("/loans?status=awaiting_decision&limit=1"),
           canReadReports
             ? api.get<ApiResponse<{ summary: { availableQuantity: number } }>>("/reports/inventory").catch(() => null)
             : Promise.resolve(null),
-          api.get<ApiResponse<{ unread: number }>>("/notifications?unread_count=true").catch(() => null),
         ]);
 
         setStats({
           activeLoans: active.total,
           pendingLoans: pending.total,
           totalAvailable: inventoryRes?.data.summary.availableQuantity ?? null,
-          unreadNotifications: notifRes?.data.unread ?? 0,
         });
         setRecentLoans(loansRes.data);
       } catch {
@@ -69,7 +68,7 @@ export default function DashboardPage() {
     { label: "Empréstimos ativos", value: String(stats?.activeLoans ?? 0), href: "/loans" },
     { label: "Pedidos pendentes", value: String(stats?.pendingLoans ?? 0), href: "/loans" },
     { label: "Itens disponíveis", value: String(stats?.totalAvailable ?? "—"), href: "/items" },
-    { label: "Notificações novas", value: String(stats?.unreadNotifications ?? 0), href: "/notifications" },
+    { label: "Notificações novas", value: String(unreadNotifications.data ?? "—"), href: "/notifications" },
   ];
 
   return (
@@ -79,6 +78,14 @@ export default function DashboardPage() {
         description="Acompanhe seus empréstimos e notificações."
       />
 
+      {unreadNotifications.error && (
+        <div role="status" className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <span>Falha ao atualizar o contador de notificações.</span>
+          <button type="button" className="text-[var(--color-primary)] underline" onClick={unreadNotifications.retry}>
+            Tentar novamente
+          </button>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-border)] xl:grid-cols-4">
         {statCards.map((s) => (
           <Link

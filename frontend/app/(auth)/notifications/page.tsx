@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useState } from "react";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/Button/Button";
 import { formatDate } from "@/lib/utils";
 import { api } from "@/lib/api/client";
 import { useToast } from "@/components/shared/Toast";
+import { useNotificationList, useUnreadNotifications } from "@/contexts/NotificationsContext";
 import type { ApiResponse } from "@/types/api";
 import type { LabNotification, NotificationType } from "@/types/notification";
 
@@ -101,47 +102,27 @@ const TYPE_CONFIG: Record<
 };
 
 export default function NotificationsPage() {
-  const [notifications, setNotifications] = useState<LabNotification[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data, error, retry, notifyChange } = useNotificationList();
+  const unread = useUnreadNotifications();
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
   const [markingAll, setMarkingAll] = useState(false);
   const { addToast } = useToast();
+  const loading = data === undefined && !error;
+  const unreadCount = unread.data ?? 0;
 
-  const fetchNotifications = useCallback(() => (
-    api.get<ApiResponse<LabNotification[]>>("/notifications?limit=100")
-      .then((res) => {
-        setNotifications(res.data ?? []);
-      })
-      .catch(() => {
-        addToast({ title: "Erro", message: "Falha ao carregar notificações", variant: "error" });
-      })
-      .finally(() => setLoading(false))
-  ), [addToast]);
-
-  useEffect(() => {
-    void fetchNotifications();
-  }, [fetchNotifications]);
-
-  const unreadCount = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
-
-  const filteredNotifications = useMemo(() => {
+  const filteredNotifications = (data ?? []).filter(notification => {
     switch (activeTab) {
-      case "unread":
-        return notifications.filter((n) => !n.read);
-      case "loans":
-        return notifications.filter((n) => ["loan_request", "approval", "rejection", "reminder", "overdue"].includes(n.type));
-      case "system":
-        return notifications.filter((n) => n.type === "new_item");
-      case "all":
-      default:
-        return notifications;
+      case "unread": return !notification.read;
+      case "loans": return ["loan_request", "approval", "rejection", "reminder", "overdue"].includes(notification.type);
+      case "system": return notification.type === "new_item";
+      default: return true;
     }
-  }, [notifications, activeTab]);
+  });
 
   async function markAsRead(id: string) {
     try {
-      await api.put(`/notifications/${id}/read`, { read: true });
-      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+      const { data: updated } = await api.put<ApiResponse<LabNotification>>(`/notifications/${id}/read`, { read: true });
+      notifyChange(list => list.map(n => n.id === id ? { ...n, read: updated.read } : n));
     } catch (err) {
       addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao atualizar", variant: "error" });
     }
@@ -151,7 +132,7 @@ export default function NotificationsPage() {
     setMarkingAll(true);
     try {
       await api.put("/notifications/read-all", {});
-      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      notifyChange(list => list.map(n => ({ ...n, read: true })));
       addToast({ title: "Sucesso", message: "Todas as notificações foram marcadas como lidas", variant: "success" });
     } catch (err) {
       addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao marcar notificações", variant: "error" });
@@ -163,7 +144,7 @@ export default function NotificationsPage() {
   async function deleteNotification(id: string) {
     try {
       await api.del(`/notifications/${id}`);
-      setNotifications((prev) => prev.filter((n) => n.id !== id));
+      notifyChange(list => list.filter(n => n.id !== id));
       addToast({ title: "Excluída", message: "Notificação removida com sucesso", variant: "info" });
     } catch (err) {
       addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao excluir", variant: "error" });
@@ -210,7 +191,7 @@ export default function NotificationsPage() {
               activeTab === "all" ? "bg-white/20 text-white" : "bg-[var(--color-bg-subtle)] text-[var(--color-text-subtle)]"
             }`}
           >
-            {notifications.length}
+            {data?.length ?? 0}
           </span>
         </button>
 
@@ -261,6 +242,12 @@ export default function NotificationsPage() {
       </div>
 
       {/* Lista de Notificações */}
+      {(error || unread.error) && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+          <span>Falha ao atualizar as notificações.</span>
+          <Button variant="secondary" onClick={() => { retry(); unread.retry(); }}>Tentar novamente</Button>
+        </div>
+      )}
       {loading ? (
         <div className="space-y-3">
           {[1, 2, 3].map((i) => (
