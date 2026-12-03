@@ -15,10 +15,14 @@ import type { LabInventoryListItem } from "@/types/lab-inventory";
 
 interface InventoryDetailPageProps {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ catalogo?: string | string[] }>;
 }
 
-export default function InventoryDetailPage({ params }: InventoryDetailPageProps) {
+export default function InventoryDetailPage({ params, searchParams }: InventoryDetailPageProps) {
   const { id } = use(params);
+  const { catalogo } = use(searchParams);
+  const catalogQuery = typeof catalogo === "string" ? new URLSearchParams(catalogo).toString() : "";
+  const catalogHref = catalogQuery ? `/items?${catalogQuery}` : "/items";
   const [item, setItem] = useState<LabInventoryListItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -50,7 +54,9 @@ export default function InventoryDetailPage({ params }: InventoryDetailPageProps
     return (
       <div className="p-8 text-center">
         <h2 className="text-lg font-semibold text-[var(--color-text)]">Item não encontrado</h2>
-        <Link href="/inventory" className="mt-4 inline-block text-[var(--color-primary)] hover:underline">Voltar para o estoque</Link>
+        <Link href={catalogQuery ? catalogHref : "/inventory"} className="mt-4 inline-block text-[var(--color-primary)] hover:underline">
+          {catalogQuery ? "Voltar ao catálogo" : "Voltar para o estoque"}
+        </Link>
       </div>
     );
   }
@@ -66,7 +72,7 @@ export default function InventoryDetailPage({ params }: InventoryDetailPageProps
         actions={
           <div className="flex flex-wrap items-center gap-3">
             <Link
-              href="/items"
+              href={catalogHref}
               className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3.5 py-2 text-sm font-semibold text-[var(--color-text)] transition-all hover:bg-[var(--color-bg-subtle)]"
             >
               ← Voltar ao Catálogo

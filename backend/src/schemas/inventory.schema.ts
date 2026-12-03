@@ -25,10 +25,13 @@ export const updateInventorySchema = z.object({
 });
 
 export const inventoryQuerySchema = z.object({
-  search: z.string().optional(),
+  search: z.string().max(200).optional(),
+  searchDescription: z.enum(['true', 'false']).optional(),
   category: z.string().optional(),
-  page: z.union([z.string(), z.number()]).transform(Number).default(1),
-  limit: z.union([z.string(), z.number()]).transform(Number).default(10),
+  categoryId: z.string().min(1).max(128).optional(),
+  availableOnly: z.enum(['true', 'false']).optional(),
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
   includeInactive: z.string().optional(),
 });
 

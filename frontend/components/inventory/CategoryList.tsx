@@ -9,75 +9,38 @@ interface Category {
   name: string;
 }
 
-interface CategoryListProps {
-  selectedCategory?: string;
-  onSelect?: (id: string, name: string) => void;
-}
-
-export function CategoryList({ selectedCategory = "all", onSelect }: CategoryListProps = {}) {
-  const [categories, setCategories] = useState<Category[]>([]);
+export function CategoryList({ value, onChange }: {
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  const [categories, setCategories] = useState<Category[] | "error" | null>(null);
 
   useEffect(() => {
-    async function load() {
-      try {
-        const res = await api.get<ApiResponse<Category[]>>("/categories");
-        setCategories(res.data ?? []);
-      } catch {
-        // silently fail
-      }
-    }
-    load();
+    let current = true;
+    api.get<ApiResponse<Category[]>>("/categories")
+      .then(response => { if (current) setCategories(response.data); })
+      .catch(() => { if (current) setCategories("error"); });
+    return () => { current = false; };
   }, []);
 
-  return (
-    <ul className="flex w-full flex-col gap-0.5 py-1">
-      <li>
-        <button
-          type="button"
-          onClick={() => onSelect?.("all", "Todos")}
-          className={`w-full rounded-lg px-3 py-2 text-center text-sm transition-colors ${
-            selectedCategory === "all"
-              ? "bg-[var(--color-primary)] text-white"
-              : "text-[var(--color-text)] hover:bg-[var(--color-bg-subtle)]"
-          }`}
-        >
-          Todos
-        </button>
-      </li>
-      {categories.map((category) => (
-        <li key={category.id}>
-          <button
-            type="button"
-            onClick={() => onSelect?.(category.id, category.name)}
-            className={`w-full rounded-lg px-3 py-2 text-center text-sm transition-colors ${
-              selectedCategory === category.id
-                ? "bg-[var(--color-primary)] text-white"
-                : "text-[var(--color-text)] hover:bg-[var(--color-bg-subtle)]"
-            }`}
-          >
-            {category.name}
-          </button>
-        </li>
-      ))}
-      {categories.length === 0 && (
-         <li className="px-3 py-2 text-center text-xs text-[var(--color-text-subtle)]">Nenhuma categoria</li>
-      )}
-    </ul>
-  );
-}
+  const options = Array.isArray(categories) ? categories : [];
+  const selectedMissing = value && !options.some(category => category.id === value);
+  const emptyLabel = categories === null ? "Carregando categorias…" : "Todas as categorias";
 
-interface CategoryPanelProps {
-  selectedCategory?: string;
-  onSelect?: (id: string, name: string) => void;
-}
-
-export function CategoryPanel({ selectedCategory, onSelect }: CategoryPanelProps = {}) {
   return (
-    <div className="flex w-full flex-col items-center gap-2">
-      <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-subtle)]">
-        Categorias
-      </p>
-      <CategoryList selectedCategory={selectedCategory} onSelect={onSelect} />
-    </div>
+    <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
+      Categoria
+      <select
+        value={value}
+        onChange={event => onChange(event.target.value)}
+        disabled={categories === null}
+        className="min-h-11 w-full truncate rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 text-base focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]"
+      >
+        <option value="">{emptyLabel}</option>
+        {selectedMissing && <option value={value}>Categoria selecionada</option>}
+        {options.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+      </select>
+      {categories === "error" && <span role="status">Não foi possível carregar as categorias.</span>}
+    </label>
   );
 }
