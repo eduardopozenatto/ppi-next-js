@@ -119,6 +119,7 @@ model InventoryItem {
   quantity          Int      @default(0)
   availableQuantity Int      @default(0)
   loanedQuantity    Int      @default(0)
+  quarantinedQuantity Int    @default(0)
   image             String?
   isActive          Boolean  @default(true)
   createdAt         DateTime @default(now())
@@ -162,6 +163,7 @@ model Loan {
 model LoanItem {
   id                String @id @default(cuid())
   quantity          Int
+  damagedQuantity   Int?
   inventoryItemName String
 
   loan   Loan   @relation(fields: [loanId], references: [id], onDelete: Cascade)
@@ -171,6 +173,17 @@ model LoanItem {
   inventoryItemId String
 
   @@map("loan_items")
+}
+
+model QuarantineRelease {
+  id              String   @id
+  inventoryItemId String
+  releasedById    String
+  quantity        Int
+  reason          String
+  createdAt       DateTime @default(now())
+
+  @@map("quarantine_releases")
 }
 
 /// User notification — maps to frontend/mocks/notifications.ts LabNotification

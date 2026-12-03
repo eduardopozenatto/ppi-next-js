@@ -47,10 +47,21 @@ export const updateLoanStatusSchema = z.object({
   dueDate: z.string().datetime({ message: 'Data de devolução inválida' }).optional(),
   returnCondition: z.enum(LoanReturnCondition).optional(),
   returnObservation: z.string().trim().max(500, 'A observação deve ter até 500 caracteres.').optional(),
-}).refine(data => data.status === LoanStatus.returned ||
-  (data.returnCondition === undefined && data.returnObservation === undefined), {
-  path: ['returnCondition'],
-  message: 'Registre a condição e a observação somente na devolução.',
+  damagedItems: z.array(z.object({
+    loanItemId: z.string().min(1).max(128),
+    quantity: z.number().int().min(1).max(2_147_483_647),
+  })).min(1).optional(),
+}).superRefine((data, context) => {
+  if (data.status !== LoanStatus.returned && (data.returnCondition || data.returnObservation !== undefined || data.damagedItems)) {
+    context.addIssue({ code: 'custom', path: ['returnCondition'], message: 'Registre a condição, a observação e os danos somente na devolução.' });
+  }
+  if (data.returnCondition === 'damaged' && !data.damagedItems) {
+    context.addIssue({ code: 'custom', path: ['damagedItems'], message: 'Informe a quantidade danificada por item.' });
+  }
+  if (data.damagedItems && (data.returnCondition !== 'damaged' ||
+      new Set(data.damagedItems.map(item => item.loanItemId)).size !== data.damagedItems.length)) {
+    context.addIssue({ code: 'custom', path: ['damagedItems'], message: 'Informe cada item danificado uma única vez na devolução.' });
+  }
 });
 
 export const updateOwnLoanSchema = z.strictObject({

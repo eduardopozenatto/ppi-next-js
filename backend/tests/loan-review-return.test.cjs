@@ -115,15 +115,18 @@ test('preserva a reserva na análise e registra a devolução uma única vez', {
   assert.deepEqual(await stock(rejection.item), [1, 0]);
 
   const overdue = await fixture('active', past);
+  const damagedLine = await prisma.loanItem.findFirstOrThrow({ where: { loanId: overdue.loan.id } });
   const responses = await Promise.all(Array.from({ length: 2 }, () => transition(overdue.loan, 'returned', {
     returnCondition: 'damaged', returnObservation: ' Cabo danificado ',
+    damagedItems: [{ loanItemId: damagedLine.id, quantity: 1 }],
   })));
   assert.equal(responses.filter(response => response.status === 200).length, 1);
   assert.ok(responses.every(response => [200, 400, 409].includes(response.status)));
-  assert.deepEqual(await stock(overdue.item), [1, 0]);
+  assert.deepEqual(await stock(overdue.item), [0, 0]);
   const { data: incident } = await (await request(student, `/${overdue.loan.id}`)).json();
   assert.equal(incident.returnedLate, true);
   assert.equal(incident.returnCondition, 'damaged');
+  assert.equal(incident.items[0].damagedQuantity, 1);
   assert.equal(incident.returnObservation, 'Cabo danificado');
 
   const racing = await fixture('pending');
