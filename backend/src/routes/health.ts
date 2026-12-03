@@ -6,7 +6,7 @@ const router: RouterType = Router();
 
 /**
  * GET /api/health
- * Reports database connectivity and readiness to read user onboarding flags.
+ * Reports database connectivity and readiness to read the current application schema.
  */
 router.get('/', async (_req, res) => {
   try {
@@ -29,6 +29,21 @@ router.get('/', async (_req, res) => {
       res,
       { status: 'ok', database: 'connected', readiness: 'not_ready' },
       'Server running but user data unavailable'
+    );
+    return;
+  }
+
+  try {
+    await prisma.loan.findFirst({
+      where: { status: 'in_review' },
+      select: { returnCondition: true, returnObservation: true },
+    });
+  } catch {
+    sendSuccess(
+      res,
+      { status: 'degraded', database: 'connected', readiness: 'not_ready', component: 'loans' },
+      'Server running but loan data unavailable',
+      503
     );
     return;
   }
