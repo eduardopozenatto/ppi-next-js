@@ -1,5 +1,6 @@
 "use client";
 
+import { useLoanUpdate } from "@/contexts/LiveUpdatesContext";
 import { Input } from "@/components/Input/Input";
 import { loanPopupsEnabled } from "@/lib/loan-popups";
 import { AdminGate } from "@/components/layout/AdminGate";
@@ -12,12 +13,12 @@ import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/Button/Button";
 import { approvalDateError, displayReturnDay, parseReturnDay, requestedReturnDay } from "@/lib/validations/loan";
 import { formatDate } from "@/lib/utils";
-import { api } from "@/lib/api/client";
+import { api, ApiRequestError } from "@/lib/api/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/components/shared/Toast";
 import { BorrowerLoanHistory } from "./BorrowerLoanHistory";
 import { ApprovalsActions } from "./ApprovalsActions";
-import type { PaginatedResponse } from "@/types/api";
+import type { ApiResponse, PaginatedResponse } from "@/types/api";
 import type { Loan, LoanReturnCondition } from "@/types/loan";
 
 export default function ApprovalsPage() {
@@ -29,7 +30,11 @@ function ApprovalsQueue() {
   const [loans, setLoans] = useState<Loan[]>([]);
   const [loading, setLoading] = useState(true);
   const { addToast } = useToast();
+  const queueUpdate = useLoanUpdate("queue");
+  const [latest, setLatest] = useState<Loan | null>(null);
   const [selected, setSelected] = useState<Loan | null>(null);
+  const selectedId = selected?.id;
+  const changedLoan = latest?.id === selectedId && latest?.updatedAt !== selected?.updatedAt ? latest : null;
   const [action, setAction] = useState<"review" | "approve" | "reject" | "return" | "history">("review");
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -84,6 +89,15 @@ function ApprovalsQueue() {
   const [revision, setRevision] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
 
+  useEffect(() => {
+    if (!selectedId) return;
+    let current = true;
+    api.get<ApiResponse<Loan>>(`/loans/queue/${selectedId}`)
+      .then(response => { if (current) setLatest(response.data); })
+      .catch(() => { /* The status mutation still checks the version on the server. */ });
+    return () => { current = false; };
+  }, [selectedId, queueUpdate, revision]);
+
 
   const pending = loans.filter(l => l.status === "pending" || l.status === "in_review");
   const approved = loans.filter((l) => l.status === "active" || l.status === "overdue");
@@ -112,15 +126,19 @@ function ApprovalsQueue() {
       setTotal(res.total);
       setLoadError(false);
       setTotalPages(res.totalPages);
-    }).catch(() => {
+    }).catch(error => {
       if (!current) return;
-      setLoans([]);
+      if (error instanceof ApiRequestError && (error.statusCode === 401 || error.statusCode === 403)) {
+        setLoans([]);
+        setSelected(null);
+        setLatest(null);
+        setTotal(0);
+        setTotalPages(0);
+      }
       setLoadError(true);
-      setTotal(0);
-      setTotalPages(0);
     }).finally(() => { if (current && !needsAnotherPage) setLoading(false); });
     return () => { current = false; };
-  }, [borrower, hasFilters, page, search, statusFilter, revision]);
+  }, [borrower, hasFilters, page, search, statusFilter, revision, queueUpdate]);
 
   function refreshQueue() {
     setLoading(true);
@@ -147,12 +165,13 @@ function ApprovalsQueue() {
   }
 
   async function updateReviewOrReturn(loan: Loan, status: "in_review" | "returned") {
-    if (saving) return;
+    if (saving || changedLoan) return;
     setActionError("");
     setSaving(true);
     try {
       await api.put(`/loans/${loan.id}/status`, {
         status,
+        expectedUpdatedAt: loan.updatedAt,
         ...(status === "returned" && { returnCondition, returnObservation }),
       });
       setSelected(null);
@@ -165,6 +184,7 @@ function ApprovalsQueue() {
       refreshQueue();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Falha ao atualizar o empréstimo");
+      setRevision(n => n + 1);
     } finally {
       setSaving(false);
     }
@@ -174,7 +194,7 @@ function ApprovalsQueue() {
   const requestedError = approveModal ? approvalDateError(requestedDay, approveModal.loanDate) : "";
 
   async function handleApprove() {
-    if (!approveModal || saving) return;
+    if (!approveModal || saving || changedLoan) return;
     const day = parseReturnDay(dueDate);
     const error = dueDate && !day ? "Informe uma data válida no formato DD/MM/AAAA." : approvalDateError(day, approveModal.loanDate);
     if (error) { setDueDateError(error); return; }
@@ -183,6 +203,7 @@ function ApprovalsQueue() {
     try {
       await api.put(`/loans/${approveModal.id}/status`, {
         status: "active",
+        expectedUpdatedAt: approveModal.updatedAt,
         dueDate: day === requestedDay ? undefined : new Date(day + "T12:00:00Z").toISOString(),
         labObservation: observation || undefined,
       });
@@ -193,6 +214,7 @@ function ApprovalsQueue() {
       refreshQueue();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Falha ao aprovar");
+      setRevision(n => n + 1);
     } finally {
       setSaving(false);
     }
@@ -200,12 +222,13 @@ function ApprovalsQueue() {
 
   async function handleReject() {
     if (!rejectReason.trim()) { setReasonError(true); return; }
-    if (!rejectModal || saving) return;
+    if (!rejectModal || saving || changedLoan) return;
     setActionError("");
     setSaving(true);
     try {
       await api.put(`/loans/${rejectModal.id}/status`, {
         status: "cancelled",
+        expectedUpdatedAt: rejectModal.updatedAt,
         labObservation: rejectReason,
       });
       if (loanPopupsEnabled(currentUser?.id)) addToast({ title: "Rejeitado", message: "Empréstimo rejeitado", variant: "info" });
@@ -214,6 +237,7 @@ function ApprovalsQueue() {
       refreshQueue();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Falha ao rejeitar");
+      setRevision(n => n + 1);
     } finally {
       setSaving(false);
     }
@@ -259,14 +283,15 @@ function ApprovalsQueue() {
       <p aria-live="polite" className="mb-2 text-sm text-[var(--color-text-subtle)]">
         {!loading && !loadError && `${total} resultados. `}Nesta página: {pending.length} aguardando decisão · {approved.length} em empréstimo · {rejected.length} rejeitados
       </p>
-      {loading ? (
-        <p role="status">Carregando solicitações...</p>
-      ) : loadError ? (
-        <div className="space-y-2">
-          <p role="alert">Falha ao carregar empréstimos.</p>
+      {loadError && (
+        <div className="mb-3 space-y-2">
+          <p role="alert">Falha ao atualizar empréstimos.</p>
           <Button variant="secondary" onClick={refreshQueue}>Tentar novamente</Button>
         </div>
-      ) : loans.length === 0 ? (
+      )}
+      {loading ? (
+        <p role="status">Carregando solicitações...</p>
+      ) : loadError && loans.length === 0 ? null : loans.length === 0 ? (
         <EmptyState title="Nenhum empréstimo encontrado" description={hasFilters ? "Revise ou limpe os filtros para ampliar a busca." : "Os pedidos aparecerão aqui."} />
       ) : (
         <ul aria-label="Fila de empréstimos" className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
@@ -275,6 +300,7 @@ function ApprovalsQueue() {
               <button type="button" aria-haspopup="dialog"
                 onClick={event => {
                   trigger.current = event.currentTarget;
+                  setLatest(null);
                   setActionError("");
                   setAction("review");
                   setDueDate("");
@@ -319,6 +345,16 @@ function ApprovalsQueue() {
             if (!saving) setSelected(null);
           }}
           className="fixed inset-0 m-auto max-h-[90dvh] w-[min(32rem,94vw)] overflow-y-auto rounded-2xl bg-[var(--color-bg)] p-5 text-[var(--color-text)] shadow-xl backdrop:bg-black/50">
+          {changedLoan && (
+            <div className="mb-4 rounded-lg border border-[var(--color-border)] p-3">
+              <p role="status" className="mb-2 text-sm">O pedido foi atualizado. Situação atual: <LoanStatusBadge status={changedLoan.status} /></p>
+              <Button variant="secondary" disabled={saving} onClick={() => {
+                setSelected(changedLoan);
+                setAction("review");
+                setActionError("");
+              }}>Conferir pedido atualizado</Button>
+            </div>
+          )}
           {detailModal && (
             <div>
               <h2 id="review-title" className="text-lg font-semibold text-[var(--color-text)]">Detalhes do empréstimo</h2>
@@ -339,14 +375,15 @@ function ApprovalsQueue() {
                 <Button id="open-borrower-history" variant="secondary" disabled={saving} onClick={() => { setActionError(""); setAction("history"); }}>Histórico do solicitante</Button>
                 <Button variant="secondary" disabled={saving} onClick={() => setSelected(null)}>Fechar</Button>
                 {detailModal.status === "pending" && (
-                  <Button variant="secondary" disabled={saving} onClick={() => updateReviewOrReturn(detailModal, "in_review")}>Iniciar análise</Button>
+                  <Button variant="secondary" disabled={saving || Boolean(changedLoan)} onClick={() => updateReviewOrReturn(detailModal, "in_review")}>Iniciar análise</Button>
                 )}
                 {(detailModal.status === "pending" || detailModal.status === "in_review") && (
                   <ApprovalsActions isOwn={String(currentUser?.id) === String(detailModal.borrowerId)}
+                    disabled={saving || Boolean(changedLoan)}
                     onApprove={() => setAction("approve")} onReject={() => setAction("reject")} />
                 )}
                 {(detailModal.status === "active" || detailModal.status === "overdue") && (
-                  <Button disabled={saving} onClick={() => setAction("return")}>Registrar devolução</Button>
+                  <Button disabled={saving || Boolean(changedLoan)} onClick={() => setAction("return")}>Registrar devolução</Button>
                 )}
               </div>
             </div>
@@ -388,7 +425,7 @@ function ApprovalsQueue() {
               </div>
               <div className="mt-6 flex justify-end gap-3">
                 <Button type="button" variant="secondary" disabled={saving} onClick={() => setSelected(null)}>Cancelar</Button>
-                <Button type="button" disabled={saving} onClick={handleApprove}>Aprovar</Button>
+                <Button type="button" disabled={saving || Boolean(changedLoan)} onClick={handleApprove}>Aprovar</Button>
               </div>
             </div>
           )}
@@ -413,7 +450,7 @@ function ApprovalsQueue() {
               </div>
               <div className="mt-6 flex justify-end gap-3">
                 <Button type="button" variant="secondary" disabled={saving} onClick={() => setSelected(null)}>Cancelar</Button>
-                <button type="button" disabled={saving} onClick={handleReject} className="rounded-xl bg-[var(--color-danger)] px-4 py-2.5 text-sm font-semibold text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-red-700 active:scale-[0.98]">
+                <button type="button" disabled={saving || Boolean(changedLoan)} onClick={handleReject} className="rounded-xl bg-[var(--color-danger)] px-4 py-2.5 text-sm font-semibold text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-red-700 active:scale-[0.98]">
                   Rejeitar
                 </button>
               </div>
@@ -448,7 +485,7 @@ function ApprovalsQueue() {
               </label>
               <div className="mt-6 flex flex-wrap justify-end gap-2">
                 <Button variant="secondary" disabled={saving} onClick={() => { setActionError(""); setAction("review"); }}>Voltar</Button>
-                <Button type="submit" disabled={saving}>Confirmar devolução</Button>
+                <Button type="submit" disabled={saving || Boolean(changedLoan)}>Confirmar devolução</Button>
               </div>
             </form>
           )}

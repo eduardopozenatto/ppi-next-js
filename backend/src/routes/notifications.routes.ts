@@ -1,5 +1,5 @@
 import { Router, type Router as RouterType } from 'express';
-import { streamLoanDecisions } from '../services/loan-notifications';
+import { streamLiveUpdates, streamLoanDecisions } from '../services/loan-notifications';
 import { requireAuth } from '../middlewares/auth';
 import {
   getNotifications,
@@ -12,6 +12,7 @@ const router: RouterType = Router();
 
 router.use(requireAuth);
 
+router.get('/live', streamLiveUpdates);
 router.get('/decisions', streamLoanDecisions);
 router.get('/', getNotifications);
 router.put('/read-all', markAllAsRead);

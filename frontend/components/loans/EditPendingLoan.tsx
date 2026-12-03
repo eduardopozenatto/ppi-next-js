@@ -17,8 +17,9 @@ function editableItems(items: LoanItem[]) {
   return [...merged.values()];
 }
 
-export function EditPendingLoan({ loan, onClose, onSaved, onLocked }: {
+export function EditPendingLoan({ loan, locked, onClose, onSaved, onLocked }: {
   loan: Loan;
+  locked: boolean;
   onClose: () => void;
   onSaved: () => void;
   onLocked: () => void;
@@ -46,7 +47,7 @@ export function EditPendingLoan({ loan, onClose, onSaved, onLocked }: {
   }
 
   async function save() {
-    if (saving) return;
+    if (saving || locked) return;
     if (!items.length || items.some(item => !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 2_147_483_647)) {
       setError("Inclua ao menos um item e informe quantidades inteiras válidas.");
       return;
@@ -138,10 +139,11 @@ export function EditPendingLoan({ loan, onClose, onSaved, onLocked }: {
               className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5" />
           </label>
         </fieldset>
+        {locked && <p role="status" className="mt-3 text-sm">O pedido mudou de situação e sua edição foi bloqueada.</p>}
         {error && <p role="alert" className="mt-3 text-sm text-[var(--color-danger)]">{error}</p>}
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <Button variant="secondary" disabled={saving} onClick={onClose}>Cancelar</Button>
-          <Button disabled={saving} onClick={save}>{saving ? "Salvando..." : "Salvar"}</Button>
+          <Button disabled={saving || locked} onClick={save}>{saving ? "Salvando..." : "Salvar"}</Button>
         </div>
       </div>
     </div>

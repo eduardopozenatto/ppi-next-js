@@ -41,6 +41,7 @@ export const createLoanSchema = z.object({
 export const updateLoanStatusSchema = z.object({
   status: z.nativeEnum(LoanStatus, { message: 'Status inválido' }),
   labObservation: z.string().optional(),
+  expectedUpdatedAt: z.iso.datetime().optional(),
   dueDate: z.string().datetime({ message: 'Data de devolução inválida' }).optional(),
   returnCondition: z.enum(LoanReturnCondition).optional(),
   returnObservation: z.string().trim().max(500, 'A observação deve ter até 500 caracteres.').optional(),

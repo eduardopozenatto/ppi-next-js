@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useLoanUpdate } from "@/contexts/LiveUpdatesContext";
 import { EditPendingLoan } from "@/components/loans/EditPendingLoan";
 import { LoanReturnDetails } from "@/components/loans/LoanReturnDetails";
 import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
@@ -28,20 +29,33 @@ export default function LoansListPage() {
   const [editModal, setEditModal] = useState<Loan | null>(null);
   const [cancelModal, setCancelModal] = useState<Loan | null>(null);
 
-  const fetchLoans = useCallback(() => (
-    api.get<ApiResponse<Loan[]>>("/loans")
-      .then((res) => {
-        setLoans(res.data ?? []);
-      })
-      .catch(() => {
+  const loanUpdate = useLoanUpdate("loans");
+  const fetchVersion = useRef(0);
+  const initialLoad = useRef(true);
+  const fetchLoans = useCallback(async (showError = true) => {
+    const version = ++fetchVersion.current;
+    try {
+      const response = await api.get<ApiResponse<Loan[]>>("/loans");
+      if (version === fetchVersion.current) setLoans(response.data ?? []);
+    } catch {
+      if (showError && version === fetchVersion.current) {
         addToast({ title: "Erro", message: "Falha ao carregar empréstimos", variant: "error" });
-      })
-      .finally(() => setLoading(false))
-  ), [addToast]);
+      }
+    } finally {
+      if (version === fetchVersion.current) {
+        initialLoad.current = false;
+        setLoading(false);
+      }
+    }
+  }, [addToast]);
 
   useEffect(() => {
-    void fetchLoans();
-  }, [fetchLoans]);
+    const timer = window.setTimeout(() => { void fetchLoans(initialLoad.current); }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      fetchVersion.current += 1;
+    };
+  }, [fetchLoans, loanUpdate]);
 
   const activeLoans = loans.filter((l) => ACTIVE_STATUSES.includes(l.status));
   const historyLoans = loans.filter((l) => HISTORY_STATUSES.includes(l.status));
@@ -186,7 +200,9 @@ export default function LoansListPage() {
       )}
 
       {editModal && (
-        <EditPendingLoan key={editModal.id} loan={editModal} onClose={() => setEditModal(null)}
+        <EditPendingLoan key={editModal.id} loan={editModal}
+          locked={loans.some(loan => loan.id === editModal.id && loan.status !== "pending")}
+          onClose={() => setEditModal(null)}
           onSaved={() => {
             setEditModal(null);
             addToast({ title: "Salvo", message: "Empréstimo atualizado", variant: "success" });
