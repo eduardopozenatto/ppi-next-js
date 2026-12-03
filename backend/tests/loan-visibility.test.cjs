@@ -76,4 +76,33 @@ test('limita lista e detalhe pessoais ao titular e separa fila de relatórios', 
   const filtered = await request(approver, '/loans/search', { search: prefix });
   assert.equal(filtered.status, 200);
   assert.equal((await filtered.json()).total, 2);
+  await prisma.user.update({ where: { id: admin }, data: { name: prefix + 'aluno' } });
+  await prisma.sigaaIdentity.create({ data: { cpf: '19426735806', userId: student } });
+  await prisma.loan.createMany({ data: Array.from({ length: 11 }, () => ({
+    borrowerId: student, loanDate: new Date(), dueDate: new Date('2030-01-10T12:00:00Z'), status: 'returned',
+  })) });
+
+  async function search(body) {
+    const response = await request(approver, '/loans/search', body);
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+
+  assert.equal((await search({ search: prefix + 'ALUNO' })).total, 13);
+  assert.equal((await search({ search: prefix + 'aluno@' })).total, 12);
+  for (const cpf of ['19426735806', '194.267.358-06']) {
+    const result = await search({ search: cpf });
+    assert.equal(result.total, 12);
+    assert.ok(result.data.every(loan => loan.borrowerId === student && !('cpf' in loan)));
+  }
+  const pageTwo = await search({ borrowerId: student, status: 'returned', page: 2 });
+  assert.equal(pageTwo.totalPages, 2);
+  assert.equal(pageTwo.total, 11);
+  assert.equal(pageTwo.data.length, 1);
+  assert.equal(pageTwo.data[0].borrowerId, student);
+  assert.equal((await search({ borrowerId: admin, status: 'returned' })).total, 0);
+  assert.equal((await search({ borrowerId: student, status: 'pending' })).total, 1);
+  assert.equal((await search({ search: '19426735807' })).total, 0);
+  assert.equal((await request(approver, '/loans/search', {})).status, 400);
+
 });
