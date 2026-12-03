@@ -4,7 +4,7 @@ import { ThemeToggle } from "@/components/shared/ThemeToggle";
 
 export default function LoginPage() {
   return (
-    <main className="flex min-h-dvh w-full flex-col bg-[var(--color-bg-subtle)] px-4 pb-8 sm:px-8">
+    <main className="flex min-h-dvh w-full flex-col bg-[var(--color-bg-subtle)] bg-[radial-gradient(ellipse_at_var(--login-glow-position),color-mix(in_srgb,var(--color-primary)_12%,transparent),transparent_60%)] px-4 pb-8 [--login-glow-position:50%_15%] sm:px-8 lg:[--login-glow-position:25%_45%]">
       <header className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 py-4">
         <Link
           href="/"
@@ -21,12 +21,12 @@ export default function LoginPage() {
       </header>
 
       <div className="mx-auto grid w-full max-w-5xl flex-1 items-center justify-items-center gap-6 py-3 sm:py-8 lg:grid-cols-[1fr_1.1fr] lg:gap-12">
-        <div className="flex w-full max-w-md flex-col items-center gap-3 text-center lg:min-h-104 lg:items-start lg:justify-center lg:rounded-2xl lg:bg-sky-950 lg:p-12 lg:text-left lg:text-white">
-          <div aria-hidden="true" className="grid size-11 place-items-center rounded-xl bg-sky-900 text-white lg:bg-white/10 lg:text-sky-200">
-            <span className="size-5 bg-current [mask:url(/buttonIcons/box.svg)_center/contain_no-repeat]" />
-          </div>
-          <h1 className="text-3xl font-bold tracking-tight lg:mt-3 lg:text-5xl">LabControl</h1>
-          <p className="max-w-[26ch] text-sm leading-relaxed text-[var(--color-text-subtle)] lg:text-lg lg:text-sky-100">
+        <div className="flex w-full max-w-md flex-col items-center gap-3 text-center lg:items-start lg:justify-self-start lg:text-left">
+          <h1 className="flex items-center gap-2.5 text-3xl font-bold tracking-tight text-[var(--color-text)] lg:gap-4 lg:text-5xl">
+            <span aria-hidden="true" className="size-6 shrink-0 bg-[var(--color-primary)] [mask:url(/buttonIcons/box.svg)_center/contain_no-repeat] lg:size-9" />
+            LabControl
+          </h1>
+          <p className="max-w-[30ch] text-sm leading-relaxed text-balance text-[var(--color-text-subtle)] lg:text-lg">
             Estoque e empréstimos do Laboratório de Hardware
           </p>
         </div>
