@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Controller, useForm } from "react-hook-form";
@@ -11,7 +11,7 @@ import { api } from "@/lib/api/client";
 import { useToast } from "@/components/shared/Toast";
 import type { ApiResponse } from "@/types/api";
 import type { LabInventoryListItem } from "@/types/lab-inventory";
-import { loanDateAfter, newLoanSchema, type NewLoanFormValues } from "@/lib/validations/loan";
+import { displayReturnDay, loanDateAfter, newLoanSchema, type NewLoanFormValues } from "@/lib/validations/loan";
 import { cn } from "@/lib/utils";
 import { loanPopupsEnabled } from "@/lib/loan-popups";
 import { useAuth } from "@/hooks/useAuth";
@@ -20,7 +20,7 @@ export function NewLoanForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const presetItem = searchParams.get("item") ?? "";
-  
+
   const [inventory, setInventory] = useState<{
     preset: string;
     options: LabInventoryListItem[];
@@ -28,6 +28,7 @@ export function NewLoanForm() {
   } | null>(null);
   const inventoryLoading = inventory?.preset !== presetItem;
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const requestInFlight = useRef(false);
   const { addToast } = useToast();
   const { user } = useAuth();
   const isAdmin = user?.userPermissions?.aprovar_emprestimos === true;
@@ -36,6 +37,8 @@ export function NewLoanForm() {
     control,
     register,
     handleSubmit,
+    getFieldState,
+    setError,
     setValue,
     formState: { errors },
   } = useForm<NewLoanFormValues>({
@@ -45,7 +48,7 @@ export function NewLoanForm() {
       borrowerEmail: user?.email ?? "",
       itemId: "",
       quantity: 1,
-      dueDate: "",
+      dueDate: displayReturnDay(loanDateAfter(7)),
       notes: "",
     },
   });
@@ -84,20 +87,16 @@ export function NewLoanForm() {
   }, [addToast, presetItem, setValue]);
 
   useEffect(() => {
-    if (user) {
-      setValue("borrowerName", user.name);
-      setValue("borrowerEmail", user.email);
-    }
-  }, [user, setValue]);
+    if (!user) return;
+    if (!getFieldState("borrowerName").isDirty) setValue("borrowerName", user.name);
+    if (!getFieldState("borrowerEmail").isDirty) setValue("borrowerEmail", user.email);
+  }, [user, getFieldState, setValue]);
 
   async function onSubmit(data: NewLoanFormValues) {
-    if (inventoryLoading) return;
+    if (inventoryLoading || requestInFlight.current) return;
+    requestInFlight.current = true;
     setIsSubmitting(true);
     try {
-      // O formulário de "Novo Empréstimo Manual" envia borrowerName e borrowerEmail,
-      // mas a rota atual do backend usa o sessionUser como borrower por padrão.
-      // Se a rota POST /loans exigir auth, ela usa o usuário logado.
-      // Aqui mapeamos os campos do form para o formato esperado.
       await api.post("/loans", {
         items: [{ inventoryItemId: data.itemId, quantity: data.quantity }],
         notes: data.notes,
@@ -106,103 +105,113 @@ export function NewLoanForm() {
       });
       if (loanPopupsEnabled(user?.id)) addToast({ title: "Pedido enviado", message: "Seu pedido aguarda análise.", variant: "success" });
       router.push("/loans");
-    } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao registrar empréstimo", variant: "error" });
-    } finally {
+    } catch (error) {
+      setError("root.request", { message: error instanceof Error ? error.message : "Falha ao registrar empréstimo." });
+      requestInFlight.current = false;
       setIsSubmitting(false);
     }
   }
 
   return (
-    <form noValidate
-      onSubmit={handleSubmit(onSubmit)}
-      className="flex w-full max-w-2xl flex-col gap-5"
-    >
-      <div>
-        <label htmlFor="itemId" className="mb-1.5 block text-sm font-medium text-[var(--color-text)]">
-          Item do laboratório
-        </label>
-        <Controller
-          name="itemId"
-          control={control}
-          render={({ field }) => (
-            <select
-              {...field}
-              id="itemId"
-              value={inventoryLoading ? "" : field.value}
-              disabled={inventoryLoading}
-              className={cn(
-                "min-h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5 text-base text-[var(--color-text)] shadow-sm",
-                "focus-visible:border-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/25"
+    <form noValidate onSubmit={event => { void handleSubmit(onSubmit)(event); }} aria-busy={isSubmitting} className="w-full max-w-3xl">
+      <fieldset disabled={isSubmitting} className="min-w-0 space-y-4 rounded-lg border border-[var(--color-border)] p-4 sm:p-5">
+        <h2 className="font-semibold">Dados do pedido</h2>
+        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_7rem]">
+          <div>
+            <label htmlFor="itemId" className="mb-1.5 block text-sm font-medium text-[var(--color-text)]">
+              Item do laboratório
+            </label>
+            <Controller
+              name="itemId"
+              control={control}
+              render={({ field }) => (
+                <select
+                  {...field}
+                  id="itemId"
+                  value={inventoryLoading ? "" : field.value}
+                  disabled={inventoryLoading}
+                  aria-invalid={Boolean(errors.itemId)}
+                  aria-describedby={errors.itemId ? "loan-item-error" : undefined}
+                  className={cn(
+                    "min-h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5 text-base text-[var(--color-text)] shadow-sm",
+                    "focus-visible:border-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/25"
+                  )}
+                >
+                  <option value="">{inventoryLoading ? "Carregando itens…" : "Selecione…"}</option>
+                  {!inventoryLoading && inventory?.options.map((item) => (
+                    <option key={item.id} value={item.id} disabled={item.availableQuantity < 1}>
+                      {item.name} (em estoque: {item.availableQuantity})
+                    </option>
+                  ))}
+                </select>
               )}
-            >
-              <option value="">{inventoryLoading ? "Carregando itens…" : "Selecione…"}</option>
-              {!inventoryLoading && inventory?.options.map((item) => (
-                <option key={item.id} value={item.id} disabled={item.availableQuantity < 1}>
-                  {item.name} (em estoque: {item.availableQuantity})
-                </option>
-              ))}
-            </select>
-          )}
-        />
-        {!inventoryLoading && inventory?.presetUnavailable && (
-          <p className="mt-1 text-sm text-[var(--color-text-subtle)]" role="status">
-            O item selecionado no catálogo está indisponível. Selecione outro item.
-          </p>
-        )}
-        {errors.itemId ? (
-          <p className="mt-1 text-sm text-[var(--color-danger)]">{errors.itemId.message}</p>
-        ) : null}
-      </div>
-
-      <Input
-        label="Nome do solicitante"
-        placeholder="Nome completo"
-        readOnly={!isAdmin}
-        className={cn(!isAdmin && "bg-[var(--color-bg-subtle)] opacity-80 cursor-not-allowed")}
-        {...register("borrowerName")}
-      />
-      {errors.borrowerName ? (
-        <p className="-mt-3 text-sm text-[var(--color-danger)]">{errors.borrowerName.message}</p>
-      ) : null}
-
-      <Input
-        label="E-mail"
-        type="email"
-        placeholder="email@instituicao.br"
-        readOnly={!isAdmin}
-        className={cn(!isAdmin && "bg-[var(--color-bg-subtle)] opacity-80 cursor-not-allowed")}
-        {...register("borrowerEmail")}
-      />
-      {errors.borrowerEmail ? (
-        <p className="-mt-3 text-sm text-[var(--color-danger)]">{errors.borrowerEmail.message}</p>
-      ) : null}
-
-      <Input
-        label="Quantidade"
-        type="number"
-        min={1}
-        {...register("quantity", { valueAsNumber: true })}
-      />
-      {errors.quantity ? (
-        <p className="-mt-3 text-sm text-[var(--color-danger)]">{errors.quantity.message}</p>
-      ) : null}
-
-      <Controller name="dueDate" control={control} render={({ field }) => (
-        <ReturnDateInput {...field} id="loan-date" label="Devolução prevista (7 a 30 dias úteis após o pedido)"
-          min={loanDateAfter(7)} max={loanDateAfter(30)} error={errors.dueDate?.message} />
-      )} />
-
-      <Input label="Observações (opcional)" placeholder="Finalidade do empréstimo" {...register("notes")} />
-
-      <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
-        <Button type="button" variant="secondary" onClick={() => router.back()}>
-          Cancelar
-        </Button>
-        <Button type="submit" variant="primary" disabled={inventoryLoading || isSubmitting}>
-          {isSubmitting ? "Enviando..." : "Enviar pedido"}
-        </Button>
-      </div>
+            />
+            {!inventoryLoading && inventory?.presetUnavailable && (
+              <p className="mt-1 text-sm text-[var(--color-text-subtle)]" role="status">
+                O item selecionado no catálogo está indisponível. Selecione outro item.
+              </p>
+            )}
+            {errors.itemId ? (
+              <p id="loan-item-error" className="mt-1 text-sm text-[var(--color-danger)]">{errors.itemId.message}</p>
+            ) : null}
+          </div>
+          <div>
+            <Input label="Quantidade" type="number" min={1} max={99}
+              aria-invalid={Boolean(errors.quantity)}
+              aria-describedby={errors.quantity ? "loan-quantity-error" : undefined}
+              {...register("quantity", { valueAsNumber: true })} />
+            {errors.quantity && <p id="loan-quantity-error" className="mt-1 text-sm text-[var(--color-danger)]">Informe uma quantidade de 1 a 99.</p>}
+          </div>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <Input
+              label="Nome do solicitante"
+              placeholder="Nome completo"
+              readOnly={!isAdmin}
+              aria-invalid={Boolean(errors.borrowerName)}
+              aria-describedby={errors.borrowerName ? "loan-name-error" : undefined}
+              className={cn(!isAdmin && "bg-[var(--color-bg-subtle)] opacity-80 cursor-not-allowed")}
+              {...register("borrowerName")}
+            />
+            {errors.borrowerName ? (
+              <p id="loan-name-error" className="mt-1 text-sm text-[var(--color-danger)]">{errors.borrowerName.message}</p>
+            ) : null}
+          </div>
+          <div>
+            <Input
+              label="E-mail"
+              type="email"
+              placeholder="email@instituicao.br"
+              readOnly={!isAdmin}
+              aria-invalid={Boolean(errors.borrowerEmail)}
+              aria-describedby={errors.borrowerEmail ? "loan-email-error" : undefined}
+              className={cn(!isAdmin && "bg-[var(--color-bg-subtle)] opacity-80 cursor-not-allowed")}
+              {...register("borrowerEmail")}
+            />
+            {errors.borrowerEmail ? (
+              <p id="loan-email-error" className="mt-1 text-sm text-[var(--color-danger)]">{errors.borrowerEmail.message}</p>
+            ) : null}
+          </div>
+        </div>
+        <Controller name="dueDate" control={control} render={({ field }) => (
+          <ReturnDateInput {...field} id="loan-date" label="Devolução prevista (7 a 30 dias úteis após o pedido)"
+            min={loanDateAfter(7)} max={loanDateAfter(30)} error={errors.dueDate?.message} />
+        )} />
+        <div>
+          <label htmlFor="loan-notes" className="mb-1.5 block text-sm font-medium">Mensagem para o laboratorista (opcional)</label>
+          <textarea id="loan-notes" rows={3} placeholder="Explique o motivo do empréstimo"
+            className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-subtle)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]"
+            {...register("notes")} />
+        </div>
+        {errors.root?.request?.message && <p role="alert" className="text-sm font-medium text-[var(--color-danger)]">{errors.root.request.message}</p>}
+        <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
+          <Button type="button" variant="secondary" onClick={() => router.back()}>Cancelar</Button>
+          <Button type="submit" disabled={inventoryLoading || isSubmitting} className="[.dark_&]:text-slate-950">
+            {isSubmitting ? "Enviando…" : "Enviar pedido"}
+          </Button>
+        </div>
+      </fieldset>
     </form>
   );
 }
