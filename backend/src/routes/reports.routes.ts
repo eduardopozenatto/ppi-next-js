@@ -4,6 +4,7 @@ import { requirePermission } from '../middlewares/auth';
 import {
   getInventoryReport,
   getLoansReport,
+  getReportLoanActivity,
   listReportLoans,
   exportInventoryXlsx,
   exportLoansXlsx,
@@ -16,6 +17,7 @@ router.use(requirePermission('gerar_relatorios'));
 
 router.get('/inventory', getInventoryReport);
 router.get('/loans', getLoansReport);
+router.get('/loans/activity', getReportLoanActivity);
 router.get('/loans/list', listReportLoans);
 router.get('/export/inventory', exportInventoryXlsx);
 router.get('/export/loans', exportLoansXlsx);
