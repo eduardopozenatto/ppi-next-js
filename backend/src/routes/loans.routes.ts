@@ -2,6 +2,7 @@ import { Router, type Router as RouterType } from 'express';
 import {
   listOwnLoans,
   listAdministrativeLoans,
+  listReturnSchedule,
   getOwnLoan,
   getQueueLoan,
   createLoan,
@@ -18,6 +19,7 @@ router.use(requireAuth);
 
 router.get('/', listOwnLoans);
 router.get('/queue', requirePermission('aprovar_emprestimos'), listAdministrativeLoans);
+router.get('/queue/returns', requirePermission('aprovar_emprestimos'), listReturnSchedule);
 router.get('/queue/:id', requirePermission('aprovar_emprestimos'), getQueueLoan);
 router.get('/:id', getOwnLoan);
 router.post('/late-fees/search', requirePermission('consultar_atrasos'), listLateLoanEstimates);

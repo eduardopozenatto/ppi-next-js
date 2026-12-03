@@ -8,18 +8,20 @@ import {
   createLoanSchema,
   isWeekdayDueDate,
   loanCalendarDay,
+  LOAN_CAMPUS_TIME_ZONE,
   updateLoanStatusSchema,
   updateOwnLoanSchema,
   loanQuerySchema,
   loanSearchSchema,
 } from '../schemas/loan.schema';
-import type { Prisma } from '../generated/prisma/client';
+import { Prisma } from '../generated/prisma/client';
 import { z } from 'zod';
 import { LoanStatus } from '../generated/prisma/enums';
+import { loanDueDaySql } from '../utils/loan-calendar-sql';
 
 const awaitingDecision: LoanStatus[] = [LoanStatus.pending, LoanStatus.in_review];
 
-const campusDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' });
+const campusDay = new Intl.DateTimeFormat('en-CA', { timeZone: LOAN_CAMPUS_TIME_ZONE });
 
 function pastDue(dueDate: Date, now: Date): boolean {
   return loanCalendarDay(dueDate) < campusDay.format(now);
@@ -92,6 +94,60 @@ export function listOwnLoans(req: Request, res: Response, next: NextFunction) {
 
 export function listAdministrativeLoans(req: Request, res: Response, next: NextFunction) {
   return listLoans(req, res, next, 'administrative');
+}
+
+const returnScheduleQuery = z.object({
+  group: z.enum(['overdue', 'today', 'upcoming']).default('today'),
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+});
+const schedulePageSize = 10;
+
+export async function listReturnSchedule(req: Request, res: Response, next: NextFunction) {
+  try {
+    const parsed = returnScheduleQuery.safeParse(req.query);
+    if (!parsed.success) throw new AppError('Grupo ou página inválidos.', 400);
+    const { group, page } = parsed.data;
+    const now = new Date().toISOString();
+    const conditions = {
+      overdue: Prisma.sql`due_day < today`,
+      today: Prisma.sql`due_day = today`,
+      upcoming: Prisma.sql`due_day > today AND due_day <= today + 7`,
+    };
+
+    const { loans, total } = await prisma.$transaction(async tx => {
+      const [selection] = await tx.$queryRaw<{ ids: string[]; total: number }[]>(Prisma.sql`
+        WITH open_loans AS (
+          SELECT id, ${loanDueDaySql(Prisma.sql`"dueDate"`)} AS due_day,
+            (${now}::timestamptz AT TIME ZONE ${LOAN_CAMPUS_TIME_ZONE})::date AS today
+          FROM loans
+          WHERE status IN ('active', 'overdue')
+        ),
+        matching AS (
+          SELECT id, due_day
+          FROM open_loans
+          WHERE ${conditions[group]}
+        )
+        SELECT count(*)::int AS total,
+          ARRAY(SELECT id FROM matching ORDER BY due_day, id
+                LIMIT ${schedulePageSize} OFFSET ${(page - 1) * schedulePageSize}) AS ids
+        FROM matching
+      `);
+      const rows = selection.ids.length ? await tx.loan.findMany({
+        where: { id: { in: selection.ids } },
+        include: loanDetails,
+      }) : [];
+      const byId = new Map(rows.map(row => [row.id, row]));
+      const loans = selection.ids.flatMap(id => {
+        const row = byId.get(id);
+        return row ? [formatLoan(row)] : [];
+      });
+      return { loans, total: selection.total };
+    }, { isolationLevel: 'RepeatableRead' });
+
+    sendPaginated(res, loans, total, page, schedulePageSize);
+  } catch (error) {
+    next(error);
+  }
 }
 
 async function listLoans(

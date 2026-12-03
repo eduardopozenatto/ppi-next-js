@@ -1,0 +1,142 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/Button/Button";
+import { EmptyState } from "@/components/shared/EmptyState";
+import { api, ApiRequestError } from "@/lib/api/client";
+import { displayReturnDay, requestedReturnDay } from "@/lib/validations/loan";
+import type { PaginatedResponse } from "@/types/api";
+import type { Loan } from "@/types/loan";
+
+const groups = [
+  { id: "overdue", label: "Vencidos", empty: "Nenhuma devolução vencida." },
+  { id: "today", label: "Hoje", empty: "Nenhuma devolução prevista para hoje." },
+  { id: "upcoming", label: "Próximos 7 dias", empty: "Nenhuma devolução prevista nos próximos 7 dias." },
+] as const;
+
+export interface ReturnSchedulePosition {
+  group: typeof groups[number]["id"];
+  page: number;
+}
+
+type SchedulePage = PaginatedResponse<Loan>;
+type LoadError = "unavailable" | "forbidden";
+
+export function ReturnSchedule({ position, onNavigate, queueUpdate, revision, onOpen, onAccessDenied }: {
+  position: ReturnSchedulePosition;
+  onNavigate: (position: ReturnSchedulePosition) => void;
+  queueUpdate: number;
+  revision: number;
+  onOpen: (loan: Loan, trigger: HTMLButtonElement) => void;
+  onAccessDenied: () => void;
+}) {
+  const { group, page } = position;
+  const endpoint = `/loans/queue/returns?group=${group}&page=${page}`;
+  const selectedGroup = groups.find(item => item.id === group);
+  const region = useRef<HTMLElement>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  const [snapshot, setSnapshot] = useState<{
+    endpoint: string;
+    data: SchedulePage | null;
+    error?: LoadError;
+  } | null>(null);
+  const currentSnapshot = snapshot?.endpoint === endpoint ? snapshot : null;
+  const result = currentSnapshot?.data;
+
+  useEffect(() => {
+    let current = true;
+    api.get<SchedulePage>(endpoint, { cache: "no-store" })
+      .then(data => {
+        if (!current) return;
+        const lastPage = Math.max(1, data.totalPages);
+        if (page > lastPage) {
+          onNavigate({ group, page: lastPage });
+          return;
+        }
+        setSnapshot({ endpoint, data });
+      })
+      .catch(error => {
+        if (!current) return;
+        if (error instanceof ApiRequestError && (error.statusCode === 401 || error.statusCode === 403)) {
+          setSnapshot({ endpoint, data: null, error: "forbidden" });
+          onAccessDenied();
+        } else {
+          setSnapshot(previous => ({
+            endpoint,
+            data: previous?.endpoint === endpoint ? previous.data : null,
+            error: "unavailable",
+          }));
+        }
+      });
+    return () => { current = false; };
+  }, [attempt, endpoint, group, onAccessDenied, onNavigate, page, queueUpdate, revision]);
+
+  function changePage(nextPage: number) {
+    region.current?.focus();
+    onNavigate({ group, page: nextPage });
+  }
+
+  return (
+    <section ref={region} tabIndex={-1} aria-label="Agenda de devoluções"
+      className="min-w-0 space-y-3 rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+      <div role="group" aria-label="Prazo de devolução" className="flex flex-wrap gap-2">
+        {groups.map(option => (
+          <Button key={option.id}
+            variant={group === option.id ? "primary" : "secondary"}
+            aria-pressed={group === option.id}
+            className="min-h-11 w-auto px-3 py-2 text-sm sm:min-w-0"
+            onClick={() => { if (group !== option.id) onNavigate({ group: option.id, page: 1 }); }}>
+            {option.label}
+          </Button>
+        ))}
+      </div>
+
+      {currentSnapshot?.error === "forbidden" && (
+        <p role="alert" className="text-sm text-[var(--color-danger)]">Seu acesso à agenda de devoluções mudou.</p>
+      )}
+      {currentSnapshot?.error === "unavailable" && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-[var(--color-danger)]">Falha ao atualizar a agenda.</p>
+          <Button variant="secondary" onClick={() => setAttempt(value => value + 1)}>Tentar novamente</Button>
+        </div>
+      )}
+      {!currentSnapshot && <p role="status">Carregando devoluções…</p>}
+      {result && (
+        <>
+          <p role="status" className="text-sm text-[var(--color-text-subtle)]">
+            {result.total} {result.total === 1 ? "empréstimo" : "empréstimos"}
+          </p>
+          {result.data.length === 0 ? (
+            <EmptyState title={selectedGroup?.empty ?? "Nenhuma devolução prevista."} />
+          ) : (
+            <ul aria-label="Empréstimos da agenda" className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
+              {result.data.map(loan => (
+                <li key={loan.id}>
+                  <button type="button" aria-haspopup="dialog"
+                    onClick={event => onOpen(loan, event.currentTarget)}
+                    className="grid min-h-11 w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-4 py-3 text-left text-sm hover:bg-[var(--color-bg-subtle)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] md:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto]">
+                    <strong className="break-words font-semibold">{loan.borrowerName}</strong>
+                    <span className="col-span-2 row-start-2 break-words text-[var(--color-text-subtle)] md:col-span-1 md:row-start-auto">
+                      {loan.items.map(item => `${item.quantity} × ${item.inventoryItemName}`).join(", ")}
+                    </span>
+                    <span className="col-start-2 row-start-1 whitespace-nowrap text-right text-xs tabular-nums text-[var(--color-text-subtle)] md:col-start-3">
+                      Até {displayReturnDay(requestedReturnDay(loan.dueDate))}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {result.totalPages > 1 && (
+            <nav aria-label="Páginas da agenda" className="flex flex-wrap items-center gap-3">
+              <Button variant="secondary" disabled={page <= 1} onClick={() => changePage(page - 1)}>Anterior</Button>
+              <span className="text-sm tabular-nums">Página {page} de {result.totalPages}</span>
+              <Button variant="secondary" disabled={page >= result.totalPages} onClick={() => changePage(page + 1)}>Próxima</Button>
+            </nav>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
