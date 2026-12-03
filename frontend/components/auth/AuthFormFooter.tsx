@@ -12,19 +12,23 @@ export function AuthFormFooter({
   error = null,
 }: AuthFormFooterProps) {
   return (
-    <div className="mt-2 flex w-full flex-col items-center gap-4 border-t border-[var(--color-border)] pt-6">
+    <div className="flex w-full flex-col gap-3">
       {error && (
-        <p role="alert" className="w-full rounded-lg border border-[var(--color-danger)]/30 bg-red-50 px-4 py-2.5 text-center text-sm font-medium text-[var(--color-danger)] dark:bg-red-900/20">
+        <p
+          id="login-error"
+          role="alert"
+          className="w-full rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-800 [html.dark_&]:border-red-400/40 [html.dark_&]:bg-red-950/40 [html.dark_&]:text-red-200"
+        >
           {error}
         </p>
       )}
       <Button
         type="submit"
         variant="primary"
-        className="w-full"
+        className="w-full bg-sky-800 font-semibold hover:translate-y-0 hover:bg-sky-900 [html.dark_&]:bg-sky-300 [html.dark_&]:text-slate-950 [html.dark_&]:hover:bg-sky-200"
         disabled={loading}
       >
-        {loading ? "Entrando..." : "Entrar"}
+        {loading ? "Entrando…" : "Entrar"}
       </Button>
     </div>
   );

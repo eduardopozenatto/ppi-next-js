@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormCard } from "@/components/Body/FormCard";
 import { AuthFormFooter } from "@/components/auth/AuthFormFooter";
@@ -11,144 +12,164 @@ import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import { inventoryReturnPath } from "@/lib/inventory-links";
 import { validCpf } from "@/lib/validations/cpf";
-import Link from "next/link";
+
+const institutionalProviders = [
+  { type: "S", label: "SIGAA" },
+  { type: "L", label: "LDAP" },
+] as const;
+
+type LoginType = (typeof institutionalProviders)[number]["type"] | "local";
+
+type LoginError = {
+  message: string;
+  field?: "identifier" | "password";
+};
+
+const secondaryAction = "rounded text-sm font-medium text-sky-800 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] [html.dark_&]:text-sky-200";
 
 export function AuthFormBody() {
   const { login } = useAuth();
   const router = useRouter();
-  const [tipo, setTipo] = useState<"L" | "S" | "local">("S");
-  const [email, setEmail] = useState("");
+  const [tipo, setTipo] = useState<LoginType>("S");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<LoginError | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const isLocal = tipo === "local";
   const cpfPattern = /^(\d{3})(\d{3})(\d{3})(\d{2})$/;
-  const showingCpf = tipo !== "local" && cpfPattern.test(email);
-  const displayedIdentifier = showingCpf ? email.replace(cpfPattern, "$1.$2.$3-$4") : email;
+  const displayedIdentifier = isLocal
+    ? identifier
+    : identifier.replace(cpfPattern, "$1.$2.$3-$4");
 
-  function updateIdentifier(value: string) {
-    setEmail(tipo === "local" ? value : value.trim().replace(/[.-]/g, ""));
+  function selectType(nextType: LoginType) {
+    if (nextType === tipo) return;
+    if (isLocal || nextType === "local") {
+      setIdentifier("");
+      setPassword("");
+    }
+    setTipo(nextType);
+    setError(null);
   }
 
-  const inputPlaceholder =
-    tipo === "local" ? "E-mail ou Usuário local" : "CPF";
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (loading) return;
 
-  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setError(null);
-
-    if (tipo !== "local" && !validCpf(email)) {
-      setError("Informe um CPF válido para o acesso institucional.");
+    if (!identifier.trim()) {
+      setError({
+        message: isLocal ? "Informe o e-mail ou usuário." : "Informe o CPF.",
+        field: "identifier",
+      });
       return;
     }
 
-    if (!email.trim()) {
-      setError(tipo === "local" ? "Informe o e-mail ou usuário." : "Informe o CPF ou matrícula.");
+    if (!isLocal && !validCpf(identifier)) {
+      setError({ message: "Informe um CPF válido para o acesso institucional.", field: "identifier" });
       return;
     }
 
     if (!password.trim()) {
-      setError("Informe a senha.");
+      setError({ message: "Informe a senha.", field: "password" });
       return;
     }
 
+    setError(null);
     setLoading(true);
 
-    const identifier = tipo === "local" ? email : email.trim().replace(/[.-]/g, "");
-    const err = await login(identifier, password, tipo);
-    if (err) {
-      setError(err);
+    const loginError = await login(identifier, password, tipo);
+    if (loginError) {
+      setError({ message: loginError });
       setLoading(false);
-    } else {
-      const returnTo = inventoryReturnPath(new URLSearchParams(window.location.search).get("retorno"));
-      if (returnTo) router.replace(returnTo);
-      else router.push("/dashboard");
+      return;
     }
+
+    const returnTo = inventoryReturnPath(new URLSearchParams(window.location.search).get("retorno"));
+    if (returnTo) router.replace(returnTo);
+    else router.push("/dashboard");
   }
 
   return (
-    <FormCard className="max-w-md rounded-2xl bg-[var(--color-bg)]/95 p-6 shadow-lg shadow-[var(--color-text)]/5 backdrop-blur-sm sm:max-w-lg sm:p-8 lg:max-w-xl lg:p-10">
-      <form onSubmit={handleSubmit} className="flex w-full flex-col gap-6">
+    <FormCard className="rounded-2xl border-transparent p-5 shadow-[0_12px_36px_-18px_rgba(15,23,42,0.3)] sm:p-8 [html.dark_&]:border-[var(--color-border)]">
+      <form onSubmit={handleSubmit} aria-labelledby="login-title" className="flex w-full flex-col gap-5">
         <AuthTabsHeader />
 
-        <div className="flex rounded-xl bg-[var(--color-bg-subtle)] p-1" role="group" aria-label="Tipo de acesso">
-          <button
-            type="button"
-            aria-pressed={tipo === "S"}
-            onClick={() => setTipo("S")}
-            className={cn(
-              "flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors sm:text-sm",
-              tipo === "S"
-                ? "bg-[var(--color-bg)] text-[var(--color-primary)] shadow-sm"
-                : "text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"
-            )}
-          >
-            SIGAA
-          </button>
-          <button
-            type="button"
-            aria-pressed={tipo === "L"}
-            onClick={() => setTipo("L")}
-            className={cn(
-              "flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors sm:text-sm",
-              tipo === "L"
-                ? "bg-[var(--color-bg)] text-[var(--color-primary)] shadow-sm"
-                : "text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"
-            )}
-          >
-            LDAP
-          </button>
-          <button
-            type="button"
-            aria-pressed={tipo === "local"}
-            onClick={() => setTipo("local")}
-            className={cn(
-              "flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors sm:text-sm",
-              tipo === "local"
-                ? "bg-[var(--color-bg)] text-[var(--color-primary)] shadow-sm"
-                : "text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"
-            )}
-          >
-            Local / Admin
-          </button>
-        </div>
+        {isLocal ? (
+          <p className="text-sm font-medium text-[var(--color-text)]">Conta local</p>
+        ) : (
+          <fieldset disabled={loading} className="min-w-0">
+            <legend className="mb-2 text-sm font-medium text-[var(--color-text)]">
+              Acesso institucional
+            </legend>
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--color-bg-subtle)] p-1">
+              {institutionalProviders.map(({ type, label }) => (
+                <button
+                  key={type}
+                  type="button"
+                  aria-pressed={tipo === type}
+                  onClick={() => selectType(type)}
+                  className={cn(
+                    "min-h-10 rounded-lg border border-transparent px-3 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] disabled:opacity-60",
+                    tipo === type
+                      ? "border-[var(--color-border-strong)] bg-[var(--color-bg)] text-[var(--color-text)]"
+                      : "text-[var(--color-text-subtle)] hover:bg-[var(--color-bg)]/60"
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+        )}
 
-        <section className="flex w-full flex-col gap-4">
+        <div className="flex w-full flex-col gap-3.5">
           <Input
-            type="text"
-            label={tipo === "local" ? "Identificação da conta" : "CPF"}
-            placeholder={inputPlaceholder}
+            name="username"
+            label={isLocal ? "E-mail ou usuário" : "CPF"}
+            inputMode={isLocal ? undefined : "numeric"}
+            autoComplete="username"
             value={displayedIdentifier}
-            onChange={(e) => updateIdentifier(e.target.value)}
+            onChange={(event) => setIdentifier(isLocal ? event.target.value : event.target.value.trim().replace(/[.-]/g, ""))}
+            disabled={loading}
+            aria-invalid={error?.field === "identifier" || undefined}
+            aria-describedby={error?.field === "identifier" ? "login-error" : undefined}
           />
           <Input
             type="password"
-            label="Senha" autoComplete="current-password"
+            name="password"
+            label="Senha"
+            autoComplete="current-password"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(event) => setPassword(event.target.value)}
+            disabled={loading}
+            aria-invalid={error?.field === "password" || undefined}
+            aria-describedby={error?.field === "password" ? "login-error" : undefined}
           />
-
-          {tipo === "local" && (
-            <div className="flex justify-end">
-              <Link
-                href="/recovery"
-                className="text-sm font-semibold text-[var(--color-primary)] underline-offset-2 hover:underline"
-              >
-                Esqueceu a senha?
-              </Link>
-            </div>
+          {isLocal && (
+            <Link href="/recovery" className={cn(secondaryAction, "self-end")}>
+              Esqueceu a senha?
+            </Link>
           )}
-        </section>
+        </div>
 
-        {tipo !== "local" && (
-          <CollapsibleNotice title="Primeiro acesso no LabControl?">
-            <p>
-              Use o CPF e a senha institucional. No primeiro acesso, complete seu perfil com nome e e-mail.
-            </p>
+        <AuthFormFooter loading={loading} error={error?.message} />
+
+        {!isLocal && (
+          <CollapsibleNotice title="Primeiro acesso?" className="rounded-xl border-[var(--color-border)] shadow-none [&_button>div>span]:text-[var(--color-text)]">
+            <p>Use o CPF e a senha institucional. Após entrar, complete seu perfil com nome e e-mail.</p>
           </CollapsibleNotice>
         )}
 
-        <AuthFormFooter loading={loading} error={error} />
+        <div className="flex justify-center border-t border-[var(--color-border)] pt-2">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => selectType(isLocal ? "S" : "local")}
+            className={cn(secondaryAction, "min-h-10 px-2 disabled:opacity-60")}
+          >
+            {isLocal ? "Voltar ao acesso institucional" : "Entrar com conta local"}
+          </button>
+        </div>
       </form>
     </FormCard>
   );
