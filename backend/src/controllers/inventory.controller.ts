@@ -136,7 +136,7 @@ export async function createItem(
         description: data.description,
         isActive: data.isActive,
         quantity: data.quantity,
-        availableQuantity: data.quantity, // Na criação, 100% está available
+        availableQuantity: data.availableQuantity ?? data.quantity,
         image: data.image ?? undefined,
         category: { connect: { id: data.categoryId } },
       },

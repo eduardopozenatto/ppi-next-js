@@ -5,8 +5,12 @@ export const createInventorySchema = z.object({
   description: z.string().optional().default(''),
   isActive: z.boolean().optional().default(true),
   quantity: z.number().int().min(0, 'A quantidade não pode ser negativa'),
+  availableQuantity: z.number().int().min(0).optional(),
   categoryId: z.string().min(1, 'Categoria inválida').optional().nullable(),
   image: z.string().optional().nullable(),
+}).refine((data) => (data.availableQuantity ?? data.quantity) <= data.quantity, {
+  path: ["availableQuantity"],
+  message: "A quantidade disponível não pode ser maior que a quantidade total.",
 });
 
 export const updateInventorySchema = z.object({
