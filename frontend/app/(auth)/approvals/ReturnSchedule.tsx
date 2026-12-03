@@ -84,7 +84,7 @@ export function ReturnSchedule({ position, onNavigate, queueUpdate, revision, on
       <div role="group" aria-label="Prazo de devolução" className="flex flex-wrap gap-2">
         {groups.map(option => (
           <Button key={option.id}
-            variant={group === option.id ? "primary" : "secondary"}
+            variant={group === option.id ? "secondary" : "ghost"}
             aria-pressed={group === option.id}
             className="min-h-11 w-auto px-3 py-2 text-sm sm:min-w-0"
             onClick={() => { if (group !== option.id) onNavigate({ group: option.id, page: 1 }); }}>
@@ -113,27 +113,30 @@ export function ReturnSchedule({ position, onNavigate, queueUpdate, revision, on
           ) : (
             <ul aria-label="Empréstimos da agenda" className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
               {result.data.map(loan => (
-                <li key={loan.id}>
-                  <button type="button" aria-haspopup="dialog"
+                <li key={loan.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto_auto] md:px-4">
+                  <strong className="break-words font-semibold">{loan.borrowerName}</strong>
+                  <span className="col-start-1 row-start-2 break-words text-[var(--color-text-subtle)] md:col-auto md:row-auto">
+                    {loan.items.map(item => `${item.quantity} × ${item.inventoryItemName}`).join(", ")}
+                  </span>
+                  <span className="col-start-1 row-start-3 text-xs tabular-nums text-[var(--color-text-subtle)] md:col-auto md:row-auto md:text-right">
+                    Até {displayReturnDay(requestedReturnDay(loan.dueDate))}
+                  </span>
+                  <Button variant="ghost" aria-haspopup="dialog" aria-label={`Devolver — ${loan.borrowerName}`}
                     onClick={event => onOpen(loan, event.currentTarget)}
-                    className="grid min-h-11 w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-4 py-3 text-left text-sm hover:bg-[var(--color-bg-subtle)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] md:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto]">
-                    <strong className="break-words font-semibold">{loan.borrowerName}</strong>
-                    <span className="col-span-2 row-start-2 break-words text-[var(--color-text-subtle)] md:col-span-1 md:row-start-auto">
-                      {loan.items.map(item => `${item.quantity} × ${item.inventoryItemName}`).join(", ")}
-                    </span>
-                    <span className="col-start-2 row-start-1 whitespace-nowrap text-right text-xs tabular-nums text-[var(--color-text-subtle)] md:col-start-3">
-                      Até {displayReturnDay(requestedReturnDay(loan.dueDate))}
-                    </span>
-                  </button>
+                    className="col-start-2 row-span-3 row-start-1 min-h-10 w-auto justify-self-end px-2 py-1.5 text-sm sm:min-w-0 md:col-auto md:row-span-1 md:row-auto">
+                    Devolver
+                  </Button>
                 </li>
               ))}
             </ul>
           )}
           {result.totalPages > 1 && (
             <nav aria-label="Páginas da agenda" className="flex flex-wrap items-center gap-3">
-              <Button variant="secondary" disabled={page <= 1} onClick={() => changePage(page - 1)}>Anterior</Button>
-              <span className="text-sm tabular-nums">Página {page} de {result.totalPages}</span>
-              <Button variant="secondary" disabled={page >= result.totalPages} onClick={() => changePage(page + 1)}>Próxima</Button>
+              <Button variant="secondary" className="min-h-11 w-auto py-2 text-sm sm:min-w-0" disabled={page <= 1}
+                onClick={() => changePage(page - 1)}>Anterior</Button>
+              <span className="whitespace-nowrap text-sm tabular-nums">Página {page} de {result.totalPages}</span>
+              <Button variant="secondary" className="min-h-11 w-auto py-2 text-sm sm:min-w-0" disabled={page >= result.totalPages}
+                onClick={() => changePage(page + 1)}>Próxima</Button>
             </nav>
           )}
         </>
