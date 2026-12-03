@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type FormEvent } from "react";
+import type { FormEvent, RefObject } from "react";
 import { Button } from "@/components/Button/Button";
 import { CategoryList } from "@/components/inventory/CategoryList";
 import { Input } from "@/components/Input/Input";
@@ -13,17 +13,13 @@ interface CatalogFilters {
 
 interface CatalogSearchBarProps {
   filters: CatalogFilters;
+  input: RefObject<HTMLInputElement | null>;
   onSearch: (filters: CatalogFilters) => void;
   onClear: () => void;
 }
 
-export function CatalogSearchBar({ filters, onSearch, onClear }: CatalogSearchBarProps) {
-  const input = useRef<HTMLInputElement>(null);
+export function CatalogSearchBar({ filters, input, onSearch, onClear }: CatalogSearchBarProps) {
   const hasFilters = Boolean(filters.search || filters.category || filters.availableOnly);
-
-  useEffect(() => {
-    if (input.current) input.current.value = filters.search;
-  }, [filters.search]);
 
   function applyFilters(changes: Partial<CatalogFilters> = {}) {
     onSearch({ ...filters, search: input.current?.value.trim() ?? "", ...changes });
@@ -35,8 +31,8 @@ export function CatalogSearchBar({ filters, onSearch, onClear }: CatalogSearchBa
   }
 
   return (
-    <form role="search" aria-label="Buscar equipamentos" onSubmit={search} className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+    <form role="search" aria-label="Buscar equipamentos" onSubmit={search} className="flex flex-wrap items-end gap-3 border-b border-[var(--color-border)] pb-4">
+      <div className="min-w-0 basis-full xl:flex-[1_1_16rem]">
         <Input
           ref={input}
           type="search"
@@ -46,32 +42,30 @@ export function CatalogSearchBar({ filters, onSearch, onClear }: CatalogSearchBa
           maxLength={200}
           defaultValue={filters.search}
         />
-        <Button type="submit" className="min-h-11 py-2">Buscar</Button>
       </div>
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-        <div className="min-w-0 basis-full sm:basis-56">
-          <CategoryList value={filters.category} onChange={category => applyFilters({ category })} />
-        </div>
-        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium">
-          <input
-            type="checkbox"
-            checked={filters.availableOnly}
-            onChange={event => applyFilters({ availableOnly: event.target.checked })}
-            className="size-4 accent-[var(--color-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]"
-          />
-          Só disponíveis
-        </label>
-        <Button
-          variant="ghost"
-          className="min-h-11 py-2 text-sm sm:min-w-0"
-          onClick={() => {
-            if (input.current) input.current.value = "";
-            onClear();
-          }}
-          disabled={!hasFilters}
-        >
-          Limpar filtros
-        </Button>
+      <div className="min-w-0 flex-[1_1_11rem] xl:flex-[0_1_13rem]">
+        <CategoryList value={filters.category} onChange={category => applyFilters({ category })} />
+      </div>
+      <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium">
+        <input
+          type="checkbox"
+          checked={filters.availableOnly}
+          onChange={event => applyFilters({ availableOnly: event.target.checked })}
+          className="size-4 accent-[var(--color-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]"
+        />
+        Só disponíveis
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" className="min-h-11 w-auto py-2 text-sm sm:min-w-0 [.dark_&]:text-slate-950">Buscar</Button>
+        {hasFilters && (
+          <Button
+            variant="ghost"
+            className="min-h-11 w-auto py-2 text-sm sm:min-w-0"
+            onClick={onClear}
+          >
+            Limpar filtros
+          </Button>
+        )}
       </div>
     </form>
   );

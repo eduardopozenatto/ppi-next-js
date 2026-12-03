@@ -50,7 +50,7 @@ export function AppSidebar({ onNavigate }: { onNavigate?: () => void }) {
 
   let activePath = pathname;
   if (pathname.startsWith("/inventory/") && pathname !== "/inventory/new" &&
-    (!user.userPermissions.manipular_estoque || searchParams.get("catalogo"))) {
+    (!user.userPermissions.manipular_estoque || searchParams.has("catalogo"))) {
     activePath = "/items";
   } else if (pathname === "/admin/settings" || pathname.startsWith("/admin/settings/")) {
     activePath = "/settings";

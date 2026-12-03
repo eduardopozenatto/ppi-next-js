@@ -27,8 +27,11 @@ export default function InventoryDetailPage({ params, searchParams }: InventoryD
 
 function InventoryItemDetail({ id, catalogo }: { id: string; catalogo?: string | string[] }) {
   const { user } = useAuth();
-  const catalogQuery = typeof catalogo === "string" ? new URLSearchParams(catalogo).toString() : "";
-  const catalogHref = catalogQuery ? `/items?${catalogQuery}` : "/items";
+  const fromCatalog = typeof catalogo === "string";
+  const catalogQuery = fromCatalog ? new URLSearchParams(catalogo).toString() : "";
+  const backToStock = !fromCatalog && user?.userPermissions.manipular_estoque === true;
+  const backHref = backToStock ? "/inventory" : catalogQuery ? `/items?${catalogQuery}` : "/items";
+  const backLabel = backToStock ? "Voltar ao estoque" : "Voltar ao catálogo";
   const [item, setItem] = useState<LabInventoryListItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<"missing" | "unavailable" | null>(null);
@@ -60,8 +63,6 @@ function InventoryItemDetail({ id, catalogo }: { id: string; catalogo?: string |
   }
 
   if (error || !item) {
-    const canManageStock = user?.userPermissions.manipular_estoque === true;
-    const backToStock = !catalogQuery && canManageStock;
     return (
       <div className="space-y-3 p-8 text-center">
         <h2 className="text-lg font-semibold text-[var(--color-text)]">
@@ -72,9 +73,9 @@ function InventoryItemDetail({ id, catalogo }: { id: string; catalogo?: string |
             setLoading(true);
             setRevision(value => value + 1);
           }}>Tentar novamente</Button>}
-          <Link href={backToStock ? "/inventory" : catalogHref}
+          <Link href={backHref}
             className="text-[var(--color-primary)] underline-offset-4 hover:underline">
-            {backToStock ? "Voltar para o estoque" : "Voltar ao catálogo"}
+            {backLabel}
           </Link>
         </div>
       </div>
@@ -88,40 +89,23 @@ function InventoryItemDetail({ id, catalogo }: { id: string; catalogo?: string |
 
   return (
     <div>
-      <PageHeader
-        title={item.name}
-        description={item.category}
-        actions={
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              href={catalogHref}
-              className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3.5 py-2 text-sm font-semibold text-[var(--color-text)] transition-all hover:bg-[var(--color-bg-subtle)]"
-            >
-              ← Voltar ao Catálogo
-            </Link>
-            {canBorrow && <Link
-              href="/cart"
-              className="rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white transition-all hover:bg-[var(--color-primary-hover)] flex items-center gap-2"
-            >
-              <span>Ir para o carrinho</span>
-              {totalCount > 0 && (
-                <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs font-bold text-white">
-                  {totalCount}
-                </span>
-              )}
-            </Link>}
-          </div>
-        }
-      />
+      <Link href={backHref}
+        className="mb-3 inline-flex min-h-10 items-center gap-1.5 rounded-sm text-sm font-medium text-[var(--color-text)] underline-offset-4 hover:underline">
+        <span aria-hidden="true">←</span> {backLabel}
+      </Link>
+      <PageHeader title={item.name} description={item.category} />
 
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,25rem)_1fr] lg:items-start">
-        <div className="relative flex items-center justify-center aspect-square w-full max-w-md justify-self-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-subtle)] lg:max-w-none">
+      <div className="grid items-start gap-5 sm:grid-cols-[minmax(0,16rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+        <div className={cn(
+          "relative w-full max-w-md justify-self-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-subtle)] sm:aspect-square",
+          src === "/buttonIcons/box.svg" ? "h-28 sm:h-auto" : "aspect-[4/3]",
+        )}>
           <Image
             src={src}
             alt={item.name}
             fill
             className={cn(
-              src.endsWith(".svg") ? "object-contain p-16 opacity-70" : "object-cover",
+              src === "/buttonIcons/box.svg" ? "object-contain p-7 opacity-70 sm:p-14" : "object-cover",
               src === "/buttonIcons/box.svg" && "theme-icon",
             )}
             sizes="(max-width: 1024px) 100vw, 400px"
@@ -130,66 +114,64 @@ function InventoryItemDetail({ id, catalogo }: { id: string; catalogo?: string |
           />
         </div>
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-6">
-          <h2 className="text-sm font-semibold text-[var(--color-text)]">Descrição</h2>
-          <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-subtle)]">
-            {item.description}
-          </p>
-          <dl className="mt-8 grid gap-4 sm:grid-cols-3">
+          <dl className="grid grid-cols-3 gap-2 sm:gap-4">
             <div>
-              <dt className="text-xs font-semibold uppercase text-[var(--color-text-subtle)]">Total</dt>
+              <dt className="text-xs font-semibold text-[var(--color-text-subtle)]">Disponível</dt>
+              <dd className="mt-1 text-lg font-bold tabular-nums text-[var(--color-text)]">{item.availableQuantity}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold text-[var(--color-text-subtle)]">Total</dt>
               <dd className="mt-1 text-lg font-bold text-[var(--color-text)]">{item.quantity}</dd>
             </div>
             <div>
-              <dt className="text-xs font-semibold uppercase text-[var(--color-text-subtle)]">
-                Disponível
-              </dt>
-              <dd className="mt-1 text-lg font-bold text-[var(--color-text)]">{item.availableQuantity}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-semibold uppercase text-[var(--color-text-subtle)]">
+              <dt className="break-words text-xs font-semibold text-[var(--color-text-subtle)]">
                 Emprestados
               </dt>
               <dd className="mt-1 text-lg font-bold text-[var(--color-text)]">{item.loanedQuantity}</dd>
             </div>
           </dl>
+          {item.description && (
+            <div className="mt-4 space-y-1">
+              <h2 className="text-sm font-semibold text-[var(--color-text)]">Descrição</h2>
+              <p className="break-words text-sm leading-relaxed text-[var(--color-text-subtle)]">{item.description}</p>
+            </div>
+          )}
 
           {!item.isActive ? (
             <p role="status" className="mt-6 border-t border-[var(--color-border)] pt-4 text-sm">Item inativo.</p>
-          ) : canBorrow && !canRequest ? (
+          ) : item.availableQuantity <= 0 ? (
             <p role="status" className="mt-6 border-t border-[var(--color-border)] pt-4 text-sm">Indisponível para empréstimo no momento.</p>
           ) : canRequest && (
-            <div className="mt-8 border-t border-[var(--color-border)] pt-6">
-              <label className="block text-sm font-medium text-[var(--color-text)] mb-2">
-                Quantidade desejada:
-              </label>
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-1 rounded-xl border border-[var(--color-border)] p-1 bg-[var(--color-bg-subtle)]">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedQty((q) => Math.max(1, q - 1))}
-                    disabled={selectedQty <= 1}
-                    className="flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--color-bg)] text-base font-bold text-[var(--color-text)] shadow-xs transition-colors hover:bg-[var(--color-bg-subtle)] disabled:opacity-40"
-                    aria-label="Diminuir quantidade"
-                  >
-                    −
-                  </button>
-                  <span className="w-10 text-center text-sm font-bold text-[var(--color-text)]">
-                    {selectedQty}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedQty((q) => Math.min(item.availableQuantity, q + 1))}
-                    disabled={selectedQty >= item.availableQuantity}
-                    className="flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--color-bg)] text-base font-bold text-[var(--color-text)] shadow-xs transition-colors hover:bg-[var(--color-bg-subtle)] disabled:opacity-40"
-                    aria-label="Aumentar quantidade"
-                  >
-                    +
-                  </button>
-                </div>
-
+            <div className="mt-5 space-y-3 border-t border-[var(--color-border)] pt-4">
+              <p id="requested-quantity" className="text-sm font-medium text-[var(--color-text)]">Quantidade para o carrinho</p>
+              <div role="group" aria-labelledby="requested-quantity" className="inline-flex items-center gap-1 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-subtle)] p-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedQty((q) => Math.max(1, q - 1))}
+                  disabled={selectedQty <= 1}
+                  className="flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--color-bg)] text-base font-bold text-[var(--color-text)] shadow-xs transition-colors hover:bg-[var(--color-bg-subtle)] disabled:opacity-40"
+                  aria-label="Diminuir quantidade"
+                >
+                  −
+                </button>
+                <span aria-live="polite" className="w-10 text-center text-sm font-bold text-[var(--color-text)]">
+                  {selectedQty}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedQty((q) => Math.min(item.availableQuantity, q + 1))}
+                  disabled={selectedQty >= item.availableQuantity}
+                  className="flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--color-bg)] text-base font-bold text-[var(--color-text)] shadow-xs transition-colors hover:bg-[var(--color-bg-subtle)] disabled:opacity-40"
+                  aria-label="Aumentar quantidade"
+                >
+                  +
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   type="button"
                   variant="secondary"
+                  className="min-h-11 w-auto py-2 text-sm sm:min-w-0"
                   onClick={() => {
                     addItem(
                       {
@@ -208,17 +190,22 @@ function InventoryItemDetail({ id, catalogo }: { id: string; catalogo?: string |
                     });
                   }}
                 >
-                  + Adicionar ao Carrinho
+                  Adicionar ao carrinho
                 </Button>
 
                 <Link
                   href={`/loans/new?item=${encodeURIComponent(item.id)}`}
-                  className="rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white transition-all hover:bg-[var(--color-primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"
+                  className="inline-flex min-h-11 items-center rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] [.dark_&]:text-slate-950"
                 >
                   Solicitar agora
                 </Link>
               </div>
             </div>
+          )}
+          {canBorrow && totalCount > 0 && (
+            <Link href="/cart" className="mt-3 inline-flex min-h-10 items-center rounded-sm text-sm font-medium text-[var(--color-text)] underline underline-offset-4">
+              Ver carrinho ({totalCount})
+            </Link>
           )}
         </div>
       </div>
