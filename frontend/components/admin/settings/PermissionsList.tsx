@@ -392,47 +392,34 @@ export function PermissionsList() {
                   return (
                     <div
                       key={key}
-                      className={`flex items-center justify-between rounded-lg border px-4 py-3 transition-colors ${
-                        hasOverride
-                          ? "border-blue-200 bg-blue-50/50 dark:border-blue-800 dark:bg-blue-950/20"
-                          : "border-[var(--color-border)] bg-[var(--color-bg)]"
-                      }`}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3"
                     >
-                      <div className="flex items-center gap-3">
-                        <span className={`text-sm font-medium ${hasOverride ? "text-blue-700 dark:text-blue-300" : "text-[var(--color-text)]"}`}>
+                      <div className="min-w-0">
+                        <span className="block break-words text-sm font-medium text-[var(--color-text)]">
                           {label}
                         </span>
-                        {hasOverride && (
-                          <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-blue-600 dark:bg-blue-900 dark:text-blue-300">
-                            Customizado
-                          </span>
-                        )}
+                        <span className="block text-xs text-[var(--color-text-subtle)]">
+                          {hasOverride ? "Personalizado" : "Herdado"}
+                        </span>
                       </div>
-                      <div className="flex items-center gap-3">
-                        {!hasOverride && (
-                          <span className="text-xs text-[var(--color-text-subtle)]">
-                            {tagDefault ? "✅ Herdado" : "❌ Herdado"}
-                          </span>
-                        )}
-                        <div className="relative">
-                          <button
-                            type="button"
-                            onClick={() => !isSelfProtected && toggleOverride(permKey)}
-                            disabled={isSelfProtected}
-                            className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors ${
-                              effectiveValue ? "bg-[var(--color-primary)]" : "bg-gray-300"
-                            } ${isSelfProtected ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
-                            aria-label={`Alternar ${label}`}
-                            title={isSelfProtected ? "Você não pode remover sua própria permissão de gestão" : undefined}
-                          >
-                            <span
-                              className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-lg transition ${
-                                effectiveValue ? "translate-x-5" : "translate-x-0"
-                              }`}
-                            />
-                          </button>
-                        </div>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => !isSelfProtected && toggleOverride(permKey)}
+                        disabled={isSelfProtected}
+                        className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors ${
+                          effectiveValue ? "bg-[var(--color-primary)]" : "bg-gray-300"
+                        } ${isSelfProtected ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
+                        role="switch"
+                        aria-checked={effectiveValue}
+                        aria-label={label}
+                        title={isSelfProtected ? "Você não pode remover sua própria permissão de gestão" : undefined}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-lg transition ${
+                            effectiveValue ? "translate-x-5" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
                     </div>
                   );
                 })}
