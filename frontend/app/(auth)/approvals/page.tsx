@@ -15,6 +15,7 @@ import { formatDate } from "@/lib/utils";
 import { api } from "@/lib/api/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/components/shared/Toast";
+import { BorrowerLoanHistory } from "./BorrowerLoanHistory";
 import { ApprovalsActions } from "./ApprovalsActions";
 import type { PaginatedResponse } from "@/types/api";
 import type { Loan, LoanReturnCondition } from "@/types/loan";
@@ -29,15 +30,17 @@ function ApprovalsQueue() {
   const [loading, setLoading] = useState(true);
   const { addToast } = useToast();
   const [selected, setSelected] = useState<Loan | null>(null);
-  const [action, setAction] = useState<"review" | "approve" | "reject" | "return">("review");
+  const [action, setAction] = useState<"review" | "approve" | "reject" | "return" | "history">("review");
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const returningFromHistory = useRef(false);
   const searchField = useRef<HTMLInputElement>(null);
   const [actionError, setActionError] = useState("");
   const [saving, setSaving] = useState(false);
   const approveModal = action === "approve" ? selected : null;
   const rejectModal = action === "reject" ? selected : null;
   const returnModal = action === "return" ? selected : null;
+  const historyLoan = action === "history" ? selected : null;
   const detailModal = action === "review" ? selected : null;
 
   useEffect(() => {
@@ -53,6 +56,10 @@ function ApprovalsQueue() {
   }, [selected]);
 
   useEffect(() => {
+    if (action === "review" && returningFromHistory.current) {
+      returningFromHistory.current = false;
+      document.getElementById("open-borrower-history")?.focus();
+    }
     if (action === "approve") document.getElementById("approve-date")?.focus();
     if (action === "return") document.getElementById("return-condition")?.focus();
     if (action === "reject") document.getElementById("reject-reason")?.focus();
@@ -126,6 +133,11 @@ function ApprovalsQueue() {
     setBorrower(null);
     setPage(1);
     refreshQueue();
+  }
+
+  function closeHistory() {
+    returningFromHistory.current = true;
+    setAction("review");
   }
 
   function filterByBorrower(loan: Loan) {
@@ -301,7 +313,11 @@ function ApprovalsQueue() {
 
       {selected && (
         <dialog ref={dialog} aria-labelledby="review-title"
-          onCancel={event => { event.preventDefault(); if (!saving) setSelected(null); }}
+          onCancel={event => {
+            event.preventDefault();
+            if (historyLoan) { closeHistory(); return; }
+            if (!saving) setSelected(null);
+          }}
           className="fixed inset-0 m-auto max-h-[90dvh] w-[min(32rem,94vw)] overflow-y-auto rounded-2xl bg-[var(--color-bg)] p-5 text-[var(--color-text)] shadow-xl backdrop:bg-black/50">
           {detailModal && (
             <div>
@@ -320,6 +336,7 @@ function ApprovalsQueue() {
                 {borrower?.borrowerId !== detailModal.borrowerId && (
                   <Button variant="secondary" disabled={saving} onClick={() => filterByBorrower(detailModal)}>Ver empréstimos deste aluno</Button>
                 )}
+                <Button id="open-borrower-history" variant="secondary" disabled={saving} onClick={() => { setActionError(""); setAction("history"); }}>Histórico do solicitante</Button>
                 <Button variant="secondary" disabled={saving} onClick={() => setSelected(null)}>Fechar</Button>
                 {detailModal.status === "pending" && (
                   <Button variant="secondary" disabled={saving} onClick={() => updateReviewOrReturn(detailModal, "in_review")}>Iniciar análise</Button>
@@ -333,6 +350,10 @@ function ApprovalsQueue() {
                 )}
               </div>
             </div>
+          )}
+
+          {historyLoan && (
+            <BorrowerLoanHistory loan={historyLoan} onBack={closeHistory} />
           )}
 
           {approveModal && (

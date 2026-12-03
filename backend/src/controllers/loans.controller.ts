@@ -112,7 +112,10 @@ async function listLoans(
     }
 
     if (scope === 'own') whereClause.borrowerId = req.user.id;
-    else if (searchInput?.borrowerId) whereClause.borrowerId = searchInput.borrowerId;
+    else if (searchInput?.borrowerId) {
+      whereClause.borrowerId = searchInput.borrowerId;
+      if (searchInput.excludeLoanId) whereClause.id = { not: searchInput.excludeLoanId };
+    }
 
     if (status) {
       if (status === 'in_progress') whereClause.status = { in: [LoanStatus.active, LoanStatus.overdue] };

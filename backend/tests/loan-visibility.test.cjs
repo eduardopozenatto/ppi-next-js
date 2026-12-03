@@ -105,4 +105,13 @@ test('limita lista e detalhe pessoais ao titular e separa fila de relatórios', 
   assert.equal((await search({ search: '19426735807' })).total, 0);
   assert.equal((await request(approver, '/loans/search', {})).status, 400);
 
+  const history = { borrowerId: student, excludeLoanId: studentLoan.id };
+  const historyFirst = await search(history);
+  assert.equal(historyFirst.total, 11);
+  assert.ok(historyFirst.data.every(loan => loan.borrowerId === student && loan.id !== studentLoan.id));
+  assert.equal((await search({ ...history, page: 2 })).data.length, 1);
+  assert.equal((await search({ borrowerId: admin, excludeLoanId: adminLoan.id })).total, 0);
+  assert.equal((await request(reporter, '/loans/search', history)).status, 403);
+  assert.equal((await request(approver, '/loans/search', { status: 'pending', excludeLoanId: studentLoan.id })).status, 400);
+
 });
