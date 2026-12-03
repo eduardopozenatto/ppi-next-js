@@ -40,6 +40,13 @@ export const NAV_ITEMS: NavItemConfig[] = [
     section: "main",
   },
   {
+    id: "carshop",
+    href: "/cart",
+    label: "Carrinho",
+    iconSrc: "/buttonIcons/carshop.svg",
+    section: "main",
+  },
+  {
     id: "notifications",
     href: "/notifications",
     label: "Notificações",
@@ -92,13 +99,6 @@ export const NAV_ITEMS: NavItemConfig[] = [
     href: "/settings",
     label: "Configurações",
     iconSrc: "/buttonIcons/settings.svg",
-    section: "footer",
-  },
-  {
-    id: "carshop",
-    href: "/cart",
-    label: "Carrinho",
-    iconSrc: "/buttonIcons/carshop.svg",
     section: "footer",
   },
 ];
