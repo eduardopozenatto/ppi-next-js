@@ -8,6 +8,7 @@ import {
   cancelOwnPendingLoan,
   updateLoanStatus,
 } from '../controllers/loans.controller';
+import { listLateLoanEstimates } from '../controllers/late-loans.controller';
 import { requireAuth, requirePermission } from '../middlewares/auth';
 
 const router: RouterType = Router();
@@ -17,6 +18,7 @@ router.use(requireAuth);
 router.get('/', listOwnLoans);
 router.get('/queue', requirePermission('aprovar_emprestimos'), listAdministrativeLoans);
 router.get('/:id', getOwnLoan);
+router.post('/late-fees/search', requirePermission('consultar_atrasos'), listLateLoanEstimates);
 router.post('/search', requirePermission('aprovar_emprestimos'), listAdministrativeLoans);
 router.post('/', requirePermission('pedir_emprestimos'), createLoan);
 router.patch('/:id', editOwnPendingLoan);

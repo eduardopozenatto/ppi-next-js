@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { LoanReturnCondition, LoanStatus } from '../generated/prisma/enums';
 
-const campusDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' });
+export const LOAN_CAMPUS_TIME_ZONE = 'America/Sao_Paulo';
+const campusDate = new Intl.DateTimeFormat('en-CA', { timeZone: LOAN_CAMPUS_TIME_ZONE });
 
 export function loanCalendarDay(date: Date): string {
   const iso = date.toISOString();

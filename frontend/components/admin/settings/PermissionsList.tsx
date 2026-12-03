@@ -97,6 +97,7 @@ export function PermissionsList() {
       ? { ...tag.permissions }
       : {
           ver_itens: false, pedir_emprestimos: false, ver_notificacoes: false,
+          consultar_atrasos: false,
           manipular_estoque: false, gerar_relatorios: false, aprovar_emprestimos: false,
           gerenciar_itens: false, gerenciar_usuarios: false, gerenciar_roles: false,
           gerenciar_categorias: false, gerenciar_permissoes: false,
