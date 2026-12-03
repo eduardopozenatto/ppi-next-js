@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { EditPendingLoan } from "@/components/loans/EditPendingLoan";
 import { LoanReturnDetails } from "@/components/loans/LoanReturnDetails";
 import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
 import { PageHeader } from "@/components/shared/PageHeader";
@@ -26,7 +27,6 @@ export default function LoansListPage() {
   const { user } = useAuth();
   const [editModal, setEditModal] = useState<Loan | null>(null);
   const [cancelModal, setCancelModal] = useState<Loan | null>(null);
-  const [editMessage, setEditMessage] = useState("");
 
   const fetchLoans = useCallback(() => (
     api.get<ApiResponse<Loan[]>>("/loans")
@@ -46,23 +46,6 @@ export default function LoansListPage() {
   const activeLoans = loans.filter((l) => ACTIVE_STATUSES.includes(l.status));
   const historyLoans = loans.filter((l) => HISTORY_STATUSES.includes(l.status));
   const currentLoans = tab === "active" ? activeLoans : historyLoans;
-
-  function handleEdit(loan: Loan) {
-    setEditMessage(loan.notes ?? "");
-    setEditModal(loan);
-  }
-
-  async function handleSaveEdit() {
-    if (!editModal) return;
-    try {
-      await api.patch(`/loans/${editModal.id}`, { notes: editMessage });
-      addToast({ title: "Salvo", message: "Empréstimo atualizado", variant: "success" });
-      setEditModal(null);
-      await fetchLoans();
-    } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao salvar", variant: "error" });
-    }
-  }
 
   async function handleCancel() {
     if (!cancelModal) return;
@@ -183,9 +166,11 @@ export default function LoansListPage() {
               {/* Actions for Pending status */}
               {(loan.status === "pending" || loan.status === "in_review") && user && String(loan.borrowerId) === String(user.id) && (
                 <div className="mt-4 flex gap-2">
-                  <Button type="button" variant="secondary" onClick={() => handleEdit(loan)}>
-                    ✎ Editar
-                  </Button>
+                  {loan.status === "pending" && (
+                    <Button type="button" variant="secondary" onClick={() => setEditModal(loan)}>
+                      ✎ Editar
+                    </Button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setCancelModal(loan)}
@@ -200,26 +185,18 @@ export default function LoansListPage() {
         </div>
       )}
 
-      {/* Edit Modal */}
       {editModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setEditModal(null)}>
-          <div className="w-full max-w-lg rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h2 className="text-lg font-semibold text-[var(--color-text)]">Editar empréstimo</h2>
-            <ul className="mt-3 space-y-1 text-sm text-[var(--color-text-subtle)]">
-              {editModal.items.map((i) => (<li key={i.inventoryItemId}>{i.inventoryItemName} × {i.quantity}</li>))}
-            </ul>
-            <div className="mt-4">
-              <label htmlFor="edit-msg" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Mensagem para o laboratorista</label>
-              <textarea id="edit-msg" rows={3} value={editMessage} onChange={(e) => setEditMessage(e.target.value)}
-                className="w-full rounded-lg border border-[var(--color-border)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-              />
-            </div>
-            <div className="mt-6 flex justify-end gap-3">
-              <Button type="button" variant="secondary" onClick={() => setEditModal(null)}>Cancelar</Button>
-              <Button type="button" onClick={handleSaveEdit}>Salvar</Button>
-            </div>
-          </div>
-        </div>
+        <EditPendingLoan key={editModal.id} loan={editModal} onClose={() => setEditModal(null)}
+          onSaved={() => {
+            setEditModal(null);
+            addToast({ title: "Salvo", message: "Empréstimo atualizado", variant: "success" });
+            void fetchLoans();
+          }}
+          onLocked={() => {
+            setEditModal(null);
+            addToast({ title: "Pedido atualizado", message: "Somente pedidos pendentes podem ser editados.", variant: "info" });
+            void fetchLoans();
+          }} />
       )}
 
       {/* Cancel Modal */}

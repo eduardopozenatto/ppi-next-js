@@ -67,21 +67,44 @@ test('preserva a reserva na análise e registra a devolução uma única vez', {
     return [row.availableQuantity, row.loanedQuantity];
   };
   const { loan, item } = await fixture('pending');
+  const replacement = await prisma.inventoryItem.create({
+    data: { name: randomUUID(), categoryId: category.id, quantity: 2, availableQuantity: 2 },
+  });
+  const edit = (loan, body) => request(student, `/${loan.id}`, 'PATCH', body);
+  assert.equal((await edit(loan, { notes: 'Pedido editado', items: [
+    { inventoryItemId: replacement.id, quantity: 2 },
+  ] })).status, 200);
+  assert.deepEqual(await stock(item), [1, 0]);
+  assert.deepEqual(await stock(replacement), [0, 0]);
+  assert.equal((await edit(loan, { notes: 'Não deve ser gravado', items: [
+    { inventoryItemId: replacement.id, quantity: 3 },
+  ] })).status, 409);
+  assert.equal((await prisma.loan.findUniqueOrThrow({ where: { id: loan.id } })).notes, 'Pedido editado');
+  assert.deepEqual(await stock(replacement), [0, 0]);
+  assert.equal((await edit(loan, { items: [{ inventoryItemId: 'zzzz-material-inexistente', quantity: 1 }] })).status, 409);
+  assert.deepEqual(await stock(replacement), [0, 0]);
+  assert.equal(await prisma.loanItem.count({ where: { loanId: loan.id, inventoryItemId: replacement.id } }), 1);
+  assert.equal((await edit(loan, { items: [] })).status, 400);
+  assert.equal((await edit(loan, { items: [
+    { inventoryItemId: replacement.id, quantity: 1 }, { inventoryItemId: replacement.id, quantity: 1 },
+  ] })).status, 400);
+  assert.equal((await request(approver, `/${loan.id}`, 'PATCH', { notes: 'Outro titular' })).status, 404);
   assert.equal((await request(student, `/${loan.id}/status`, 'PUT', { status: 'in_review' })).status, 403);
   assert.equal((await transition(loan, 'in_review', { returnCondition: 'damaged' })).status, 400);
   assert.equal((await transition(loan, 'in_review')).status, 200);
   assert.equal((await (await request(student, '/?status=awaiting_decision')).json()).total, 1);
-  assert.equal((await request(student, `/${loan.id}`, 'PATCH', { notes: 'Revisado' })).status, 200);
-  assert.deepEqual(await stock(item), [0, 0]);
+  assert.equal((await request(student, `/${loan.id}`, 'PATCH', { notes: 'Revisado' })).status, 409);
+  assert.equal((await edit(loan, { items: [{ inventoryItemId: item.id, quantity: 1 }] })).status, 409);
+  assert.deepEqual(await stock(replacement), [0, 0]);
   assert.equal((await transition(loan, 'active', { labObservation: 'Aprovado' })).status, 200);
-  assert.deepEqual(await stock(item), [0, 1]);
+  assert.deepEqual(await stock(replacement), [0, 2]);
   assert.equal((await transition(loan, 'returned', { returnCondition: 'normal', returnObservation: 'x'.repeat(501) })).status, 400);
   assert.equal((await transition(loan, 'returned', { returnCondition: 'normal' })).status, 200);
   const { data: returned } = await (await request(student, `/${loan.id}`)).json();
   assert.equal(returned.returnedLate, false);
   assert.equal(returned.returnCondition, 'normal');
   assert.equal(returned.labObservation, 'Aprovado');
-  assert.deepEqual(await stock(item), [1, 0]);
+  assert.deepEqual(await stock(replacement), [2, 0]);
 
   const cancellation = await fixture('in_review');
   assert.equal((await request(student, `/${cancellation.loan.id}/cancel`, 'POST')).status, 200);
@@ -102,6 +125,22 @@ test('preserva a reserva na análise e registra a devolução uma única vez', {
   assert.equal(incident.returnedLate, true);
   assert.equal(incident.returnCondition, 'damaged');
   assert.equal(incident.returnObservation, 'Cabo danificado');
+
+  const racing = await fixture('pending');
+  const [amendment, review] = await Promise.all([
+    edit(racing.loan, { notes: 'Edição concorrente', items: [{ inventoryItemId: replacement.id, quantity: 1 }] }),
+    transition(racing.loan, 'in_review'),
+  ]);
+  assert.equal(review.status, 200);
+  assert.ok([200, 409].includes(amendment.status));
+  const raced = await prisma.loan.findUniqueOrThrow({ where: { id: racing.loan.id }, include: { items: true } });
+  assert.equal(raced.status, 'in_review');
+  const editedFirst = amendment.status === 200;
+  assert.equal(raced.items[0].inventoryItemId, editedFirst ? replacement.id : racing.item.id);
+  assert.equal(raced.notes, editedFirst ? 'Edição concorrente' : null);
+  assert.deepEqual(await stock(racing.item), [editedFirst ? 1 : 0, 0]);
+  assert.deepEqual(await stock(replacement), [editedFirst ? 1 : 2, 0]);
+  assert.equal((await edit(racing.loan, { notes: 'Edição tardia' })).status, 409);
 
   const legacy = await fixture('returned');
   assert.equal((await (await request(student, `/${legacy.loan.id}`)).json()).data.returnCondition, null);

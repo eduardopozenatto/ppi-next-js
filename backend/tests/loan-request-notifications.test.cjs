@@ -16,7 +16,7 @@ test('pedido com dois itens notifica uma vez por aprovador efetivo', async t => 
   const tx = {
     inventoryItem: {
       findUnique: async ({ where }) => ({ ...where, isActive: true, availableQuantity: where.id === 'b' ? stock : 2 }),
-      update: async () => {},
+      updateMany: async () => ({ count: 1 }),
     },
     loan: { create: async () => ({ id: 'pedido' }) },
     user: { findMany: async ({ where }) => {

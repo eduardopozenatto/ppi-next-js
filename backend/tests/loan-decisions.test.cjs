@@ -9,6 +9,7 @@ test('envia a decisão apenas ao titular e somente após confirmar a transação
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-20T12:00:00Z') });
   const tx = {
     loan: { findUnique: async () => loan, updateMany: async () => ({ count: 1 }) },
+    loanItem: { findMany: async () => [] },
     notification: { create: async ({ data }) => data },
   };
   let failCommit = false;
