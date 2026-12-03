@@ -5,6 +5,7 @@ import { loanPopupsEnabled } from "@/lib/loan-popups";
 import { AdminGate } from "@/components/layout/AdminGate";
 import { useEffect, useRef, useState } from "react";
 import { ReturnDateInput } from "@/components/loans/ReturnDateInput";
+import { LoanReturnDetails } from "@/components/loans/LoanReturnDetails";
 import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -16,7 +17,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/components/shared/Toast";
 import { ApprovalsActions } from "./ApprovalsActions";
 import type { PaginatedResponse } from "@/types/api";
-import type { Loan } from "@/types/loan";
+import type { Loan, LoanReturnCondition } from "@/types/loan";
 
 export default function ApprovalsPage() {
   return <AdminGate><ApprovalsQueue /></AdminGate>;
@@ -28,7 +29,7 @@ function ApprovalsQueue() {
   const [loading, setLoading] = useState(true);
   const { addToast } = useToast();
   const [selected, setSelected] = useState<Loan | null>(null);
-  const [action, setAction] = useState<"review" | "approve" | "reject">("review");
+  const [action, setAction] = useState<"review" | "approve" | "reject" | "return">("review");
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
@@ -36,6 +37,7 @@ function ApprovalsQueue() {
   const [saving, setSaving] = useState(false);
   const approveModal = action === "approve" ? selected : null;
   const rejectModal = action === "reject" ? selected : null;
+  const returnModal = action === "return" ? selected : null;
   const detailModal = action === "review" ? selected : null;
 
   useEffect(() => {
@@ -52,10 +54,13 @@ function ApprovalsQueue() {
 
   useEffect(() => {
     if (action === "approve") document.getElementById("approve-date")?.focus();
+    if (action === "return") document.getElementById("return-condition")?.focus();
     if (action === "reject") document.getElementById("reject-reason")?.focus();
   }, [action]);
 
   const [dueDate, setDueDate] = useState("");
+  const [returnCondition, setReturnCondition] = useState<LoanReturnCondition>("normal");
+  const [returnObservation, setReturnObservation] = useState("");
   const [observation, setObservation] = useState("");
   const [rejectReason, setRejectReason] = useState("");
   const [dueDateError, setDueDateError] = useState("");
@@ -73,7 +78,7 @@ function ApprovalsQueue() {
   const [totalPages, setTotalPages] = useState(0);
 
 
-  const pending = loans.filter((l) => l.status === "pending");
+  const pending = loans.filter(l => l.status === "pending" || l.status === "in_review");
   const approved = loans.filter((l) => l.status === "active" || l.status === "overdue");
   const rejected = loans.filter((l) => l.status === "cancelled");
 
@@ -129,17 +134,25 @@ function ApprovalsQueue() {
     setSelected(null);
   }
 
-  async function registerReturn(loan: Loan) {
-    if (saving || !window.confirm(`Confirmar a devolução de todos os itens de ${loan.borrowerName}?`)) return;
+  async function updateReviewOrReturn(loan: Loan, status: "in_review" | "returned") {
+    if (saving) return;
     setActionError("");
     setSaving(true);
     try {
-      await api.put(`/loans/${loan.id}/status`, { status: "returned" });
+      await api.put(`/loans/${loan.id}/status`, {
+        status,
+        ...(status === "returned" && { returnCondition, returnObservation }),
+      });
       setSelected(null);
-      if (loanPopupsEnabled(currentUser?.id)) addToast({ title: "Devolução registrada", message: "Os itens voltaram ao estoque.", variant: "success" });
+      if (loanPopupsEnabled(currentUser?.id)) {
+        addToast({
+          title: status === "returned" ? "Devolução registrada" : "Análise iniciada",
+          variant: "success",
+        });
+      }
       refreshQueue();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Falha ao registrar devolução");
+      setActionError(err instanceof Error ? err.message : "Falha ao atualizar o empréstimo");
     } finally {
       setSaving(false);
     }
@@ -215,6 +228,7 @@ function ApprovalsQueue() {
           }} className="min-h-11 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
             <option value="">Todas</option>
             <option value="pending">Pendente</option>
+            <option value="in_review">Em análise</option>
             <option value="in_progress">Em empréstimo (inclui atrasados)</option>
             <option value="returned">Devolvido</option>
             <option value="cancelled">Cancelado</option>
@@ -231,7 +245,7 @@ function ApprovalsQueue() {
         </p>
       )}
       <p aria-live="polite" className="mb-2 text-sm text-[var(--color-text-subtle)]">
-        {!loading && !loadError && `${total} resultados. `}Nesta página: {pending.length} pendentes · {approved.length} em empréstimo · {rejected.length} rejeitados
+        {!loading && !loadError && `${total} resultados. `}Nesta página: {pending.length} aguardando decisão · {approved.length} em empréstimo · {rejected.length} rejeitados
       </p>
       {loading ? (
         <p role="status">Carregando solicitações...</p>
@@ -253,6 +267,8 @@ function ApprovalsQueue() {
                   setAction("review");
                   setDueDate("");
                   setDueDateError("");
+                  setReturnCondition("normal");
+                  setReturnObservation("");
                   setObservation("");
                   setRejectReason("");
                   setReasonError(false);
@@ -299,17 +315,21 @@ function ApprovalsQueue() {
                 <div><dt className="text-[var(--color-text-subtle)]">Data da solicitação</dt> <dd className="font-medium text-[var(--color-text)]">{formatDate(detailModal.createdAt)}</dd></div>
                 {detailModal.notes && <div><dt className="text-[var(--color-text-subtle)]">Mensagem do aluno</dt><dd className="mt-1 rounded-lg border-l-4 border-l-[var(--color-primary)] bg-[var(--color-bg-subtle)] p-3 text-[var(--color-text)]">{detailModal.notes}</dd></div>}
               </dl>
+              <LoanReturnDetails loan={detailModal} />
               <div className="mt-6 flex flex-wrap justify-end gap-2">
                 {borrower?.borrowerId !== detailModal.borrowerId && (
                   <Button variant="secondary" disabled={saving} onClick={() => filterByBorrower(detailModal)}>Ver empréstimos deste aluno</Button>
                 )}
                 <Button variant="secondary" disabled={saving} onClick={() => setSelected(null)}>Fechar</Button>
                 {detailModal.status === "pending" && (
+                  <Button variant="secondary" disabled={saving} onClick={() => updateReviewOrReturn(detailModal, "in_review")}>Iniciar análise</Button>
+                )}
+                {(detailModal.status === "pending" || detailModal.status === "in_review") && (
                   <ApprovalsActions isOwn={String(currentUser?.id) === String(detailModal.borrowerId)}
                     onApprove={() => setAction("approve")} onReject={() => setAction("reject")} />
                 )}
                 {(detailModal.status === "active" || detailModal.status === "overdue") && (
-                  <Button disabled={saving} onClick={() => registerReturn(detailModal)}>Registrar devolução</Button>
+                  <Button disabled={saving} onClick={() => setAction("return")}>Registrar devolução</Button>
                 )}
               </div>
             </div>
@@ -377,6 +397,39 @@ function ApprovalsQueue() {
                 </button>
               </div>
             </div>
+          )}
+          {returnModal && (
+            <form onSubmit={event => { event.preventDefault(); void updateReviewOrReturn(returnModal, "returned"); }}>
+              <h2 id="review-title" className="text-lg font-semibold">Registrar devolução</h2>
+              <p className="mt-2 text-sm">Confirme o retorno de todos os itens de {returnModal.borrowerName}.</p>
+              <ul className="mt-2 list-inside list-disc break-words text-sm">
+                {returnModal.items.map(item => (
+                  <li key={item.inventoryItemId}>{item.quantity} × {item.inventoryItemName}</li>
+                ))}
+              </ul>
+              <label className="mt-4 flex flex-col gap-1 text-sm font-medium">
+                Condição dos materiais
+                <select id="return-condition" value={returnCondition} disabled={saving}
+                  onChange={event => setReturnCondition(event.target.value as LoanReturnCondition)}
+                  className="min-h-11 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3">
+                  <option value="normal">Sem danos</option>
+                  <option value="damaged">Com dano</option>
+                </select>
+              </label>
+              {returnCondition === "damaged" && (
+                <p className="mt-2 text-sm">Identifique o material danificado na observação. Revise sua disponibilidade no estoque após a baixa.</p>
+              )}
+              <label className="mt-4 flex flex-col gap-1 text-sm font-medium">
+                Observação de devolução (opcional)
+                <textarea value={returnObservation} maxLength={500} rows={3} disabled={saving}
+                  onChange={event => setReturnObservation(event.target.value)}
+                  className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2" />
+              </label>
+              <div className="mt-6 flex flex-wrap justify-end gap-2">
+                <Button variant="secondary" disabled={saving} onClick={() => { setActionError(""); setAction("review"); }}>Voltar</Button>
+                <Button type="submit" disabled={saving}>Confirmar devolução</Button>
+              </div>
+            </form>
           )}
           {actionError && <p role="alert" className="mt-3 text-sm text-[var(--color-danger)]">{actionError}</p>}
         </dialog>

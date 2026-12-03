@@ -225,13 +225,13 @@ export const deleteUser = async (req: Request, res: Response) => {
       const activeOrPendingLoans = await tx.loan.findMany({
         where: {
           borrowerId: id,
-          status: { in: ['pending', 'active', 'overdue'] },
+          status: { in: ['pending', 'in_review', 'active', 'overdue'] },
         },
         include: { items: true },
       });
 
       for (const loan of activeOrPendingLoans) {
-        if (loan.status === 'pending') {
+        if (loan.status === 'pending' || loan.status === 'in_review') {
           for (const item of loan.items) {
             await tx.inventoryItem.update({
               where: { id: item.inventoryItemId },

@@ -120,7 +120,7 @@ export const getLoansReport = async (req: Request, res: Response) => {
       if (group.status === 'active') activeLoans = group._count._all;
       if (group.status === 'overdue') overdueLoans = group._count._all;
       if (group.status === 'returned') returnedLoans = group._count._all;
-      if (group.status === 'pending') pendingLoans = group._count._all;
+      if (group.status === 'pending' || group.status === 'in_review') pendingLoans += group._count._all;
     });
 
     return res.json({
@@ -146,6 +146,7 @@ export const getLoansReport = async (req: Request, res: Response) => {
 
 const STATUS_LABELS: Record<string, string> = {
   pending: 'Pendente',
+  in_review: 'Em análise',
   active: 'Ativo',
   overdue: 'Atrasado',
   returned: 'Devolvido',

@@ -9,6 +9,10 @@ const statusConfig: Record<
     label: "Pendente",
     className: "bg-[var(--color-bg-subtle)] text-[var(--color-warning)] border border-[var(--color-border-strong)]",
   },
+  in_review: {
+    label: "Em análise",
+    className: "bg-[var(--color-bg-subtle)] text-[var(--color-warning)] border border-[var(--color-border-strong)]",
+  },
   active: {
     label: "Ativo",
     className: "bg-[var(--color-bg-subtle)] text-[var(--color-primary)] border border-[var(--color-border-strong)]",

@@ -248,7 +248,7 @@ export default function AdminReportsPage() {
                   <td className="px-3 py-2.5 sm:px-4 text-[var(--color-text-subtle)]">{loan.borrowerName}</td>
                   <td className="px-3 py-2.5 sm:px-4 text-[var(--color-text-subtle)]">{formatDate(loan.loanDate)}</td>
                   <td className="px-3 py-2.5 sm:px-4 text-[var(--color-text-subtle)]">
-                    {loan.returnedDate ? formatDate(loan.returnedDate) : loan.status === "pending" || loan.status === "cancelled" ? "Não atribuído" : formatDate(loan.dueDate)}
+                    {loan.returnedDate ? formatDate(loan.returnedDate) : loan.status === "pending" || loan.status === "in_review" || loan.status === "cancelled" ? "Não atribuído" : formatDate(loan.dueDate)}
                   </td>
                   <td className="px-3 py-2.5 sm:px-4"><LoanStatusBadge status={loan.status} /></td>
                 </tr>

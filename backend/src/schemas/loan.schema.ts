@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LoanStatus } from '../generated/prisma/enums';
+import { LoanReturnCondition, LoanStatus } from '../generated/prisma/enums';
 
 const campusDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' });
 
@@ -43,6 +43,12 @@ export const updateLoanStatusSchema = z.object({
   status: z.nativeEnum(LoanStatus, { message: 'Status inválido' }),
   labObservation: z.string().optional(),
   dueDate: z.string().datetime({ message: 'Data de devolução inválida' }).optional(),
+  returnCondition: z.enum(LoanReturnCondition).optional(),
+  returnObservation: z.string().trim().max(500, 'A observação deve ter até 500 caracteres.').optional(),
+}).refine(data => data.status === LoanStatus.returned ||
+  (data.returnCondition === undefined && data.returnObservation === undefined), {
+  path: ['returnCondition'],
+  message: 'Registre a condição e a observação somente na devolução.',
 });
 
 export const updateOwnLoanSchema = z.strictObject({
@@ -50,7 +56,7 @@ export const updateOwnLoanSchema = z.strictObject({
 });
 
 export const loanQuerySchema = z.object({
-  status: z.nativeEnum(LoanStatus).optional(),
+  status: z.union([z.nativeEnum(LoanStatus), z.literal('awaiting_decision')]).optional(),
   page: z.union([z.string(), z.number()]).transform(Number).default(1),
   limit: z.union([z.string(), z.number()]).transform(Number).default(10),
 });

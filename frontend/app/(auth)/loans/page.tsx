@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { LoanReturnDetails } from "@/components/loans/LoanReturnDetails";
 import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -14,7 +15,7 @@ import type { Loan } from "@/types/loan";
 
 type Tab = "active" | "history";
 
-const ACTIVE_STATUSES = ["active", "pending", "overdue"];
+const ACTIVE_STATUSES = ["active", "pending", "in_review", "overdue"];
 const HISTORY_STATUSES = ["returned", "cancelled"];
 
 export default function LoansListPage() {
@@ -170,6 +171,8 @@ export default function LoansListPage() {
                 </div>
               )}
 
+              <LoanReturnDetails loan={loan} />
+
               {/* Overdue alert */}
               {loan.status === "overdue" && (
                 <div className="mt-2 rounded-lg border-l-4 border-l-[var(--color-danger)] bg-[var(--color-bg-subtle)] p-3 text-sm text-[var(--color-danger)]">
@@ -178,7 +181,7 @@ export default function LoansListPage() {
               )}
 
               {/* Actions for Pending status */}
-              {loan.status === "pending" && user && String(loan.borrowerId) === String(user.id) && (
+              {(loan.status === "pending" || loan.status === "in_review") && user && String(loan.borrowerId) === String(user.id) && (
                 <div className="mt-4 flex gap-2">
                   <Button type="button" variant="secondary" onClick={() => handleEdit(loan)}>
                     ✎ Editar
