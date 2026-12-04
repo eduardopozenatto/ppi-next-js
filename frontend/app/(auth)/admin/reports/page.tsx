@@ -44,9 +44,12 @@ export default function AdminReportsPage() {
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
   const tableRegion = useRef<HTMLElement>(null);
+  const startInput = useRef<HTMLInputElement>(null);
+  const endInput = useRef<HTMLInputElement>(null);
 
-  const [invReport, setInvReport] = useState<InventoryReport | null>(null);
-  const [inventoryLoading, setInventoryLoading] = useState(true);
+  const [inventory, setInventory] = useState<InventoryReport | "error" | null>(null);
+  const [inventoryRevision, setInventoryRevision] = useState(0);
+  const invReport = inventory === "error" ? null : inventory;
   const [summary, setSummary] = useState<{ key: string; data: LoansReport | "error" } | null>(null);
   const [table, setTable] = useState<{ key: string; data: PaginatedResponse<Loan> | "error" } | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -72,13 +75,10 @@ export default function AdminReportsPage() {
   useEffect(() => {
     let current = true;
     api.get<ApiResponse<InventoryReport>>("/reports/inventory?includeDemand=false")
-      .then(response => { if (current) setInvReport(response.data); })
-      .catch(() => {
-        if (current) addToast({ title: "Erro", message: "Falha ao carregar relatório de estoque", variant: "error" });
-      })
-      .finally(() => { if (current) setInventoryLoading(false); });
+      .then(response => { if (current) setInventory(response.data); })
+      .catch(() => { if (current) setInventory("error"); });
     return () => { current = false; };
-  }, [addToast]);
+  }, [inventoryRevision]);
 
   useEffect(() => {
     let current = true;
@@ -116,10 +116,13 @@ export default function AdminReportsPage() {
     const endDate = parseReturnDay(end);
 
     if (!startDate || !endDate) {
+      (startDate ? endInput : startInput).current?.focus();
       setFilterError({ field: startDate ? "end" : "start", message: "Informe uma data válida no formato DD/MM/AAAA." });
     } else if (startDate > endDate) {
+      endInput.current?.focus();
       setFilterError({ field: "end", message: "A data final deve ser igual ou posterior à data inicial." });
     } else if (Date.parse(endDate) - Date.parse(startDate) >= 366 * 86_400_000) {
+      endInput.current?.focus();
       setFilterError({ field: "end", message: "O intervalo personalizado pode ter até 366 dias." });
     } else {
       setFilterError(null);
@@ -169,88 +172,55 @@ export default function AdminReportsPage() {
     }
   }
 
+  const periodField = (
+    <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
+      Período dos pedidos
+      <select id="report-period" value={period} onChange={event => selectPeriod(event.target.value as Period)}
+        className="min-h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+        <option value="7">Últimos 7 dias</option>
+        <option value="30">Últimos 30 dias</option>
+        <option value="90">Últimos 90 dias</option>
+        <option value="all">Histórico completo</option>
+        <option value="custom">Personalizado</option>
+      </select>
+    </label>
+  );
+
+  const periodFeedback = (
+    <>
+      {loansReport && <p role="status" className="text-sm text-[var(--color-text-subtle)]">Período aplicado · {rangeLabel}</p>}
+      {period === "custom" && (
+        <form onSubmit={applyCustomPeriod} className="space-y-2">
+          <div className="grid items-end gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+            <ReturnDateInput id="report-date-start" ref={startInput} label="Data inicial" value={start}
+              onChange={value => { setStart(value); setFilterError(null); }}
+              error={filterError?.field === "start" ? filterError.message : undefined} />
+            <ReturnDateInput id="report-date-end" ref={endInput} label="Data final" value={end}
+              onChange={value => { setEnd(value); setFilterError(null); }}
+              error={filterError?.field === "end" ? filterError.message : undefined} />
+            <Button type="submit" className="min-h-11 py-2">Aplicar período</Button>
+          </div>
+        </form>
+      )}
+      {summaryResult === null && <p role="status" className="text-sm">Carregando o recorte…</p>}
+      {summaryResult === "error" && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-[var(--color-danger)]">Falha ao carregar os indicadores de empréstimos.</p>
+          <Button variant="secondary" onClick={() => setRevision(value => value + 1)}>Tentar novamente</Button>
+        </div>
+      )}
+    </>
+  );
+  const exportButton = (
+    <Button variant="secondary" onClick={handleExport} disabled={exporting || (tab === "emprestimos" && !loansReport)}>
+      {exporting ? "Exportando…" : tab === "estoque" ? "Exportar estoque (.xlsx)" : "Exportar empréstimos (.xlsx)"}
+    </Button>
+  );
+
   return (
     <div>
       <PageHeader title="Relatórios" />
-
-      <div className="mb-4 space-y-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <label htmlFor="report-period" className="text-sm font-medium">Período dos pedidos</label>
-          <select
-            id="report-period"
-            value={period}
-            onChange={event => selectPeriod(event.target.value as Period)}
-            className="min-h-11 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 text-sm focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]"
-          >
-            <option value="7">Últimos 7 dias</option>
-            <option value="30">Últimos 30 dias</option>
-            <option value="90">Últimos 90 dias</option>
-            <option value="all">Histórico completo</option>
-            <option value="custom">Personalizado</option>
-          </select>
-          {loansReport && <p role="status" className="text-sm text-[var(--color-text-subtle)]">Período aplicado · {rangeLabel}</p>}
-        </div>
-        {period === "custom" && (
-          <form onSubmit={applyCustomPeriod} className="space-y-2">
-            <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-              <ReturnDateInput id="report-date-start" label="Data inicial" value={start}
-                onChange={value => { setStart(value); setFilterError(null); }}
-                error={filterError?.field === "start" ? filterError.message : undefined} />
-              <ReturnDateInput id="report-date-end" label="Data final" value={end}
-                onChange={value => { setEnd(value); setFilterError(null); }}
-                error={filterError?.field === "end" ? filterError.message : undefined} />
-              <Button type="submit" className="min-h-11 py-2">Aplicar período</Button>
-            </div>
-          </form>
-        )}
-        {summaryResult === "error" && (
-          <div className="flex flex-wrap items-center gap-2">
-            <p role="alert" className="text-sm text-[var(--color-danger)]">Falha ao carregar os indicadores de empréstimos.</p>
-            <Button variant="secondary" onClick={() => setRevision(value => value + 1)}>Tentar novamente</Button>
-          </div>
-        )}
-      </div>
-
-      {/* KPI Cards */}
-      <div className="mb-6 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-border)] lg:grid-cols-4">
-        <div className="bg-[var(--color-bg)] px-4 py-3">
-          <p className="text-sm font-medium text-[var(--color-text-subtle)]">Total de itens</p>
-          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--color-text)]">
-            {inventoryLoading ? "..." : invReport?.summary.totalItems ?? 0}
-          </p>
-          <p className="mt-1.5 text-xs font-semibold text-[var(--color-primary)]">
-            {inventoryLoading ? "..." : invReport?.summary.availableQuantity ?? 0} unidades disponíveis
-          </p>
-        </div>
-        <div className="bg-[var(--color-bg)] px-4 py-3">
-          <p className="text-sm font-medium text-[var(--color-text-subtle)]">Empréstimos</p>
-          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--color-text)]">
-            {summaryResult === null ? "..." : loansReport?.summary.totalLoans ?? "—"}
-          </p>
-          <p className="mt-1.5 text-xs text-[var(--color-text-subtle)]">
-            {summaryResult === null ? "..." : loansReport?.summary.activeLoans ?? "—"} ativos
-          </p>
-        </div>
-        <div className="bg-[var(--color-bg)] px-4 py-3">
-          <p className="text-sm font-medium text-[var(--color-text-subtle)]">Atrasados</p>
-          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--color-text)]">
-            {summaryResult === null ? "..." : loansReport?.summary.overdueLoans ?? "—"}
-          </p>
-          <p className="mt-1.5 text-xs font-semibold text-[var(--color-danger)]">Com devolução em atraso</p>
-        </div>
-        <div className="bg-[var(--color-bg)] px-4 py-3">
-          <p className="text-sm font-medium text-[var(--color-text-subtle)]">Usuários</p>
-          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--color-text)]">
-            {inventoryLoading ? "..." : invReport?.summary.totalUsers ?? 0}
-          </p>
-          <p className="mt-1.5 text-xs text-[var(--color-text-subtle)]">
-            {inventoryLoading ? "..." : invReport?.summary.activeUsers ?? 0} ativos
-          </p>
-        </div>
-      </div>
-
-      {/* Tabs */}
-      <div className="mb-4 flex border-b border-[var(--color-border)]">
+      <div role="group" aria-label="Tipo de relatório" className="mb-5 flex border-b border-[var(--color-border)]">
         <button type="button" aria-pressed={tab === "estoque"} onClick={() => setTab("estoque")}
           className={`min-h-11 border-b-2 px-4 py-2 text-sm font-semibold transition-colors ${tab === "estoque" ? "border-[var(--color-primary)] text-[var(--color-text)]" : "border-transparent text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"}`}
         >
@@ -263,54 +233,82 @@ export default function AdminReportsPage() {
         </button>
       </div>
 
-      <div className="mb-3 flex sm:justify-end">
-        <Button type="button" variant="secondary" onClick={handleExport} disabled={exporting || (tab === "emprestimos" && !loansReport)}>
-          {exporting ? "Exportando..." : tab === "estoque" ? "Exportar estoque (.xlsx)" : "Exportar empréstimos (.xlsx)"}
-        </Button>
-      </div>
-
-      {/* Estoque Tab */}
-      {tab === "estoque" && (
-        <div className="min-w-0 space-y-4">
-          {loansReport && (
-            <InventoryDemandPanels
-              query={resolvedQuery}
-              rangeLabel={rangeLabel}
-              categories={invReport?.itemsByCategory ?? []}
-              categoryId={demandCategory}
-              onCategoryChange={setDemandCategory}
-            />
-          )}
-          {/* Items by category */}
-          <div className="min-w-0 overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
-            <h2 id="report-categories" className="border-b border-[var(--color-border)] px-3 py-2.5 sm:px-4 font-semibold text-[var(--color-text)]">Itens por categoria</h2>
-            <table aria-labelledby="report-categories" className="w-full text-left text-sm">
-              <thead className="bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)]">
-                <tr>
-                  <th className="px-3 py-2.5 sm:px-4">Categoria</th>
-                  <th className="px-3 py-2.5 sm:px-4 text-right">Total (unidades)</th>
-                  <th className="px-3 py-2.5 sm:px-4 text-right">Disponível</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--color-border)]">
-                {invReport?.itemsByCategory.map((row) => (
-                  <tr key={row.categoryName} className="hover:bg-[var(--color-bg-subtle)]/50">
-                    <td className="px-3 py-2.5 sm:px-4 font-medium text-[var(--color-text)]">{row.categoryName}</td>
-                    <td className="px-3 py-2.5 sm:px-4 text-right tabular-nums text-[var(--color-text-subtle)]">{row.totalQuantity}</td>
-                    <td className="px-3 py-2.5 sm:px-4 text-right tabular-nums text-[var(--color-text-subtle)]">{row.availableQuantity}</td>
-                  </tr>
-                ))}
-                {!invReport?.itemsByCategory.length && !inventoryLoading && (
-                  <tr>
-                    <td colSpan={3} className="px-5 py-4 text-center text-[var(--color-text-subtle)]">Sem dados de estoque.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-
+      {tab === "estoque" ? (
+        <div className="min-w-0 space-y-6">
+          <InventoryDemandPanels
+            query={loansReport ? resolvedQuery : null}
+            categories={invReport?.itemsByCategory ?? []}
+            categoryId={demandCategory}
+            onCategoryChange={setDemandCategory}
+            periodField={periodField}
+            periodFeedback={periodFeedback}
+          />
+          <section aria-labelledby="report-categories" className="space-y-3">
+            <h2 id="report-categories" className="font-semibold">Itens por categoria</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {invReport && (
+                <dl className="flex flex-wrap gap-x-5 gap-y-2 text-sm tabular-nums">
+                  <div className="flex gap-1.5"><dt>Total de itens</dt><dd className="font-semibold">{invReport.summary.totalItems}</dd></div>
+                  <div className="flex gap-1.5"><dt>Unidades disponíveis</dt><dd className="font-semibold">{invReport.summary.availableQuantity}</dd></div>
+                  <div className="flex gap-1.5"><dt>Usuários</dt><dd className="font-semibold">{invReport.summary.totalUsers} ({invReport.summary.activeUsers} ativos)</dd></div>
+                </dl>
+              )}
+              {exportButton}
+            </div>
+            {inventory === "error" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <p role="alert" className="text-sm text-[var(--color-danger)]">Falha ao carregar o relatório de estoque.</p>
+                <Button variant="secondary" onClick={() => { setInventory(null); setInventoryRevision(value => value + 1); }}>
+                  Tentar novamente
+                </Button>
+              </div>
+            )}
+            {inventory === null && <p role="status" className="text-sm">Carregando estoque…</p>}
+            {invReport && (
+              <div role="region" aria-labelledby="report-categories" tabIndex={0}
+                className="min-w-0 overflow-x-auto rounded-lg border border-[var(--color-border)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+                <table aria-labelledby="report-categories" className="w-full text-left text-sm">
+                  <thead className="bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)]">
+                    <tr>
+                      <th scope="col" className="px-3 py-2.5 sm:px-4">Categoria</th>
+                      <th scope="col" className="px-3 py-2.5 sm:px-4 text-right">Total (unidades)</th>
+                      <th scope="col" className="px-3 py-2.5 sm:px-4 text-right">Disponível</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--color-border)]">
+                    {invReport.itemsByCategory.map((row) => (
+                      <tr key={row.categoryId} className="hover:bg-[var(--color-bg-subtle)]/50">
+                        <th scope="row" className="break-words px-3 py-2.5 font-medium sm:px-4">{row.categoryName}</th>
+                        <td className="px-3 py-2.5 sm:px-4 text-right tabular-nums text-[var(--color-text-subtle)]">{row.totalQuantity}</td>
+                        <td className="px-3 py-2.5 sm:px-4 text-right tabular-nums text-[var(--color-text-subtle)]">{row.availableQuantity}</td>
+                      </tr>
+                    ))}
+                    {invReport.itemsByCategory.length === 0 && (
+                      <tr>
+                        <td colSpan={3} className="px-5 py-4 text-center text-[var(--color-text-subtle)]">Sem dados de estoque.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </div>
+      ) : (
+        <section aria-label="Recorte de empréstimos" className="mb-5 space-y-3 border-b border-[var(--color-border)] pb-4">
+          <div className="w-full sm:w-56">{periodField}</div>
+          {periodFeedback}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {loansReport && (
+              <dl className="flex flex-wrap gap-x-5 gap-y-2 text-sm tabular-nums">
+                <div className="flex gap-1.5"><dt>Empréstimos</dt><dd className="font-semibold">{loansReport.summary.totalLoans}</dd></div>
+                <div className="flex gap-1.5"><dt>Ativos</dt><dd className="font-semibold">{loansReport.summary.activeLoans}</dd></div>
+                <div className="flex gap-1.5"><dt>Atrasados</dt><dd className="font-semibold">{loansReport.summary.overdueLoans}</dd></div>
+              </dl>
+            )}
+            {exportButton}
+          </div>
+        </section>
       )}
 
       {tab === "emprestimos" && loansReport && <LoanActivityChart query={resolvedQuery} />}
@@ -323,7 +321,8 @@ export default function AdminReportsPage() {
             </div>
           ) : tableResult ? (
             <>
-              <div className="overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
+              <div role="region" aria-label="Tabela de pedidos" tabIndex={0}
+                className="overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
                 <table className="w-full min-w-[40rem] text-left text-sm">
                   <caption className="border-b border-[var(--color-border)] px-4 py-3 text-left font-semibold">
                     Pedidos por data de criação · {rangeLabel}
@@ -332,9 +331,9 @@ export default function AdminReportsPage() {
                     <tr>
                       <th scope="col" className="px-3 py-2.5 sm:px-4">Item</th>
                       <th scope="col" className="px-3 py-2.5 sm:px-4">Usuário</th>
-                      <th scope="col" className="px-3 py-2.5 sm:px-4">Data do pedido</th>
-                      <th scope="col" className="px-3 py-2.5 sm:px-4">Devolução</th>
-                      <th scope="col" className="px-3 py-2.5 sm:px-4">Status</th>
+                      <th scope="col" className="px-3 py-2.5 text-right sm:px-4">Data do pedido</th>
+                      <th scope="col" className="px-3 py-2.5 text-right sm:px-4">Devolução</th>
+                      <th scope="col" className="px-3 py-2.5 text-right sm:px-4">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--color-border)]">
@@ -342,11 +341,11 @@ export default function AdminReportsPage() {
                       <tr key={loan.id} className="hover:bg-[var(--color-bg-subtle)]/50">
                         <td className="px-3 py-2.5 sm:px-4 font-medium">{loan.items.map(item => item.inventoryItemName).join(", ")}</td>
                         <td className="px-3 py-2.5 sm:px-4 text-[var(--color-text-subtle)]">{loan.borrowerName}</td>
-                        <td className="px-3 py-2.5 sm:px-4 text-[var(--color-text-subtle)]">{campusDate.format(new Date(loan.createdAt))}</td>
-                        <td className="px-3 py-2.5 sm:px-4 text-[var(--color-text-subtle)]">
+                        <td className="px-3 py-2.5 text-right tabular-nums sm:px-4 text-[var(--color-text-subtle)]">{campusDate.format(new Date(loan.createdAt))}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums sm:px-4 text-[var(--color-text-subtle)]">
                           {returnDateLabel(loan)}
                         </td>
-                        <td className="px-3 py-2.5 sm:px-4"><LoanStatusBadge status={loan.status} /></td>
+                        <td className="px-3 py-2.5 text-right sm:px-4"><LoanStatusBadge status={loan.status} /></td>
                       </tr>
                     ))}
                     {tableResult.data.length === 0 && (

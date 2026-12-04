@@ -93,7 +93,7 @@ function ActivitySeries({ activity }: { activity: LoanActivity }) {
             <div aria-hidden="true" className="flex h-44 flex-col justify-between text-right text-xs tabular-nums text-[var(--color-text-subtle)]">
               {ticks.map(tick => <span key={tick}>{numberLabel.format(tick)}</span>)}
             </div>
-            <div tabIndex={0} aria-label="Gráfico de barras por período"
+            <div role="region" tabIndex={0} aria-label="Gráfico de barras por período"
               className="min-w-0 overflow-x-auto pb-2 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
               <div aria-hidden="true" className="relative" style={{ minWidth: buckets.length * 28 }}>
                 <div className="pointer-events-none absolute inset-x-0 top-0 flex h-44 flex-col justify-between">
@@ -139,7 +139,8 @@ function ActivitySeries({ activity }: { activity: LoanActivity }) {
           <summary className="w-fit cursor-pointer rounded text-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
             Ver valores por período
           </summary>
-          <div className="mt-2 max-h-72 overflow-auto rounded border border-[var(--color-border)]">
+          <div role="region" aria-label="Valores por período" tabIndex={0}
+            className="mt-2 max-h-72 overflow-auto rounded border border-[var(--color-border)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
             <table className="w-full text-sm tabular-nums">
               <caption className="sr-only">Contagem de solicitações e devoluções por período</caption>
               <thead className="sticky top-0 bg-[var(--color-bg-subtle)]">
