@@ -3,73 +3,51 @@ import { ThemeToggle } from "@/components/shared/ThemeToggle";
 
 export default function LandingPage() {
   return (
-    <div className="flex min-h-dvh flex-col bg-[var(--color-bg)]">
-      <header className="border-b border-[var(--color-border)] bg-[var(--color-bg)]/90 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <span className="text-lg font-bold tracking-tight text-[var(--color-text)]">LabControl</span>
-          <div className="flex items-center gap-2">
-            <ThemeToggle compact />
-          </div>
+    <div className="flex min-h-dvh flex-col bg-[var(--color-bg-subtle)] bg-[radial-gradient(ellipse_at_50%_10%,color-mix(in_srgb,var(--color-primary)_12%,transparent),transparent_60%)] px-4 sm:px-8">
+      <header className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 py-4">
+        <span className="flex items-center gap-2 text-lg font-bold tracking-tight text-[var(--color-text)]">
+          <span aria-hidden="true" className="size-5 shrink-0 bg-[var(--color-primary)] [mask:url(/buttonIcons/box.svg)_center/contain_no-repeat]" />
+          LabControl
+        </span>
+        <div className="[&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-[var(--color-primary)]">
+          <ThemeToggle compact />
         </div>
       </header>
 
-      <main className="flex-1">
-        <section className="border-b border-[var(--color-border)] bg-gradient-to-b from-[var(--color-bg-subtle)] to-[var(--color-bg)] px-4 py-16 sm:px-6 sm:py-24">
-          <div className="mx-auto max-w-6xl text-center">
-            <h1 className="text-balance text-4xl font-bold tracking-tight text-[var(--color-text)] sm:text-5xl lg:text-6xl">
-              O laboratório organizado,{" "}
-              <span className="text-[var(--color-primary)]">do estoque ao empréstimo</span>
+      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center py-8 sm:py-14">
+        <div className="grid items-center gap-10 lg:grid-cols-[1.2fr_1fr] lg:gap-16">
+          <section aria-labelledby="landing-title" className="text-center lg:text-left">
+            <h1 id="landing-title" className="text-3xl font-bold tracking-tight text-balance sm:text-4xl lg:text-5xl">
+              Estoque e empréstimos do Laboratório de Hardware
             </h1>
-            <p className="mx-auto mt-6 max-w-2xl text-pretty text-lg text-[var(--color-text-subtle)] sm:text-xl">
-              Controle de materiais, pedidos de alunos e aprovações de empréstimo em uma interface pensada para ambientes acadêmicos.
+            <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-pretty text-[var(--color-text-subtle)] sm:text-base lg:mx-0">
+              Entre com CPF e senha do SIGAA ou LDAP. No primeiro acesso, complete seu perfil.
             </p>
-            <div className="mt-10 flex flex-col items-center justify-center gap-3">
-              <Link
-                href="/login"
-                className="w-full rounded-xl bg-azure-700 hover:bg-azure-800 px-10 py-4 text-center text-base font-semibold text-white shadow-lg shadow-azure-500/20 transition-transform active:scale-[0.99] sm:w-auto sm:min-w-[14rem]"
-              >
-                Acessar o LabControl
-              </Link>
-              <p className="mt-2 text-xs text-[var(--color-text-subtle)] sm:text-sm">
-                Login direto com CPF e senha institucional (SIGAA / LDAP). Complete seu perfil no primeiro acesso.
-              </p>
-            </div>
-          </div>
-        </section>
+            <Link href="/login"
+              className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-azure-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-azure-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] sm:w-auto">
+              Acessar o LabControl
+            </Link>
+          </section>
 
-        <section className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20">
-          <h2 className="text-center text-2xl font-bold text-[var(--color-text)] sm:text-3xl">
-            Funcionalidades principais
-          </h2>
-          <ul className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {[
-              {
-                title: "Catálogo e pedidos",
-                body: "Alunos pesquisam itens, veem disponibilidade e iniciam pedidos de empréstimo.",
-              },
-              {
-                title: "Gestão de estoque",
-                body: "Quantidades totais, disponíveis e emprestadas, com fichas detalhadas por item.",
-              },
-              {
-                title: "Painel do laboratório",
-                body: "Aprovações, usuários, relatórios e configurações para quem administra o laboratório.",
-              },
-            ].map((card) => (
-              <li
-                key={card.title}
-                className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-6 shadow-sm transition-shadow hover:shadow-md"
-              >
-                <h3 className="text-lg font-semibold text-[var(--color-text)]">{card.title}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-subtle)]">{card.body}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
+          <dl className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
+            <div className="py-4">
+              <dt className="font-semibold">Alunos</dt>
+              <dd className="mt-1 text-sm leading-relaxed text-[var(--color-text-subtle)]">
+                Consulte a disponibilidade dos equipamentos e acompanhe seus pedidos de empréstimo.
+              </dd>
+            </div>
+            <div className="py-4">
+              <dt className="font-semibold">Equipe do laboratório</dt>
+              <dd className="mt-1 text-sm leading-relaxed text-[var(--color-text-subtle)]">
+                Gerencie o estoque, analise pedidos e registre devoluções.
+              </dd>
+            </div>
+          </dl>
+        </div>
       </main>
 
-      <footer className="border-t border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-4 py-8 text-center text-sm text-[var(--color-text-subtle)] sm:px-6">
-        <p>LabControl — Prática Profissional Integrada para auxílio ao Laboratório de Hardware.</p>
+      <footer className="mx-auto w-full max-w-5xl border-t border-[var(--color-border)] py-4 text-center text-xs text-[var(--color-text-subtle)] lg:text-left">
+        Prática Profissional Integrada · Laboratório de Hardware
       </footer>
     </div>
   );
