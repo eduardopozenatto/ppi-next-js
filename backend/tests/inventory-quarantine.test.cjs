@@ -116,4 +116,40 @@ test('separa danos parciais e registra liberações sem repetir movimentações'
   assert.equal(history[0].releasedById, manager.id);
   assert.equal(history[0].reason, claim.reason);
   assert.equal(history[0].quantity, 1);
+
+  const partial = await prisma.inventoryItem.create({ data: {
+    id: prefix + '-parcial', name: prefix + ' parcial', categoryId: category.id,
+    quantity: 5, availableQuantity: 3,
+  } });
+  const edit = data => request(manager, '/inventory/' + partial.id, 'PUT', data);
+  const reserve = () => request(student, '/loans', 'POST', {
+    items: [{ inventoryItemId: partial.id, quantity: 2 }], dueDate: due.toISOString(),
+  });
+  assert.equal((await edit({ loanedQuantity: 1 })).status, 409);
+  assert.equal((await reserve()).status, 201);
+  assert.equal((await edit({ description: 'Descrição atualizada' })).status, 200);
+  assert.equal((await edit({ quantity: 2 })).status, 409);
+  assert.equal((await edit({ availableQuantity: 4 })).status, 409);
+  assert.equal((await edit({ quantity: 4 })).status, 200);
+  assert.deepEqual(await balance(partial), [1, 0, 0]);
+
+  const listed = await request(manager, '/inventory/management?categoryId=' + category.id);
+  const listedItem = (await listed.json()).data.find(item => item.id === partial.id);
+  assert.equal(listedItem.reservedQuantity, 2);
+  assert.ok(listedItem.updatedAt);
+  const pending = await prisma.loan.findFirstOrThrow({
+    where: { items: { some: { inventoryItemId: partial.id } } },
+  });
+  assert.equal((await request(reviewer, '/loans/' + pending.id + '/status', 'PUT', { status: 'active' })).status, 200);
+  const active = await prisma.inventoryItem.findUniqueOrThrow({ where: { id: partial.id } });
+  const [returnResponse, editResponse] = await Promise.all([
+    request(reviewer, '/loans/' + pending.id + '/status', 'PUT', {
+      status: 'returned', returnCondition: 'normal',
+    }),
+    edit({ quantity: 6, availableQuantity: 1, expectedUpdatedAt: active.updatedAt.toISOString() }),
+  ]);
+  assert.equal(returnResponse.status, 200);
+  assert.ok([200, 409].includes(editResponse.status));
+  assert.deepEqual(await balance(partial), [3, 0, 0]);
+
 });
