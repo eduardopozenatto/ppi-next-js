@@ -26,7 +26,7 @@ export function InventoryCatalogGrid({ items, showImages, catalogQuery }: Invent
   const [imageErrors, setImageErrors] = useState<Record<string, boolean>>({});
 
   return (
-    <section aria-label="Equipamentos encontrados" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+    <section aria-label="Equipamentos encontrados" className="grid min-w-0 grid-cols-1 gap-2.5 @min-[20rem]:grid-cols-2 @min-[38rem]:grid-cols-3 @min-[38rem]:gap-3 @min-[60rem]:grid-cols-4">
       {items.map(item => {
         const photo = imageErrors[item.id] ? "" : getStaticUrl(item.image);
         const available = item.availableQuantity > 0;
@@ -38,41 +38,49 @@ export function InventoryCatalogGrid({ items, showImages, catalogQuery }: Invent
         const detailHref = `${detailPath}?${new URLSearchParams({ catalogo: catalogQuery })}`;
 
         return (
-          <article key={item.id} className="flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] p-3 sm:p-4">
+          <article key={item.id} className="relative flex min-w-0 flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] transition-colors hover:border-[var(--color-border-strong)]">
             <Link href={detailHref} aria-labelledby={`catalog-item-${item.id}`}
-              className="group flex flex-1 items-start gap-3 rounded-sm">
+              className="group grid flex-1 grid-cols-[auto_minmax(0,1fr)] items-start rounded-t-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-primary)] @min-[20rem]:flex @min-[20rem]:flex-col">
               {isImageVisible && (
-                <div className="relative size-18 shrink-0 overflow-hidden rounded-lg bg-[var(--color-bg-subtle)] sm:size-20">
-                  <Image
-                    src={photo || "/buttonIcons/box.svg"}
-                    alt=""
-                    fill
-                    sizes="(min-width: 640px) 80px, 72px"
-                    className={photo ? "object-cover" : "theme-icon object-contain p-5"}
-                    unoptimized
-                    onError={() => { if (photo) setImageErrors(previous => ({ ...previous, [item.id]: true })); }}
-                  />
+                <div className="relative m-2 grid size-18 place-items-center overflow-hidden rounded-lg bg-[var(--color-bg-subtle)] @min-[20rem]:m-0 @min-[20rem]:aspect-[8/5] @min-[20rem]:size-auto @min-[20rem]:w-full @min-[20rem]:rounded-b-none @min-[20rem]:rounded-t-xl">
+                  {photo ? (
+                    <Image src={photo} alt="" fill
+                      sizes="(min-width: 1536px) 260px, (min-width: 768px) 230px, (min-width: 360px) 50vw, 72px"
+                      className="object-contain p-2" unoptimized loading="lazy"
+                      onError={() => setImageErrors(previous => ({ ...previous, [item.id]: true }))} />
+                  ) : (
+                    <Image src="/buttonIcons/box.svg" alt="" width={40} height={40}
+                      className="theme-icon opacity-60" />
+                  )}
                 </div>
               )}
-              <div className="min-w-0 space-y-1">
-                <h2 id={`catalog-item-${item.id}`} className="break-words text-base font-semibold underline-offset-4 group-hover:underline">
+              <div className={cn("min-w-0 space-y-0.5 p-2 sm:p-3", !isImageVisible && "col-span-2")}>
+                <p className="line-clamp-1 break-words text-xs text-[var(--color-text-subtle)]">{item.category}</p>
+                <h2 id={`catalog-item-${item.id}`} className="line-clamp-2 wrap-anywhere text-sm leading-tight font-semibold underline-offset-4 group-hover:underline sm:text-base">
                   {item.name}
                 </h2>
-                <p className="break-words text-sm text-[var(--color-text-subtle)]">{item.category}</p>
-                <p className={cn("text-sm font-medium", available ? "text-[var(--color-text)]" : "text-[var(--color-text-subtle)]")}>
-                  {available ? `${item.availableQuantity} ${item.availableQuantity === 1 ? "unidade disponível" : "unidades disponíveis"}` : "Indisponível"}
+                <p className={cn("pt-0.5 text-xs font-semibold tabular-nums sm:text-sm", available ? "text-[var(--color-text)]" : "text-[var(--color-text-subtle)]")}>
+                  {available ? `${item.availableQuantity} ${item.availableQuantity === 1 ? "disponível" : "disponíveis"}` : "Indisponível"}
                 </p>
-                {item.description && <p className="line-clamp-1 break-words text-sm text-[var(--color-text-subtle)]">{item.description}</p>}
               </div>
             </Link>
             {(canBorrow || photo) && (
-              <div className="flex flex-wrap items-center gap-2 border-t border-[var(--color-border)] pt-2">
+              <div className="flex flex-wrap items-center gap-1 px-1.5 pb-1.5 sm:px-2 sm:pb-2">
                 {canBorrow && (
                   <>
-                    <Button
-                      variant="ghost"
-                      className="min-h-11 w-auto px-3 py-2 text-sm sm:min-w-0"
+                    {available ? (
+                      <Link href={`/loans/new?item=${encodeURIComponent(item.id)}`}
+                        aria-label={`Solicitar ${item.name}`}
+                        className="inline-flex min-h-11 flex-1 items-center justify-center rounded-lg bg-[var(--color-primary)] px-2 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] [.dark_&]:text-slate-950">
+                        Solicitar
+                      </Link>
+                    ) : (
+                      <Button variant="secondary" className="min-h-11 min-w-0 flex-1 px-2 py-1 text-sm" disabled>Solicitar</Button>
+                    )}
+                    <Button variant="secondary"
+                      className="min-h-11 w-11 shrink-0 px-0 py-0 sm:w-11 sm:min-w-0"
                       aria-label={`Adicionar ${item.name} ao carrinho`}
+                      title="Adicionar ao carrinho"
                       disabled={!canAdd}
                       onClick={() => {
                         addItem(item, 1);
@@ -81,28 +89,16 @@ export function InventoryCatalogGrid({ items, showImages, catalogQuery }: Invent
                           message: `1x ${item.name} foi adicionado ao seu carrinho.`,
                           variant: "success",
                         });
-                      }}
-                    >
-                      Carrinho
+                      }}>
+                      <Image alt="" src="/buttonIcons/carshop.svg" width={18} height={18} className="theme-icon" />
                     </Button>
-
-                    {available ? (
-                      <Link
-                        href={`/loans/new?item=${encodeURIComponent(item.id)}`}
-                        aria-label={`Solicitar ${item.name}`}
-                        className="inline-flex min-h-11 items-center justify-center rounded-xl border border-[var(--color-border-strong)] px-3 py-2 text-sm font-medium text-[var(--color-text)] hover:bg-[var(--color-bg-subtle)]"
-                      >
-                        Solicitar
-                      </Link>
-                    ) : (
-                      <Button variant="secondary" className="min-h-11 w-auto px-3 py-2 text-sm sm:min-w-0" disabled>Solicitar</Button>
-                    )}
                   </>
                 )}
                 {photo && (
                   <Button
-                    variant="ghost"
-                    className="min-h-11 w-auto px-2 py-2 text-sm sm:min-w-0"
+                    variant={isImageVisible ? "secondary" : "ghost"}
+                    className={cn("min-h-11 w-auto px-2 py-1 text-xs sm:min-w-0",
+                      isImageVisible && "@min-[20rem]:absolute @min-[20rem]:right-1 @min-[20rem]:top-1")}
                     aria-label={`${isImageVisible ? "Ocultar foto" : "Ver foto"} de ${item.name}`}
                     onClick={() => setExpandedImages(previous => ({ ...previous, [item.id]: !isImageVisible }))}
                   >

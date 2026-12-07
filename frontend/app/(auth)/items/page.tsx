@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/Button/Button";
+import { CatalogCategories, useCatalogCategories } from "@/components/inventory/CategoryList";
 import { CatalogSearchBar } from "@/components/inventory/CatalogSearchBar";
 import { InventoryCatalogGrid } from "@/components/inventory/InventoryCatalogGrid";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -28,8 +29,8 @@ function CatalogLoading() {
 
 export default function CatalogPage() {
   return (
-    <div className="space-y-5">
-      <PageHeader title="Buscar itens" />
+    <div className="@container/catalog mx-auto max-w-[88rem]">
+      <PageHeader title="Buscar itens" className="mb-2 border-0 pb-0 sm:mb-3" />
       <Suspense fallback={<CatalogLoading />}>
         <CatalogResults />
       </Suspense>
@@ -56,6 +57,8 @@ function CatalogResults() {
   if (filters.availableOnly) requestParams.set("availableOnly", "true");
   const endpoint = `/inventory?${requestParams}`;
 
+  const categories = useCatalogCategories();
+  const options = Array.isArray(categories) ? categories : [];
   const [revision, setRevision] = useState(0);
   const [showImages, setShowImages] = useState(true);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -92,7 +95,15 @@ function CatalogResults() {
     }
     navigate(emptyFilters, 1);
   }
-  const hasFilters = Boolean(filters.search || filters.category || filters.availableOnly);
+  const activeFilters = [
+    filters.search ? { key: "search", label: filters.search, clear: { ...filters, search: "" } } : null,
+    filters.category ? {
+      key: "category", label: options.find(category => category.id === filters.category)?.name ?? "Categoria selecionada",
+      clear: { ...filters, category: "" },
+    } : null,
+    filters.availableOnly ? { key: "availability", label: "Só disponíveis", clear: { ...filters, availableOnly: false } } : null,
+  ].filter(entry => entry !== null);
+  const hasFilters = activeFilters.length > 0;
 
   function goToPage(nextPage: number) {
     navigate(filters, nextPage);
@@ -101,55 +112,69 @@ function CatalogResults() {
 
   return (
     <>
-      <CatalogSearchBar filters={filters} input={searchInput} onSearch={next => navigate(next, 1)} onClear={clearFilters} />
-      <section ref={resultsRegion} tabIndex={-1} aria-label="Resultados da busca" className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--color-primary)]">
-        {result === null ? <CatalogLoading /> : result === "error" ? (
-          <div role="alert">
+      <CatalogSearchBar filters={filters} input={searchInput} onSearch={next => navigate(next, 1)}
+        showImages={showImages} onToggleImages={() => setShowImages(value => !value)} categories={options} />
+      <div className="mt-1.5 grid min-w-0 gap-2 @min-[58rem]/catalog:mt-4 @min-[58rem]/catalog:grid-cols-[10.5rem_minmax(0,1fr)] @min-[58rem]/catalog:gap-4 @min-[76rem]/catalog:grid-cols-[12rem_minmax(0,1fr)]">
+        <CatalogCategories categories={categories} value={filters.category}
+          onChange={category => navigate({ ...filters, category, search: searchInput.current?.value.trim() ?? filters.search }, 1)} />
+        <section ref={resultsRegion} tabIndex={-1} aria-label="Resultados da busca" className="@container min-w-0 scroll-mt-20 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--color-primary)]">
+          {hasFilters && (
+            <div aria-label="Filtros aplicados" className="mb-2 flex flex-wrap items-center gap-1.5">
+              {activeFilters.map(entry => (
+                <button key={entry.key} type="button" aria-label={`Remover filtro ${entry.label}`}
+                  onClick={() => { navigate(entry.clear, 1); searchInput.current?.focus(); }}
+                  className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-2.5 text-sm focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+                  <span className="min-w-0 truncate">{entry.label}</span><span aria-hidden="true">×</span>
+                </button>
+              ))}
+              <button type="button" onClick={clearFilters} className="min-h-11 px-2 text-sm font-medium text-[var(--color-primary)] underline-offset-4 hover:underline">
+                Limpar filtros
+              </button>
+            </div>
+          )}
+          {result === null ? <CatalogLoading /> : result === "error" ? (
+            <div role="alert">
+              <EmptyState
+                title="Não foi possível carregar os equipamentos"
+                action={<Button variant="secondary" onClick={() => setRevision(value => value + 1)}>Tentar novamente</Button>}
+              />
+            </div>
+          ) : result.data.length === 0 ? (
             <EmptyState
-              title="Não foi possível carregar os equipamentos"
-              action={<Button variant="secondary" onClick={() => setRevision(value => value + 1)}>Tentar novamente</Button>}
+              title={page > 1 ? "Esta página está vazia" : "Nenhum equipamento encontrado"}
+              description={hasFilters ? "Revise a busca ou os filtros aplicados." : undefined}
+              action={page > 1 ? (
+                <Button variant="secondary" onClick={() => goToPage(1)}>Voltar à primeira página</Button>
+              ) : hasFilters ? (
+                <Button variant="secondary" onClick={clearFilters}>Limpar filtros</Button>
+              ) : undefined}
             />
-          </div>
-        ) : result.data.length === 0 ? (
-          <EmptyState
-            title={page > 1 ? "Esta página está vazia" : "Nenhum equipamento encontrado"}
-            description={hasFilters ? "Revise a busca ou os filtros aplicados." : undefined}
-            action={page > 1 ? (
-              <Button variant="secondary" onClick={() => goToPage(1)}>Voltar à primeira página</Button>
-            ) : hasFilters ? (
-              <Button variant="secondary" onClick={clearFilters}>Limpar filtros</Button>
-            ) : undefined}
-          />
-        ) : (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          ) : (
+            <div className="space-y-2.5 sm:space-y-3">
               <p className="text-sm font-medium text-[var(--color-text-subtle)]" role="status">
                 {result.total} {result.total === 1 ? "equipamento encontrado" : "equipamentos encontrados"}
               </p>
-              <Button variant="secondary" onClick={() => setShowImages(value => !value)} className="min-h-11 w-auto py-2 text-sm sm:min-w-0">
-                {showImages ? "Ocultar fotos" : "Mostrar fotos"}
-              </Button>
+              <InventoryCatalogGrid
+                key={String(showImages)}
+                items={result.data}
+                showImages={showImages}
+                catalogQuery={query}
+              />
+              {result.totalPages > 1 && (
+                <nav aria-label="Páginas do catálogo" className="flex flex-wrap items-center justify-center gap-3">
+                  <Button variant="secondary" disabled={page <= 1} onClick={() => goToPage(page - 1)} className="min-h-11 w-auto py-2 text-sm sm:min-w-0">
+                    Anterior
+                  </Button>
+                  <span className="text-sm tabular-nums">Página {page} de {result.totalPages}</span>
+                  <Button variant="secondary" disabled={page >= result.totalPages} onClick={() => goToPage(page + 1)} className="min-h-11 w-auto py-2 text-sm sm:min-w-0">
+                    Próxima
+                  </Button>
+                </nav>
+              )}
             </div>
-            <InventoryCatalogGrid
-              key={String(showImages)}
-              items={result.data}
-              showImages={showImages}
-              catalogQuery={query}
-            />
-            {result.totalPages > 1 && (
-              <nav aria-label="Páginas do catálogo" className="flex flex-wrap items-center justify-center gap-3">
-                <Button variant="secondary" disabled={page <= 1} onClick={() => goToPage(page - 1)} className="min-h-11 w-auto py-2 text-sm sm:min-w-0">
-                  Anterior
-                </Button>
-                <span className="text-sm tabular-nums">Página {page} de {result.totalPages}</span>
-                <Button variant="secondary" disabled={page >= result.totalPages} onClick={() => goToPage(page + 1)} className="min-h-11 w-auto py-2 text-sm sm:min-w-0">
-                  Próxima
-                </Button>
-              </nav>
-            )}
-          </div>
-        )}
-      </section>
+          )}
+        </section>
+      </div>
     </>
   );
 }
