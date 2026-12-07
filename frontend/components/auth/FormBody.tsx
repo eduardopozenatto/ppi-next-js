@@ -85,8 +85,7 @@ export function AuthFormBody() {
     }
 
     const returnTo = inventoryReturnPath(new URLSearchParams(window.location.search).get("retorno"));
-    if (returnTo) router.replace(returnTo);
-    else router.push("/dashboard");
+    router.replace(returnTo ?? "/inicio");
   }
 
   return (

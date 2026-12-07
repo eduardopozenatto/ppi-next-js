@@ -8,6 +8,7 @@ export type NavItemId =
   | "aprovations"
   | "users"
   | "reports"
+  | "operationalDashboard"
   | "lateFees"
   | "config"
   | "carshop";
@@ -61,6 +62,14 @@ export const NAV_ITEMS: NavItemConfig[] = [
     iconSrc: "/buttonIcons/box.svg",
     permission: "manipular_estoque",
     section: "main",
+  },
+  {
+    id: "operationalDashboard",
+    href: "/admin/dashboard",
+    label: "Painel operacional",
+    iconSrc: "/buttonIcons/reports.svg",
+    permission: "consultar_dashboard_operacional",
+    section: "admin",
   },
   {
     id: "aprovations",

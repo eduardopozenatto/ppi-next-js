@@ -14,6 +14,7 @@ export const PERMISSION_LABELS: Record<string, string> = {
   ver_notificacoes: "Ver notificações",
   manipular_estoque: "Manipular estoque",
   gerar_relatorios: "Gerar relatórios",
+  consultar_dashboard_operacional: "Consultar painel operacional",
   consultar_atrasos: "Consultar valores estimados por atraso",
   aprovar_emprestimos: "Aprovar empréstimos",
   gerenciar_itens: "Gerenciar itens",

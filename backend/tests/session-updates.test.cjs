@@ -26,6 +26,7 @@ test('atualiza sessões afetadas por tag, ajustes individuais e desativação', 
     streams.forEach(stream => stream.abort());
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
+    await prisma.loan.deleteMany({ where: { borrower: { email: { startsWith: prefix } } } });
     await prisma.user.deleteMany({ where: { email: { startsWith: prefix } } });
     await prisma.tag.deleteMany({ where: { name: { startsWith: prefix } } });
     await prisma.$disconnect();
@@ -97,6 +98,10 @@ test('atualiza sessões afetadas por tag, ajustes individuais e desativação', 
   };
 
   assert.equal((await queue(student)).status, 403);
+  const dashboard = account => request(account, '/dashboard/summary');
+  assert.equal((await profile(student)).userPermissions.consultar_dashboard_operacional, false);
+  assert.equal((await dashboard(student)).status, 403);
+  assert.equal((await dashboard({ token: 'invalido' })).status, 401);
   assert.equal((await updateStudent({ tagId: newTag.id })).status, 200);
   await expectSession(studentEvents);
   assert.equal((await profile(student)).tag.name, newTag.name);
@@ -119,6 +124,47 @@ test('atualiza sessões afetadas por tag, ajustes individuais e desativação', 
   assert.equal((await override({ aprovar_emprestimos: true })).status, 200);
   await expectSession(studentEvents);
   assert.equal((await queue(student)).status, 200);
+
+  const dashboardPermission = { consultar_dashboard_operacional: true };
+  const updateTag = grants => request(operator, '/tags/' + newTag.id, {
+    method: 'PUT', body: { permissions: { ...permissions, ...grants } },
+  });
+  const initialCount = await prisma.loan.count({ where: { status: { in: ['pending', 'in_review'] } } });
+  await prisma.loan.createMany({
+    data: ['pending', 'in_review', 'active'].map(status => ({
+      status, borrowerId: other.id, loanDate: new Date(), dueDate: new Date(), notes: 'Observação privada',
+    })),
+  });
+
+  assert.equal((await updateTag(dashboardPermission)).status, 200);
+  await Promise.all([expectSession(studentEvents), expectSession(peerEvents)]);
+  assert.equal((await profile(student)).userPermissions.consultar_dashboard_operacional, true);
+  const summary = await dashboard(student);
+  assert.equal(summary.status, 200);
+  assert.equal(summary.headers.get('cache-control'), 'no-store');
+  assert.deepEqual((await summary.json()).data, { awaitingDecisionCount: initialCount + 2 });
+
+  assert.equal((await override({ consultar_dashboard_operacional: false })).status, 200);
+  await expectSession(studentEvents);
+  assert.equal((await profile(student)).userPermissions.consultar_dashboard_operacional, false);
+  assert.equal((await dashboard(student)).status, 403);
+  assert.equal((await dashboard(peer)).status, 200);
+
+  assert.equal((await updateTag({})).status, 200);
+  await Promise.all([expectSession(studentEvents), expectSession(peerEvents)]);
+  assert.equal((await override(dashboardPermission)).status, 200);
+  await expectSession(studentEvents);
+  assert.equal((await dashboard(student)).status, 200);
+  assert.equal((await dashboard(peer)).status, 403);
+  assert.equal((await request(student, '/loans/fixture/status', { method: 'PUT', body: { status: 'active' } })).status, 403);
+  assert.equal((await request(student, '/inventory/fixture', { method: 'PUT', body: {} })).status, 403);
+  assert.equal((await request(student, '/reports/export/loans')).status, 403);
+
+  for (const flag of ['mustChangePassword', 'mustCompleteProfile']) {
+    await prisma.user.update({ where: { id: student.id }, data: { [flag]: true } });
+    assert.equal((await dashboard(student)).status, 403);
+    await prisma.user.update({ where: { id: student.id }, data: { [flag]: false } });
+  }
 
   assert.equal((await updateStudent({ isActive: false })).status, 200);
   await expectSession(studentEvents);

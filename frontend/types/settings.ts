@@ -4,6 +4,7 @@ export interface TagPermissions {
   ver_notificacoes: boolean;
   manipular_estoque: boolean;
   gerar_relatorios: boolean;
+  consultar_dashboard_operacional?: boolean;
   consultar_atrasos: boolean;
   aprovar_emprestimos: boolean;
   gerenciar_itens: boolean;
