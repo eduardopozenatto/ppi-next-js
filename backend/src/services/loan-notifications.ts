@@ -10,24 +10,43 @@ export function notifyLoanDecision(userId: string, type: 'approval' | 'rejection
   if (notificationId) publish(userId, { type: 'decision', decision: type, notificationId });
 }
 
-export function streamLoanDecisions(req: Request, res: Response) {
-  const userId = req.user!.id;
+const streams = new Set<Response>();
+let closingStreams = false;
+
+export function closeLoanStreams() {
+  closingStreams = true;
+  for (const response of streams) response.end();
+}
+
+function openLoanStream(res: Response, onClose: () => void) {
+  if (closingStreams) {
+    res.status(503).json({ success: false, message: 'API em reinicialização.' });
+    return false;
+  }
+
+  streams.add(res);
+  const heartbeat = setInterval(() => res.write(': ping\n\n'), 20_000);
+  // EventSource reconecta e a rota verifica novamente o cookie de sessão.
+  const expiry = setTimeout(() => res.end(), 300_000);
+  res.once('close', () => {
+    streams.delete(res);
+    clearInterval(heartbeat);
+    clearTimeout(expiry);
+    onClose();
+  });
   res.set({
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache, no-transform',
     'X-Accel-Buffering': 'no',
   });
   res.write(': conectado\n\n');
+  return true;
+}
+
+export function streamLoanDecisions(req: Request, res: Response) {
+  const userId = req.user!.id;
   const send = (type: string) => res.write(`data: ${type}\n\n`);
-  decisions.on(userId, send);
-  const heartbeat = setInterval(() => res.write(': ping\n\n'), 20000);
-  // EventSource reconecta e a rota verifica novamente o cookie de sessão.
-  const expiry = setTimeout(() => res.end(), 300000);
-  res.on('close', () => {
-    decisions.off(userId, send);
-    clearInterval(heartbeat);
-    clearTimeout(expiry);
-  });
+  if (openLoanStream(res, () => decisions.off(userId, send))) decisions.on(userId, send);
 }
 
 type LiveEvent =
@@ -99,20 +118,10 @@ export function streamLiveUpdates(req: Request, res: Response) {
     },
   };
   const listeners = liveListeners.get(user.id) ?? new Set<LiveListener>();
-  liveListeners.set(user.id, listeners);
-  listeners.add(listener);
-  res.set({
-    'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache, no-transform',
-    'X-Accel-Buffering': 'no',
-  });
-  res.write(': conectado\n\n');
-  const heartbeat = setInterval(() => res.write(': ping\n\n'), 20_000);
-  const expiry = setTimeout(() => res.end(), 300_000);
-  res.on('close', () => {
+  if (!openLoanStream(res, () => {
     listeners.delete(listener);
     if (!listeners.size) liveListeners.delete(user.id);
-    clearInterval(heartbeat);
-    clearTimeout(expiry);
-  });
+  })) return;
+  liveListeners.set(user.id, listeners);
+  listeners.add(listener);
 }
