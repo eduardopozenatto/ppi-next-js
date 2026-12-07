@@ -2,7 +2,7 @@
 
 import { Input } from "@/components/Input/Input";
 import Image from "next/image";
-import { useCallback, useEffect, useRef, useState, Suspense } from "react";
+import { useRef, useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/Button/Button";
@@ -12,7 +12,8 @@ import { api } from "@/lib/api/client";
 import { useToast } from "@/components/shared/Toast";
 import type { ApiResponse } from "@/types/api";
 import type { User } from "@/types/user";
-import type { Tag } from "@/types/settings";
+import { useUserDirectory } from "@/hooks/useUserDirectory";
+import { Pagination } from "@/components/shared/Pagination";
 import { getStaticUrl } from "@/lib/static-url";
 
 const EMPTY_USER: Omit<User, "id" | "createdAt"> = {
@@ -46,11 +47,10 @@ function UserAvatarCell({ name, avatarUrl }: { name: string; avatarUrl?: string 
 function AdminUsersContent() {
   const searchParams = useSearchParams();
   const filterTag = searchParams.get("tag") || "all";
-  const [users, setUsers] = useState<User[]>([]);
-  const [tags, setTags] = useState<Tag[]>([]);
-  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [loadError, setLoadError] = useState(false);
+  const { users, tags, page, total, totalPages, loading, loadError, setPage, refresh, retry } =
+    useUserDirectory<User>(search, filterTag);
+  const results = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
   const [dialogError, setDialogError] = useState("");
   const writing = useRef(false);
@@ -94,31 +94,6 @@ function AdminUsersContent() {
     restoreListFocus();
   }
 
-  const fetchUsersAndTags = useCallback(() => (
-    Promise.all([
-      api.get<ApiResponse<User[]>>("/users", { cache: "no-store" }),
-      api.get<ApiResponse<Tag[]>>("/tags"),
-    ])
-      .then(([usersRes, tagsRes]) => {
-        setUsers(usersRes.data ?? []);
-        setTags(tagsRes.data ?? []);
-        setLoadError(false);
-      })
-      .catch(() => setLoadError(true))
-      .finally(() => setLoading(false))
-  ), []);
-
-  useEffect(() => {
-    void fetchUsersAndTags();
-  }, [fetchUsersAndTags]);
-
-  const term = search.trim().toLowerCase();
-  const filtered = users.filter((u) => {
-    const matchSearch = u.name.toLowerCase().includes(term) || u.email.toLowerCase().includes(term) || (u.matricula ?? "").toLowerCase().includes(term);
-    const matchTag = filterTag === "all" ? true : filterTag === "none" ? !u.tagId : u.tagId === filterTag;
-    return matchSearch && matchTag;
-  });
-
   function getTagName(tagId?: string) {
     return tags.find((t) => t.id === tagId)?.name ?? "Sem tag";
   }
@@ -129,7 +104,7 @@ function AdminUsersContent() {
   async function toggleStatus(user: User) {
     try {
       await api.put(`/users/${user.id}`, { isActive: !user.isActive });
-      setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, isActive: !user.isActive } : u)));
+      refresh();
       addToast({ title: "Status alterado", message: `Usuário ${!user.isActive ? "ativado" : "desativado"} com sucesso.`, variant: "success" });
     } catch {
       addToast({ title: "Erro", message: "Não foi possível alterar o status", variant: "error" });
@@ -184,7 +159,7 @@ function AdminUsersContent() {
         });
         addToast({ title: "Atualizado", message: "Usuário salvo com sucesso", variant: "success" });
       }
-      await fetchUsersAndTags();
+      refresh();
       closeForm();
     } catch (error) {
       setDialogError(error instanceof Error ? error.message : "Falha ao salvar usuário.");
@@ -202,7 +177,7 @@ function AdminUsersContent() {
     try {
       await api.del(`/users/${deleteModal.id}`);
       addToast({ title: "Excluído", message: "Usuário excluído permanentemente", variant: "success" });
-      await fetchUsersAndTags();
+      refresh();
       closeDelete();
     } catch (error) {
       setDialogError(error instanceof Error ? error.message : "Falha ao excluir usuário.");
@@ -223,7 +198,7 @@ function AdminUsersContent() {
 
       <div role="search" aria-label="Busca de usuários" className="mb-4 flex flex-wrap items-end gap-3 border-b border-[var(--color-border)] pb-3">
         <div className="min-w-0 flex-[1_1_16rem]">
-          <Input ref={searchInput} label="Buscar por nome, e-mail ou matrícula" type="search" value={search}
+          <Input ref={searchInput} label="Buscar por nome, e-mail ou matrícula" type="search" maxLength={254} value={search}
             onChange={event => setSearch(event.target.value)} />
         </div>
         <label className="flex min-w-0 flex-[1_1_11rem] flex-col gap-1.5 text-sm font-medium xl:flex-[0_1_13rem]">
@@ -238,7 +213,7 @@ function AdminUsersContent() {
       </div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p role="status" className="text-sm text-[var(--color-text-subtle)]">
-          {!loading && !loadError && `${filtered.length} ${filtered.length === 1 ? "usuário encontrado" : "usuários encontrados"}`}
+          {!loading && !loadError && `${total} ${total === 1 ? "usuário encontrado" : "usuários encontrados"}`}
         </p>
         <Button className="w-auto py-2.5 text-sm sm:min-w-0 [.dark_&]:text-slate-950"
           aria-haspopup="dialog" onClick={event => {
@@ -249,10 +224,11 @@ function AdminUsersContent() {
       {loadError && (
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <p role="alert" className="text-sm text-[var(--color-danger)]">Não foi possível carregar usuários e tags.</p>
-          <Button variant="secondary" onClick={() => void fetchUsersAndTags()}>Tentar novamente</Button>
+          <Button variant="secondary" onClick={retry}>Tentar novamente</Button>
         </div>
       )}
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
+      <div ref={results} role="region" aria-label="Resultados da busca de usuários" tabIndex={-1}
+        className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
         <table role="table" aria-label="Usuários cadastrados" className="block w-full text-left text-sm xl:table">
           <thead role="rowgroup" className="sr-only xl:not-sr-only xl:table-header-group border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)]">
             <tr>
@@ -267,9 +243,9 @@ function AdminUsersContent() {
           <tbody role="rowgroup" className="block xl:table-row-group divide-y divide-[var(--color-border)]">
             {loading ? (
                <tr className="block xl:table-row"><td colSpan={6} className="block p-4 text-center xl:table-cell"><span role="status">Carregando…</span></td></tr>
-            ) : filtered.length === 0 && !loadError ? (
+            ) : users.length === 0 && !loadError ? (
                <tr className="block xl:table-row"><td colSpan={6} className="block p-4 text-center xl:table-cell">Nenhum usuário encontrado.</td></tr>
-            ) : filtered.map((u) => (
+            ) : users.map((u) => (
               <tr key={u.id} role="row" className="grid grid-cols-2 items-center gap-2 p-3 hover:bg-[var(--color-bg-subtle)]/50 xl:table-row">
                 <td role="cell" className="col-span-2 min-w-0 break-words xl:px-3 xl:py-2.5">
                   <div className="flex items-center gap-3">
@@ -317,6 +293,8 @@ function AdminUsersContent() {
           </tbody>
         </table>
       </div>
+      <Pagination label="Páginas de usuários" page={page} totalPages={totalPages}
+        onPageChange={next => { results.current?.focus(); setPage(next); }} />
 
       {formModal && (
         <UserAccessDialog title={formModal.mode === "create" ? "Novo usuário" : "Editar usuário"} busy={saving} onClose={closeForm}>
