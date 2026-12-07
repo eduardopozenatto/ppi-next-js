@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "prisma generate && tsc",
-    "start": "node dist/server.js",
-    "start:production": "prisma migrate deploy && npm start",
+    "start": "prisma migrate deploy && node dist/server.js",
+    "start:production": "npm start",
     "lint": "tsc --noEmit",
     "db:migrate": "prisma migrate dev",
     "db:generate": "prisma generate",
