@@ -1,9 +1,10 @@
 import { Request, Response } from 'express';
 import { prisma } from '../config/database';
+import { Prisma } from '../generated/prisma/client';
 import { notifySessionChanged } from '../services/loan-notifications';
 import { sendPaginated } from '../utils/response';
 import { getParam } from '../utils/params';
-import { updateUserSchema, updatePermissionOverrideSchema, createUserSchema } from '../schemas/user.schema';
+import { searchUsersSchema, updateUserSchema, updatePermissionOverrideSchema, createUserSchema } from '../schemas/user.schema';
 import { hashPassword } from '../utils/crypto';
 import { sendNewAccountEmail } from '../utils/email';
 
@@ -38,6 +39,57 @@ export const getUsers = async (req: Request, res: Response) => {
   } catch (error) {
     console.error('[getUsers]', error);
     return res.status(500).json({ success: false, message: 'Erro interno ao buscar usuários', errors: [String(error)] });
+  }
+};
+
+export const searchUsers = async (req: Request, res: Response) => {
+  const parsed = searchUsersSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ success: false, message: 'Filtros inválidos.' });
+
+  const { search, tagId, origin, page } = parsed.data;
+  const limit = 10;
+  const filters: Prisma.Sql[] = [];
+  if (search) {
+    const pattern = '%' + search.replace(/[\\%_]/g, '\\$&') + '%';
+    filters.push(Prisma.sql`(u."name" ILIKE ${pattern} OR u."email" ILIKE ${pattern} OR u."matricula" ILIKE ${pattern})`);
+  }
+  if (tagId === null) filters.push(Prisma.sql`u."tagId" IS NULL`);
+  else if (tagId !== undefined) filters.push(Prisma.sql`u."tagId" = ${tagId}`);
+
+  if (origin) {
+    const hasCurrentOverrides = Prisma.sql`EXISTS (
+      SELECT 1 FROM "user_permission_overrides" overrides
+      WHERE overrides."userId" = u."id" AND overrides."tagId" = u."tagId"
+        AND jsonb_typeof(overrides."customOverrides") = 'object'
+        AND overrides."customOverrides" <> '{}'::jsonb
+    )`;
+    filters.push(origin === 'custom' ? hasCurrentOverrides : Prisma.sql`NOT ${hasCurrentOverrides}`);
+  }
+
+  const where = filters.length ? Prisma.sql`WHERE ${Prisma.join(filters, ' AND ')}` : Prisma.empty;
+  try {
+    const { users, total } = await prisma.$transaction(async tx => {
+      const [match] = await tx.$queryRaw<{ ids: string[]; total: number }[]>(Prisma.sql`
+        WITH matches AS (
+          SELECT u."id", u."createdAt" FROM "users" u ${where}
+        )
+        SELECT COUNT(*)::integer AS total,
+          ARRAY(SELECT "id" FROM matches ORDER BY "createdAt" DESC, "id" DESC
+            LIMIT ${limit} OFFSET ${(page - 1) * limit}) AS ids
+        FROM matches
+      `);
+      const users = await tx.user.findMany({
+        where: { id: { in: match.ids } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        include: { tag: true, permissionOverrides: true },
+        omit: { password: true },
+      });
+      return { users, total: match.total };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+
+    return sendPaginated(res, users, total, page, limit);
+  } catch {
+    return res.status(500).json({ success: false, message: 'Não foi possível buscar os usuários.' });
   }
 };
 

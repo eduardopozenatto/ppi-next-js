@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/Button/Button";
 import { Input } from "@/components/Input/Input";
 import { useToast } from "@/components/shared/Toast";
 import { useAuth } from "@/hooks/useAuth";
 import { api } from "@/lib/api/client";
-import type { ApiResponse, PaginatedResponse } from "@/types/api";
+import { useUserDirectory } from "@/hooks/useUserDirectory";
+import { Pagination } from "@/components/shared/Pagination";
 import type { Tag, TagPermissions, UserPermissionOverride } from "@/types/settings";
 import type { User } from "@/types/user";
 import { PERMISSION_LABELS } from "./CategoriesList";
@@ -28,48 +29,18 @@ const rowButton = "min-h-10 w-auto px-3 py-2 text-sm sm:min-w-0";
 export function PermissionsList() {
   const { addToast } = useToast();
   const { user: sessionUser, refreshUser } = useAuth();
-  const [users, setUsers] = useState<UserWithOverrides[]>([]);
-  const [tags, setTags] = useState<Tag[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
   const [search, setSearch] = useState("");
   const [filterTag, setFilterTag] = useState("all");
-  const [filterCustom, setFilterCustom] = useState("all");
+  const [filterCustom, setFilterCustom] = useState<"all" | "custom" | "default">("all");
+  const { users, tags, page, total, totalPages, loading, loadError, setPage, refresh, retry } =
+    useUserDirectory<UserWithOverrides>(search, filterTag, filterCustom);
+  const results = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const writing = useRef(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const editorTrigger = useRef<HTMLButtonElement>(null);
-
-  const fetchData = useCallback(async () => {
-    try {
-      const [usersRes, tagsRes] = await Promise.all([
-        api.get<PaginatedResponse<UserWithOverrides>>("/users?limit=100", { cache: "no-store" }),
-        api.get<ApiResponse<Tag[]>>("/tags"),
-      ]);
-      setUsers(usersRes.data ?? []);
-      setTags(tagsRes.data ?? []);
-      setLoadError(false);
-    } catch {
-      setLoadError(true);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => { void fetchData(); }, 0);
-    return () => window.clearTimeout(timer);
-  }, [fetchData]);
-
-  const term = search.trim().toLowerCase();
-  const filtered = users.filter(user => {
-    const matchSearch = user.name.toLowerCase().includes(term) || user.email.toLowerCase().includes(term);
-    const matchTag = filterTag === "all" || user.tagId === filterTag;
-    const customized = Object.keys(currentOverrides(user)).length > 0;
-    return matchSearch && matchTag && (filterCustom === "all" || (filterCustom === "custom") === customized);
-  });
 
   function isCurrentUser(user: UserWithOverrides) {
     return String(sessionUser?.id) === String(user.id);
@@ -124,7 +95,7 @@ export function PermissionsList() {
         await api.put(`${userPath}/permissions/${encodeURIComponent(editor.tag.id)}`, { customOverrides: editor.overrides });
       }
       if (isCurrentUser(editor.user)) void refreshUser();
-      await fetchData();
+      refresh();
       addToast({ variant: "success", title: editor.kind === "tag" ? "Tag alterada" : "Permissões atualizadas" });
       closeEditor();
     } catch (error) {
@@ -139,7 +110,7 @@ export function PermissionsList() {
     <div className="space-y-3">
       <div role="search" aria-label="Filtrar permissões individuais" className="flex flex-wrap items-end gap-3 border-b border-[var(--color-border)] pb-3">
         <div className="min-w-0 flex-[1_1_16rem]">
-          <Input ref={searchInput} label="Buscar por nome ou e-mail" type="search" value={search}
+          <Input ref={searchInput} label="Buscar por nome ou e-mail" type="search" maxLength={254} value={search}
             onChange={event => setSearch(event.target.value)} />
         </div>
         <label className="flex min-w-0 flex-[1_1_11rem] flex-col gap-1.5 text-sm font-medium xl:flex-[0_1_12rem]">
@@ -151,7 +122,7 @@ export function PermissionsList() {
         </label>
         <label className="flex min-w-0 flex-[1_1_12rem] flex-col gap-1.5 text-sm font-medium xl:flex-[0_1_13rem]">
           Origem das permissões
-          <select value={filterCustom} onChange={event => setFilterCustom(event.target.value)} className={filterClass}>
+          <select value={filterCustom} onChange={event => setFilterCustom(event.target.value as typeof filterCustom)} className={filterClass}>
             <option value="all">Todas as origens</option>
             <option value="custom">Com ajustes individuais</option>
             <option value="default">Sem ajustes individuais</option>
@@ -162,11 +133,15 @@ export function PermissionsList() {
       {loadError && (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-sm text-[var(--color-danger)]">Não foi possível carregar usuários e tags.</p>
-          <Button variant="secondary" className={rowButton} onClick={() => void fetchData()}>Tentar novamente</Button>
+          <Button variant="secondary" className={rowButton} onClick={retry}>Tentar novamente</Button>
         </div>
       )}
 
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
+      {!loading && !loadError && <p role="status" className="text-sm text-[var(--color-text-subtle)]">
+        {total} {total === 1 ? "usuário encontrado" : "usuários encontrados"}
+      </p>}
+      <div ref={results} role="region" aria-label="Resultados da busca de permissões" tabIndex={-1}
+        className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
         <table role="table" aria-label="Permissões por usuário" className="block w-full text-left text-sm md:table">
           <thead role="rowgroup" className="sr-only border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)] md:not-sr-only md:table-header-group">
             <tr><th className="px-3 py-2.5">Usuário</th><th className="px-3 py-2.5">Tag</th><th className="px-3 py-2.5">Origem</th><th className="px-3 py-2.5 text-right">Ações</th></tr>
@@ -174,9 +149,9 @@ export function PermissionsList() {
           <tbody role="rowgroup" className="block divide-y divide-[var(--color-border)] md:table-row-group">
             {loading ? (
               <tr className="block md:table-row"><td colSpan={4} className="block p-4 text-center md:table-cell"><span role="status">Carregando…</span></td></tr>
-            ) : filtered.length === 0 && !loadError ? (
+            ) : users.length === 0 && !loadError ? (
               <tr className="block md:table-row"><td colSpan={4} className="block p-4 text-center md:table-cell">Nenhum usuário encontrado.</td></tr>
-            ) : filtered.map(user => {
+            ) : users.map(user => {
               const tag = tags.find(item => item.id === user.tagId);
               const count = Object.keys(currentOverrides(user)).length;
               return (
@@ -218,6 +193,8 @@ export function PermissionsList() {
           </tbody>
         </table>
       </div>
+      <Pagination label="Páginas de permissões individuais" page={page} totalPages={totalPages}
+        onPageChange={next => { results.current?.focus(); setPage(next); }} />
 
       {editor && (
         <UserAccessDialog title={editor.kind === "tag" ? "Alterar tag" : "Permissões individuais"} busy={saving} onClose={closeEditor}>

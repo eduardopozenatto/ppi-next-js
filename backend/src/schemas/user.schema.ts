@@ -2,6 +2,13 @@ import { z } from 'zod';
 import { UserRole } from '../generated/prisma/enums';
 import { tagPermissionsSchema } from './tag.schema';
 
+export const searchUsersSchema = z.object({
+  search: z.string().trim().max(254).default(''),
+  tagId: z.string().trim().min(1).max(128).nullable().optional(),
+  origin: z.enum(['custom', 'default']).optional(),
+  page: z.number().int().min(1).max(1_000_000).default(1),
+});
+
 export const updateUserSchema = z.object({
   name: z.string().min(2, 'O nome deve ter no mínimo 2 caracteres').optional(),
   email: z.string().email('E-mail inválido').optional(),
