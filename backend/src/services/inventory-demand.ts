@@ -51,23 +51,28 @@ export function rankInventoryDemand(
   `);
 }
 
-export async function inventoryDemand(period: ReturnType<typeof reportLoanPeriod>, categoryId?: string) {
-  const [ranking, items] = await prisma.$transaction([
-    rankInventoryDemand(period, categoryId),
-    prisma.inventoryItem.findMany({
-      where: lowStockWhere,
-      select: {
-        id: true, name: true, availableQuantity: true,
-        category: { select: { name: true } },
-      },
-      orderBy: [{ availableQuantity: 'asc' }, { name: 'asc' }, { id: 'asc' }],
-    }),
-  ], { isolationLevel: 'RepeatableRead' });
+export async function inventoryLowStock(db: Prisma.TransactionClient) {
+  const items = await db.inventoryItem.findMany({
+    where: lowStockWhere,
+    select: { id: true, name: true, availableQuantity: true, category: { select: { name: true } } },
+    orderBy: [{ availableQuantity: 'asc' }, { name: 'asc' }, { id: 'asc' }],
+  });
   const emptyCount = items.filter(item => item.availableQuantity === 0).length;
+  return { emptyCount, oneLeftCount: items.length - emptyCount, items };
+}
 
-  return {
-    range: period.range,
-    ranking,
-    lowStock: { emptyCount, oneLeftCount: items.length - emptyCount, items },
-  };
+export async function inventoryDemand(
+  period: ReturnType<typeof reportLoanPeriod>, categoryId?: string, includeLowStock = true,
+) {
+  if (!includeLowStock) {
+    return { range: period.range, ranking: await rankInventoryDemand(period, categoryId) };
+  }
+
+  return prisma.$transaction(async tx => {
+    const [ranking, lowStock] = await Promise.all([
+      rankInventoryDemand(period, categoryId, tx),
+      inventoryLowStock(tx),
+    ]);
+    return { range: period.range, ranking, lowStock };
+  }, { isolationLevel: 'RepeatableRead' });
 }
