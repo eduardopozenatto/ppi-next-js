@@ -9,6 +9,7 @@ import tagsRouter from './tags.routes';
 import categoriesRouter from './categories.routes';
 import notificationsRouter from './notifications.routes';
 import reportsRouter from './reports.routes';
+import dashboardRouter from './dashboard.routes';
 
 const router: RouterType = Router();
 
@@ -22,5 +23,6 @@ router.use('/tags', tagsRouter);
 router.use('/categories', categoriesRouter);
 router.use('/notifications', notificationsRouter);
 router.use('/reports', reportsRouter);
+router.use('/dashboard', dashboardRouter);
 
 export default router;

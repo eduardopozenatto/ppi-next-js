@@ -19,10 +19,9 @@ import { Prisma } from '../generated/prisma/client';
 import { z } from 'zod';
 import { LoanStatus } from '../generated/prisma/enums';
 import { loanDueDaySql } from '../utils/loan-calendar-sql';
+import { awaitingDecision } from '../utils/loan-status';
 import { businessDayAfter, businessDaysBetween } from '../utils/business-days';
 import { isQuarantineBalanceConflict, restoreReturnedStock } from '../services/inventory-quarantine';
-
-const awaitingDecision: LoanStatus[] = [LoanStatus.pending, LoanStatus.in_review];
 
 const campusDay = new Intl.DateTimeFormat('en-CA', { timeZone: LOAN_CAMPUS_TIME_ZONE });
 
