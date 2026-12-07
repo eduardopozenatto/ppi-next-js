@@ -21,6 +21,7 @@ import { LoanStatus } from '../generated/prisma/enums';
 import { returnScheduleWindow } from '../utils/loan-calendar-sql';
 import { awaitingDecision } from '../utils/loan-status';
 import { businessDaysBetween } from '../utils/business-days';
+import { ensureLoanRequestsOpen } from '../services/loan-request-calendar';
 import { isQuarantineBalanceConflict, restoreReturnedStock } from '../services/inventory-quarantine';
 
 const campusDay = new Intl.DateTimeFormat('en-CA', { timeZone: LOAN_CAMPUS_TIME_ZONE });
@@ -253,6 +254,8 @@ export async function createLoan(
 
     // Cria a transação pois os dados devem ser decrementados da availableQuantity de cada Item
     const result = await prisma.$transaction(async (tx) => {
+      await ensureLoanRequestsOpen(tx);
+
       // Confirma e captura todos os items solicitados
       const itensComDetalhes = [];
 

@@ -19,6 +19,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/components/shared/Toast";
 import { BorrowerLoanHistory } from "./BorrowerLoanHistory";
 import { ApprovalsActions } from "./ApprovalsActions";
+import { LoanRequestCalendar } from "./LoanRequestCalendar";
 import { ReturnSchedule, type ReturnSchedulePosition } from "./ReturnSchedule";
 import type { ApiResponse, PaginatedResponse } from "@/types/api";
 import type { Loan, LoanReturnCondition } from "@/types/loan";
@@ -30,7 +31,10 @@ export default function ApprovalsPage() {
 function ApprovalsQueue() {
   const { user: currentUser, refreshUser } = useAuth();
   const params = useSearchParams();
-  const [view, setView] = useState<"queue" | "returns">(params.get("view") === "returns" ? "returns" : "queue");
+  const initialView = params.get("view");
+  const [view, setView] = useState<"queue" | "returns" | "calendar">(
+    initialView === "returns" || initialView === "calendar" ? initialView : "queue",
+  );
   const [schedule, setSchedule] = useState<ReturnSchedulePosition>({ group: "today", page: 1 });
   const returnsView = useRef<HTMLButtonElement>(null);
   const [loans, setLoans] = useState<Loan[]>([]);
@@ -320,9 +324,14 @@ function ApprovalsQueue() {
           className={`min-h-11 border-b-2 px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] ${view === "returns" ? "border-[var(--color-primary)]" : "border-transparent text-[var(--color-text-subtle)]"}`}>
           Devoluções
         </button>
+        <button type="button" aria-pressed={view === "calendar"}
+          onClick={() => setView("calendar")}
+          className={`min-h-11 border-b-2 px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] ${view === "calendar" ? "border-[var(--color-primary)]" : "border-transparent text-[var(--color-text-subtle)]"}`}>
+          Calendário
+        </button>
       </div>
 
-      {view === "returns" ? (
+      {view === "calendar" ? <LoanRequestCalendar /> : view === "returns" ? (
         <ReturnSchedule position={schedule} onNavigate={setSchedule} queueUpdate={queueUpdate}
           revision={revision} onOpen={(loan, button) => openLoan(loan, button, "return")} onAccessDenied={handleAccessDenied} />
       ) : (

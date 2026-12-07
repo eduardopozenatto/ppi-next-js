@@ -34,6 +34,8 @@ router.get('/', async (_req, res) => {
     await prisma.inventoryItem.findFirst({
       select: { availableQuantity: true, quarantinedQuantity: true },
     });
+    component = 'loan-request-calendar';
+    await prisma.loanRequestCalendar.findFirst({ select: { id: true } });
   } catch {
     return unavailable(res, 'connected', component);
   }
