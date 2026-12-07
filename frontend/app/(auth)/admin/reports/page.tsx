@@ -65,7 +65,7 @@ function ReportViews() {
   const [summary, setSummary] = useState<{ key: string; data: LoansReport | "error" }>();
 
   const inventoryEndpoint = view === "emprestimos" ? null
-    : `/reports/inventory?includeDemand=false${view === "estoque" ? "&includeLowStock=true" : ""}`;
+    : `/reports/inventory?includeDemand=false${view === "estoque" ? "&includeLowStock=counts" : ""}`;
   const inventoryKey = `${inventoryEndpoint}#${inventoryRevision}`;
   const inventoryResult = inventory?.key === inventoryKey ? inventory.data : null;
   const invReport = inventoryResult === "error" ? null : inventoryResult;
