@@ -126,4 +126,27 @@ test('mede demanda efetiva por item e cruza com o saldo atual, inclusive reserva
   assert.deepEqual(baseline.mostBorrowed, []);
   assert.ok(baseline.itemsByCategory.some(row => row.categoryId === cables.id));
   assert.ok(baseline.summary.totalItems >= 5);
+
+  const demandOnly = (await (await request('/inventory/demand', {
+    ...period, categoryId: cables.id, includeLowStock: 'false',
+  })).json()).data;
+  assert.deepEqual(demandOnly, { range: data.range, ranking: data.ranking });
+
+  const stock = (await (await request('/inventory', {
+    ...period, categoryId: cables.id, includeDemand: 'false', includeLowStock: 'true',
+  })).json()).data;
+  assert.ok(Number.isFinite(Date.parse(stock.snapshotAt)));
+  assert.deepEqual(stock.lowStock, data.lowStock);
+  const byCategory = (a, b) => a.categoryId.localeCompare(b.categoryId);
+  assert.deepEqual(stock.itemsByCategory.sort(byCategory), baseline.itemsByCategory.sort(byCategory));
+
+  const ExcelJS = require('exceljs');
+  const file = await request('/export/inventory', { ...period, categoryId: cables.id });
+  assert.equal(file.status, 200);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(Buffer.from(await file.arrayBuffer()));
+  assert.equal(workbook.getWorksheet('Posição').getCell('B1').value, 'Estoque completo, ativos e inativos');
+  const names = workbook.getWorksheet('Estoque').getColumn(1).values;
+  assert.ok(names.includes(reserved.name));
+  assert.ok(names.includes(inactive.name));
 });

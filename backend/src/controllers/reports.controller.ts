@@ -8,7 +8,7 @@ import { AppError } from '../middlewares/errorHandler';
 import { LOAN_CAMPUS_TIME_ZONE, loanCalendarDay, loanQuerySchema } from '../schemas/loan.schema';
 import { reportLoanPeriod } from '../schemas/report-period';
 import { loanReportActivity } from '../services/loan-report-activity';
-import { inventoryDemand, rankInventoryDemand } from '../services/inventory-demand';
+import { inventoryDemand, inventoryLowStock, rankInventoryDemand } from '../services/inventory-demand';
 import { sendPaginated, sendSuccess } from '../utils/response';
 import { formatLoan, loanDetails } from './loans.controller';
 
@@ -57,7 +57,7 @@ export const getInventoryDemand = async (req: Request, res: Response, next: Next
   try {
     const parsed = inventoryDemandQuery.safeParse(req.query);
     if (!parsed.success) throw new AppError('Categoria inválida.', 400);
-    sendSuccess(res, await inventoryDemand(reportLoanPeriod(req.query), parsed.data.categoryId));
+    sendSuccess(res, await inventoryDemand(reportLoanPeriod(req.query), parsed.data.categoryId, req.query.includeLowStock !== 'false'));
   } catch (error) {
     next(error);
   }
@@ -65,69 +65,49 @@ export const getInventoryDemand = async (req: Request, res: Response, next: Next
 
 export const getInventoryReport = async (req: Request, res: Response) => {
   try {
-    // 1. Total items and available quantity
-    const totalItemsCount = await prisma.inventoryItem.count();
-    const sumAgg = await prisma.inventoryItem.aggregate({
-      _sum: {
-        availableQuantity: true,
-      },
-    });
-    const availableQuantity = sumAgg._sum.availableQuantity || 0;
-
-    // 2. Active users count
-    const totalUsers = await prisma.user.count();
-    const activeUsers = await prisma.user.count({
-      where: { isActive: true },
-    });
-
-    // 3. Items by category
-    const itemsByCategoryRaw = await prisma.inventoryItem.groupBy({
-      by: ['categoryId'],
-      _sum: {
-        quantity: true,
-        availableQuantity: true,
-      },
-      _count: {
-        _all: true,
-      },
-    });
-
-    // Get category names to format the result nicely
-    const categories = await prisma.category.findMany({
-      where: { id: { in: itemsByCategoryRaw.map((i) => i.categoryId) } },
-    });
-    
-    const itemsByCategory = itemsByCategoryRaw.map((group) => {
-      const category = categories.find((c) => c.id === group.categoryId);
-      return {
+    const snapshotAt = new Date().toISOString();
+    const data = await prisma.$transaction(async tx => {
+      const [groups, totalUsers, activeUsers, lowStock, ranked] = await Promise.all([
+        tx.inventoryItem.groupBy({
+          by: ['categoryId'],
+          _sum: { quantity: true, availableQuantity: true },
+          _count: { _all: true },
+        }),
+        tx.user.count(),
+        tx.user.count({ where: { isActive: true } }),
+        req.query.includeLowStock === 'true' ? inventoryLowStock(tx) : undefined,
+        req.query.includeDemand === 'false' ? [] : rankInventoryDemand(reportLoanPeriod({}), undefined, tx),
+      ]);
+      const categories = await tx.category.findMany({
+        where: { id: { in: groups.map(group => group.categoryId) } },
+      });
+      const names = new Map(categories.map(category => [category.id, category.name]));
+      const itemsByCategory = groups.map(group => ({
         categoryId: group.categoryId,
-        categoryName: category?.name || 'Sem categoria',
+        categoryName: names.get(group.categoryId) ?? 'Sem categoria',
         totalItems: group._count._all,
-        totalQuantity: group._sum.quantity || 0,
-        availableQuantity: group._sum.availableQuantity || 0,
-      };
-    });
+        totalQuantity: group._sum.quantity ?? 0,
+        availableQuantity: group._sum.availableQuantity ?? 0,
+      }));
 
-    const ranked = req.query.includeDemand === 'false' ? [] : await rankInventoryDemand(reportLoanPeriod({}));
-    const mostBorrowed = ranked.map(({ itemName, borrowedQuantity }) => ({ itemName, borrowedQuantity }));
-
-    return res.json({
-      success: true,
-      message: 'Relatório de inventário gerado',
-      data: {
+      return {
+        snapshotAt,
         summary: {
-          totalItems: totalItemsCount,
-          availableQuantity,
+          totalItems: itemsByCategory.reduce((sum, group) => sum + group.totalItems, 0),
+          availableQuantity: itemsByCategory.reduce((sum, group) => sum + group.availableQuantity, 0),
           totalUsers,
           activeUsers,
         },
         itemsByCategory,
-        mostBorrowed,
-      }
-    });
+        mostBorrowed: ranked.map(({ itemName, borrowedQuantity }) => ({ itemName, borrowedQuantity })),
+        ...(lowStock && { lowStock }),
+      };
+    }, { isolationLevel: 'RepeatableRead' });
+    res.set('Cache-Control', 'no-store');
+    sendSuccess(res, data, 'Relatório de inventário gerado');
   } catch (error) {
     console.error('[getInventoryReport]', error);
-    return res.status(500).json({ success: false, message: 'Erro interno ao gerar relatório', errors: [String(error)] });
+    res.status(500).json({ success: false, message: 'Erro interno ao gerar relatório', errors: [String(error)] });
   }
 };
 
@@ -188,6 +168,7 @@ const STATUS_LABELS: Record<string, string> = {
 
 export const exportInventoryXlsx = async (_req: Request, res: Response) => {
   try {
+    const exportedAt = new Date();
     const items = await prisma.inventoryItem.findMany({
       include: { category: true },
       orderBy: { name: 'asc' },
@@ -195,9 +176,17 @@ export const exportInventoryXlsx = async (_req: Request, res: Response) => {
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'LabControl';
-    workbook.created = new Date();
+    workbook.created = exportedAt;
 
     const sheet = workbook.addWorksheet('Estoque');
+    const reference = workbook.addWorksheet('Posição');
+    reference.columns = [{ width: 22 }, { width: 44 }];
+    reference.addRow(['Escopo', 'Estoque completo, ativos e inativos']);
+    reference.addRow(['Referência', new Intl.DateTimeFormat('pt-BR', {
+      dateStyle: 'short', timeStyle: 'short', timeZone: LOAN_CAMPUS_TIME_ZONE,
+    }).format(workbook.created)]);
+    reference.addRow(['Fuso', LOAN_CAMPUS_TIME_ZONE]);
+
 
     sheet.columns = [
       { header: 'Nome', key: 'name', width: 30 },
@@ -238,7 +227,7 @@ export const exportInventoryXlsx = async (_req: Request, res: Response) => {
     totalRow.font = { bold: true };
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename=estoque-${new Date().toISOString().split('T')[0]}.xlsx`);
+    res.setHeader('Content-Disposition', `attachment; filename=estoque-${exportedAt.toISOString().split('T')[0]}.xlsx`);
 
     await workbook.xlsx.write(res);
     res.end();

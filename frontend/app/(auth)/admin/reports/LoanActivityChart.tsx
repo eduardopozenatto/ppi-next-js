@@ -46,7 +46,7 @@ export function LoanActivityChart({ query }: { query: string }) {
       <div>
         <h2 id="loan-activity-title" className="font-semibold">Solicitações e devoluções</h2>
         <p className="mt-1 text-sm text-[var(--color-text-subtle)]">
-          Solicitações pela data do pedido e devoluções pela data da baixa.
+          As solicitações entram na data de criação do pedido. As devoluções entram na data da baixa, inclusive quando o pedido foi criado antes do período.
         </p>
       </div>
       {activity === null ? (
