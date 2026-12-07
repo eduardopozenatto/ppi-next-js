@@ -93,4 +93,19 @@ test('agrega solicitações e devoluções pelas suas próprias datas no fuso do
   assert.equal(empty.buckets.length, 2);
   assert.equal((await request({ period: 'all' }, borrower)).status, 403);
   assert.equal((await request({ period: 'custom', startDate: '2021-02-30', endDate: '2021-03-01' })).status, 400);
+
+  const peakDay = { period: 'custom', startDate: '2021-11-07', endDate: '2021-11-07', event: 'returns' };
+  const base = `http://127.0.0.1:${server.address().port}/api/reports`;
+  const headers = { Cookie: 'token=' + signToken(reporter.id) };
+  const detail = await (await fetch(`${base}/loans/list?${new URLSearchParams(peakDay)}`, { headers })).json();
+  assert.equal(detail.total, days.buckets[1].returns);
+  assert.equal(detail.data[0].id, prefix + 'legado');
+  const workbook = new (require('exceljs').Workbook)();
+  const file = await fetch(`${base}/export/loans?${new URLSearchParams(peakDay)}`, { headers });
+  assert.equal(file.status, 200);
+  await workbook.xlsx.load(Buffer.from(await file.arrayBuffer()));
+  assert.equal(workbook.getWorksheet('Empréstimos').getCell('E2').value, '10/03/2019');
+  assert.equal(workbook.getWorksheet('Empréstimos').getCell('G2').value, '07/11/2021');
+  assert.equal(workbook.getWorksheet('Período').getCell('B1').value, 'Data efetiva da devolução');
+
 });

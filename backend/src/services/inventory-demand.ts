@@ -12,6 +12,8 @@ interface DemandRow {
   requestCount: number;
 }
 
+export const demandStatuses = ['active', 'overdue', 'returned'] as const;
+
 export const lowStockWhere = {
   isActive: true, availableQuantity: { in: [0, 1] },
 } satisfies Prisma.InventoryItemWhereInput;
@@ -42,7 +44,7 @@ export function rankInventoryDemand(
     JOIN loans l ON l.id = li."loanId"
     JOIN inventory_items i ON i.id = li."inventoryItemId"
     JOIN categories c ON c.id = i."categoryId"
-    WHERE l.status IN ('active', 'overdue', 'returned')
+    WHERE l.status IN (${Prisma.join(demandStatuses.map(status => Prisma.sql`${status}::"LoanStatus"`))})
       ${byDate}
       ${byCategory}
     GROUP BY i.id, c.name
@@ -63,14 +65,15 @@ export async function inventoryLowStock(db: Prisma.TransactionClient) {
 
 export async function inventoryDemand(
   period: ReturnType<typeof reportLoanPeriod>, categoryId?: string, includeLowStock = true,
+  order: 'quantity' | 'requests' = 'quantity',
 ) {
   if (!includeLowStock) {
-    return { range: period.range, ranking: await rankInventoryDemand(period, categoryId) };
+    return { range: period.range, ranking: await rankInventoryDemand(period, categoryId, prisma, order) };
   }
 
   return prisma.$transaction(async tx => {
     const [ranking, lowStock] = await Promise.all([
-      rankInventoryDemand(period, categoryId, tx),
+      rankInventoryDemand(period, categoryId, tx, order),
       inventoryLowStock(tx),
     ]);
     return { range: period.range, ranking, lowStock };

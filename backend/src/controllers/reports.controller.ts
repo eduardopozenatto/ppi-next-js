@@ -8,34 +8,74 @@ import { AppError } from '../middlewares/errorHandler';
 import { LOAN_CAMPUS_TIME_ZONE, loanCalendarDay, loanQuerySchema } from '../schemas/loan.schema';
 import { reportLoanPeriod } from '../schemas/report-period';
 import { loanReportActivity } from '../services/loan-report-activity';
-import { inventoryDemand, inventoryLowStock, rankInventoryDemand } from '../services/inventory-demand';
+import { demandStatuses, inventoryDemand, inventoryLowStock, rankInventoryDemand } from '../services/inventory-demand';
 import { sendPaginated, sendSuccess } from '../utils/response';
 import { formatLoan, loanDetails } from './loans.controller';
 
-const reportLoanOrder = [{ createdAt: 'desc' }, { id: 'desc' }] satisfies Prisma.LoanOrderByWithRelationInput[];
-const reportListSchema = loanQuerySchema.pick({ status: true }).extend({
+const pagination = z.object({
   page: z.coerce.number().int().min(1).max(1_000_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(10),
 });
+const categorySchema = z.object({ categoryId: z.string().trim().min(1).max(128).optional() });
+const loanFilters = loanQuerySchema.pick({ status: true }).extend({
+  event: z.enum(['requests', 'returns']).default('requests'),
+  itemId: z.string().trim().min(1).max(128).optional(),
+});
+const stockOrder = [{ name: 'asc' }, { id: 'asc' }] satisfies Prisma.InventoryItemOrderByWithRelationInput[];
 const campusDateLabel = new Intl.DateTimeFormat('pt-BR', { timeZone: LOAN_CAMPUS_TIME_ZONE });
 const displayDay = (day: string) => day.split('-').reverse().join('/');
 
+function reportLoanSelection(query: Request['query']) {
+  const { range, where: period } = reportLoanPeriod(query);
+  const parsed = loanFilters.safeParse(query);
+  if (!parsed.success) throw new AppError('Filtros de empréstimo inválidos.', 400);
+  const { status, event, itemId } = parsed.data;
+  const where: Prisma.LoanWhereInput = event === 'returns'
+    ? { returnedDate: { ...period.createdAt, not: null } }
+    : period;
+  if (status) where.status = status === 'awaiting_decision' ? { in: ['pending', 'in_review'] } : status;
+  if (itemId) {
+    where.AND = [{ status: { in: [...demandStatuses] } }];
+    where.items = { some: { inventoryItemId: itemId } };
+  }
+  const orderBy: Prisma.LoanOrderByWithRelationInput[] = [
+    event === 'returns' ? { returnedDate: 'desc' } : { createdAt: 'desc' }, { id: 'desc' },
+  ];
+  const include = { ...loanDetails, items: itemId ? { where: { inventoryItemId: itemId } } : true };
+  return { range, where, orderBy, include, event, itemId, status };
+}
+
 export const listReportLoans = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { where } = reportLoanPeriod(req.query);
-    const parsed = reportListSchema.safeParse(req.query);
+    const { where, orderBy, include } = reportLoanSelection(req.query);
+    const parsed = pagination.safeParse(req.query);
     if (!parsed.success) throw new AppError('Parâmetros de listagem inválidos.', 400);
-    const { status, page, limit } = parsed.data;
-    const filter: Prisma.LoanWhereInput = { ...where };
-    if (status) filter.status = status === 'awaiting_decision' ? { in: ['pending', 'in_review'] } : status;
+    const { page, limit } = parsed.data;
 
     const [total, loans] = await prisma.$transaction([
-      prisma.loan.count({ where: filter }),
-      prisma.loan.findMany({
-        where: filter, include: loanDetails, skip: (page - 1) * limit, take: limit, orderBy: reportLoanOrder,
-      }),
+      prisma.loan.count({ where }),
+      prisma.loan.findMany({ where, include, skip: (page - 1) * limit, take: limit, orderBy }),
     ], { isolationLevel: 'RepeatableRead' });
     sendPaginated(res, loans.map(formatLoan), total, page, limit);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const listReportInventory = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = categorySchema.extend(pagination.shape).safeParse(req.query);
+    if (!parsed.success) throw new AppError('Categoria ou página inválida.', 400);
+    const { categoryId, page, limit } = parsed.data;
+    const where = { categoryId };
+    const [total, items] = await prisma.$transaction([
+      prisma.inventoryItem.count({ where }),
+      prisma.inventoryItem.findMany({
+        where, orderBy: stockOrder, skip: (page - 1) * limit, take: limit,
+        select: { id: true, name: true, quantity: true, availableQuantity: true, isActive: true },
+      }),
+    ], { isolationLevel: 'RepeatableRead' });
+    sendPaginated(res, items, total, page, limit);
   } catch (error) {
     next(error);
   }
@@ -49,15 +89,13 @@ export const getReportLoanActivity = async (req: Request, res: Response, next: N
   }
 };
 
-const inventoryDemandQuery = z.object({
-  categoryId: z.string().trim().min(1).max(128).optional(),
-});
+const inventoryDemandQuery = categorySchema.extend({ order: z.enum(['quantity', 'requests']).optional() });
 
 export const getInventoryDemand = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const parsed = inventoryDemandQuery.safeParse(req.query);
     if (!parsed.success) throw new AppError('Categoria inválida.', 400);
-    sendSuccess(res, await inventoryDemand(reportLoanPeriod(req.query), parsed.data.categoryId, req.query.includeLowStock !== 'false'));
+    sendSuccess(res, await inventoryDemand(reportLoanPeriod(req.query), parsed.data.categoryId, req.query.includeLowStock !== 'false', parsed.data.order));
   } catch (error) {
     next(error);
   }
@@ -166,13 +204,16 @@ const STATUS_LABELS: Record<string, string> = {
   cancelled: 'Cancelado',
 };
 
-export const exportInventoryXlsx = async (_req: Request, res: Response) => {
+export const exportInventoryXlsx = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const exportedAt = new Date();
-    const items = await prisma.inventoryItem.findMany({
-      include: { category: true },
-      orderBy: { name: 'asc' },
-    });
+    const parsed = categorySchema.safeParse(req.query);
+    if (!parsed.success) throw new AppError('Categoria inválida.', 400);
+    const { categoryId } = parsed.data;
+    const [items, category] = await prisma.$transaction([
+      prisma.inventoryItem.findMany({ where: { categoryId }, include: { category: true }, orderBy: stockOrder }),
+      prisma.category.findUnique({ where: { id: categoryId ?? '' }, select: { name: true } }),
+    ], { isolationLevel: 'RepeatableRead' });
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'LabControl';
@@ -181,7 +222,8 @@ export const exportInventoryXlsx = async (_req: Request, res: Response) => {
     const sheet = workbook.addWorksheet('Estoque');
     const reference = workbook.addWorksheet('Posição');
     reference.columns = [{ width: 22 }, { width: 44 }];
-    reference.addRow(['Escopo', 'Estoque completo, ativos e inativos']);
+    reference.addRow(['Escopo', categoryId ? 'Categoria selecionada, ativos e inativos' : 'Estoque completo, ativos e inativos']);
+    if (categoryId) reference.addRow(['Categoria', category?.name ?? categoryId]);
     reference.addRow(['Referência', new Intl.DateTimeFormat('pt-BR', {
       dateStyle: 'short', timeStyle: 'short', timeZone: LOAN_CAMPUS_TIME_ZONE,
     }).format(workbook.created)]);
@@ -233,6 +275,7 @@ export const exportInventoryXlsx = async (_req: Request, res: Response) => {
     res.end();
     return;
   } catch (error) {
+    if (error instanceof AppError) return next(error);
     console.error('[exportInventoryXlsx]', error);
     return res.status(500).json({ success: false, message: 'Erro ao exportar relatório de estoque' });
   }
@@ -240,16 +283,9 @@ export const exportInventoryXlsx = async (_req: Request, res: Response) => {
 
 export const exportLoansXlsx = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { range, where } = reportLoanPeriod(req.query);
-
-    const loans = await prisma.loan.findMany({
-      where,
-      include: {
-        borrower: { select: { name: true, email: true } },
-        items: true,
-      },
-      orderBy: reportLoanOrder,
-    });
+    const { range, where, orderBy, include, event, itemId, status } = reportLoanSelection(req.query);
+    const loans = await prisma.loan.findMany({ where, include, orderBy });
+    const item = itemId ? await prisma.inventoryItem.findUnique({ where: { id: itemId }, select: { name: true } }) : null;
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'LabControl';
@@ -293,7 +329,7 @@ export const exportLoansXlsx = async (req: Request, res: Response, next: NextFun
     const periodSheet = workbook.addWorksheet('Período');
     periodSheet.getColumn(1).width = 24;
     periodSheet.getColumn(2).width = 28;
-    periodSheet.addRow(['Referência', 'Data de criação do pedido']);
+    periodSheet.addRow(['Referência', event === 'returns' ? 'Data efetiva da devolução' : 'Data de criação do pedido']);
     periodSheet.addRow(['Fuso', LOAN_CAMPUS_TIME_ZONE]);
     if (range) {
       periodSheet.addRow(['Data inicial', displayDay(range.startDate)]);
@@ -301,6 +337,12 @@ export const exportLoansXlsx = async (req: Request, res: Response, next: NextFun
     } else {
       periodSheet.addRow(['Período', 'Histórico completo']);
     }
+
+    if (itemId) {
+      periodSheet.addRow(['Equipamento', item?.name ?? itemId]);
+      periodSheet.addRow(['Situações elegíveis', 'Ativo, em atraso e devolvido']);
+    }
+    if (status) periodSheet.addRow(['Situação', status === 'awaiting_decision' ? 'Aguardando decisão' : STATUS_LABELS[status]]);
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename=emprestimos-${new Date().toISOString().split('T')[0]}.xlsx`);

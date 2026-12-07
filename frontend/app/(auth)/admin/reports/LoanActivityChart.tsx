@@ -7,6 +7,15 @@ import { cn } from "@/lib/utils";
 import { displayReturnDay } from "@/lib/validations/loan";
 import type { ApiResponse } from "@/types/api";
 
+export type ActivitySelection = { event: "requests" | "returns"; startDate: string; endDate: string };
+type ActivityControls = {
+  selection: ActivitySelection | null;
+  onSelect: (value: ActivitySelection) => void;
+};
+const seriesLabels = { requests: "Solicitações", returns: "Devoluções" } as const;
+const events = ["requests", "returns"] as const;
+const activeButton = "rounded border border-[var(--color-border)] px-2 py-1 text-sm focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] aria-pressed:border-[var(--color-primary)] aria-pressed:bg-[var(--color-bg-subtle)]";
+
 interface ActivityBucket {
   startDate: string;
   endDate: string;
@@ -27,7 +36,7 @@ const numberLabel = new Intl.NumberFormat("pt-BR");
 const requestsColor = "bg-[var(--color-primary)]";
 const returnsColor = "border border-[var(--color-text-subtle)] bg-[var(--color-bg-subtle)]";
 
-export function LoanActivityChart({ query }: { query: string }) {
+export function LoanActivityChart({ query, ...controls }: { query: string } & ActivityControls) {
   const [revision, setRevision] = useState(0);
   const key = `${query}#${revision}`;
   const [snapshot, setSnapshot] = useState<{ key: string; data: LoanActivity | "error" } | null>(null);
@@ -44,7 +53,7 @@ export function LoanActivityChart({ query }: { query: string }) {
   return (
     <section aria-labelledby="loan-activity-title" className="mb-5 min-w-0 space-y-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
       <div>
-        <h2 id="loan-activity-title" className="font-semibold">Solicitações e devoluções</h2>
+        <h2 id="loan-activity-title" tabIndex={-1} className="rounded font-semibold focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">Solicitações e devoluções</h2>
         <p className="mt-1 text-sm text-[var(--color-text-subtle)]">
           As solicitações entram na data de criação do pedido. As devoluções entram na data da baixa, inclusive quando o pedido foi criado antes do período.
         </p>
@@ -57,13 +66,24 @@ export function LoanActivityChart({ query }: { query: string }) {
           <Button variant="secondary" onClick={() => setRevision(value => value + 1)}>Tentar novamente</Button>
         </div>
       ) : (
-        <ActivitySeries activity={activity} />
+        <ActivitySeries activity={activity} {...controls} />
       )}
     </section>
   );
 }
 
-function ActivitySeries({ activity }: { activity: LoanActivity }) {
+function ActivitySeries({ activity, selection, onSelect }: { activity: LoanActivity } & ActivityControls) {
+  const [visible, setVisible] = useState({ requests: true, returns: true });
+  const visibleEvents = events.filter(event => visible[event]);
+  function point(bucket: ActivityBucket, event: ActivitySelection["event"]) {
+    const start = displayReturnDay(bucket.startDate);
+    const end = displayReturnDay(bucket.endDate);
+    return {
+      label: `${seriesLabels[event]} · ${start === end ? start : `${start} a ${end}`} · ${numberLabel.format(bucket[event])}`,
+      selected: selection?.event === event && selection.startDate === bucket.startDate && selection.endDate === bucket.endDate,
+      select: () => onSelect({ event, startDate: bucket.startDate, endDate: bucket.endDate }),
+    };
+  }
   const { buckets, totals, granularity, undatedReturns } = activity;
   const hasEvents = totals.requests > 0 || totals.returns > 0;
   const peak = buckets.reduce((max, bucket) => Math.max(max, bucket.requests, bucket.returns), 0);
@@ -74,20 +94,19 @@ function ActivitySeries({ activity }: { activity: LoanActivity }) {
 
   return (
     <>
-      <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm tabular-nums">
-        <li className="flex items-center gap-2">
-          <span aria-hidden="true" className={cn("size-3 rounded-sm", requestsColor)} />
-          Solicitações <strong>{numberLabel.format(totals.requests)}</strong>
-        </li>
-        <li className="flex items-center gap-2">
-          <span aria-hidden="true" className={cn("size-3 rounded-sm", returnsColor)} />
-          Devoluções <strong>{numberLabel.format(totals.returns)}</strong>
-        </li>
-      </ul>
-      {hasEvents ? (
+      <div role="group" aria-label="Séries da atividade" className="flex flex-wrap gap-2">
+        {events.map(event => (
+          <button key={event} type="button" className={activeButton} aria-pressed={visible[event]}
+            onClick={() => setVisible(value => ({ ...value, [event]: !value[event] }))}>
+            <span aria-hidden="true" className={cn("mr-2 inline-block size-3 rounded-sm", event === "requests" ? requestsColor : returnsColor)} />
+            {seriesLabels[event]} <strong className="tabular-nums">{numberLabel.format(totals[event])}</strong>
+          </button>
+        ))}
+      </div>
+      {hasEvents && visibleEvents.length > 0 ? (
         <figure>
           <figcaption className="mb-1 text-xs text-[var(--color-text-subtle)]">
-            Agrupamento {groupingLabels[granularity]} · escala em pedidos
+            Agrupamento {groupingLabels[granularity]} · selecione uma barra para abrir os registros
           </figcaption>
           <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2">
             <div aria-hidden="true" className="flex h-44 flex-col justify-between text-right text-xs tabular-nums text-[var(--color-text-subtle)]">
@@ -95,7 +114,7 @@ function ActivitySeries({ activity }: { activity: LoanActivity }) {
             </div>
             <div role="region" tabIndex={0} aria-label="Gráfico de barras por período"
               className="min-w-0 overflow-x-auto pb-2 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
-              <div aria-hidden="true" className="relative" style={{ minWidth: buckets.length * 28 }}>
+              <div className="relative" style={{ minWidth: buckets.length * (visibleEvents.length * 44) }}>
                 <div className="pointer-events-none absolute inset-x-0 top-0 flex h-44 flex-col justify-between">
                   {ticks.map(tick => <span key={tick} className="border-t border-[var(--color-border)]" />)}
                 </div>
@@ -105,11 +124,19 @@ function ActivitySeries({ activity }: { activity: LoanActivity }) {
                     const showDesktop = index % desktopInterval === 0;
                     return (
                       <div key={bucket.startDate}>
-                        <div className="flex h-44 items-end justify-center gap-0.5 px-1">
-                          <span className={cn("w-2 max-w-[36%] rounded-t-sm sm:w-3", requestsColor)}
-                            style={{ height: `${bucket.requests / ticks[0] * 100}%` }} />
-                          <span className={cn("w-2 max-w-[36%] rounded-t-sm sm:w-3", bucket.returns > 0 && returnsColor)}
-                            style={{ height: `${bucket.returns / ticks[0] * 100}%` }} />
+                        <div className="flex h-44 items-end justify-center gap-0.5">
+                          {visibleEvents.map(event => {
+                            const control = point(bucket, event);
+                            return (
+                              <button key={event} type="button" aria-label={control.label} title={control.label}
+                                aria-pressed={control.selected} tabIndex={bucket[event] > 0 ? 0 : -1}
+                                onClick={control.select}
+                                className="flex h-full min-w-0 flex-1 items-end justify-center rounded-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-primary)] aria-pressed:bg-[var(--color-primary)]/10">
+                                <span aria-hidden="true" className={cn("w-3 rounded-t-sm", event === "requests" ? requestsColor : returnsColor)}
+                                  style={{ height: bucket[event] === 0 ? 0 : `${bucket[event] / ticks[0] * 100}%` }} />
+                              </button>
+                            );
+                          })}
                         </div>
                         <div className="mt-2 h-5 text-center text-[10px] tabular-nums text-[var(--color-text-subtle)] sm:text-xs">
                           <span className={cn(showMobile ? "inline" : "hidden", showDesktop ? "lg:inline" : "lg:hidden")}>
@@ -125,7 +152,7 @@ function ActivitySeries({ activity }: { activity: LoanActivity }) {
           </div>
         </figure>
       ) : (
-        <p className="text-sm text-[var(--color-text-subtle)]">Sem solicitações ou devoluções registradas no período.</p>
+        <p className="text-sm text-[var(--color-text-subtle)]">{hasEvents ? "Selecione uma série para exibir o gráfico." : "Sem solicitações ou devoluções registradas no período."}</p>
       )}
       {undatedReturns > 0 && (
         <p className="text-sm text-[var(--color-text-subtle)]">
@@ -157,8 +184,16 @@ function ActivitySeries({ activity }: { activity: LoanActivity }) {
                       {displayReturnDay(bucket.startDate)}
                       {bucket.endDate !== bucket.startDate && ` a ${displayReturnDay(bucket.endDate)}`}
                     </th>
-                    <td className="px-2 py-2 text-right">{numberLabel.format(bucket.requests)}</td>
-                    <td className="px-2 py-2 text-right">{numberLabel.format(bucket.returns)}</td>
+                    {events.map(event => {
+                      const control = point(bucket, event);
+                      return (
+                        <td key={event} className="px-2 py-2 text-right">
+                          <button className={activeButton} type="button" aria-label={control.label} aria-pressed={control.selected} onClick={control.select}>
+                            {numberLabel.format(bucket[event])}
+                          </button>
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>
