@@ -33,6 +33,7 @@ export function AuthFormBody() {
   const [tipo, setTipo] = useState<LoginType>("S");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<LoginError | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -48,6 +49,7 @@ export function AuthFormBody() {
       setIdentifier("");
       setPassword("");
     }
+    setShowPassword(false);
     setTipo(nextType);
     setError(null);
   }
@@ -75,6 +77,7 @@ export function AuthFormBody() {
     }
 
     setError(null);
+    setShowPassword(false);
     setLoading(true);
 
     const loginError = await login(identifier, password, tipo);
@@ -133,17 +136,29 @@ export function AuthFormBody() {
             aria-invalid={error?.field === "identifier" || undefined}
             aria-describedby={error?.field === "identifier" ? "login-error" : undefined}
           />
-          <Input
-            type="password"
-            name="password"
-            label="Senha"
-            autoComplete="current-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            disabled={loading}
-            aria-invalid={error?.field === "password" || undefined}
-            aria-describedby={error?.field === "password" ? "login-error" : undefined}
-          />
+          <div className="space-y-1.5">
+            <label htmlFor="login-password" className="text-sm font-medium text-[var(--color-text)]">Senha</label>
+            <div className="flex items-stretch gap-2">
+              <div className="min-w-0 flex-1">
+                <Input
+                  id="login-password"
+                  type={showPassword ? "text" : "password"}
+                  name="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  disabled={loading}
+                  aria-invalid={error?.field === "password" || undefined}
+                  aria-describedby={error?.field === "password" ? "login-error" : undefined}
+                />
+              </div>
+              <button type="button" aria-controls="login-password"
+                disabled={loading} onClick={() => setShowPassword(value => !value)}
+                className="min-h-11 shrink-0 rounded-xl border border-[var(--color-border)] px-3 text-sm font-medium hover:bg-[var(--color-bg-subtle)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] disabled:opacity-60">
+                {showPassword ? "Ocultar senha" : "Ver senha"}
+              </button>
+            </div>
+          </div>
           {isLocal && (
             <Link href="/recovery" className={cn(secondaryAction, "self-end")}>
               Esqueceu a senha?
