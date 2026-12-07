@@ -3,7 +3,7 @@
 import { useEffect, useState, use } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { PageHeader } from "@/components/shared/PageHeader";
+import { useCatalogCategories } from "@/components/inventory/CategoryList";
 import { Button } from "@/components/Button/Button";
 import { api, ApiRequestError } from "@/lib/api/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -88,36 +88,36 @@ function InventoryItemDetail({ id, catalogo }: { id: string; catalogo?: string |
   const src = imgError || !rawSrc ? "/buttonIcons/box.svg" : rawSrc;
 
   return (
-    <div>
+    <div className="@container mx-auto max-w-6xl">
       <Link href={backHref}
         className="mb-3 inline-flex min-h-10 items-center gap-1.5 rounded-sm text-sm font-medium text-[var(--color-text)] underline-offset-4 hover:underline">
         <span aria-hidden="true">←</span> {backLabel}
       </Link>
-      <PageHeader title={item.name} description={item.category} />
-
-      <div className="grid items-start gap-5 sm:grid-cols-[minmax(0,16rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+      <div className="grid min-w-0 items-start gap-4 @min-[36rem]:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] @min-[36rem]:gap-6 @min-[56rem]:gap-8">
         <div className={cn(
-          "relative w-full max-w-md justify-self-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-subtle)] sm:aspect-square",
-          src === "/buttonIcons/box.svg" ? "h-28 sm:h-auto" : "aspect-[4/3]",
+          "relative w-full overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-subtle)] @min-[36rem]:aspect-square",
+          src === "/buttonIcons/box.svg" ? "h-36 @min-[36rem]:h-auto" : "aspect-[4/3]",
         )}>
           <Image
             src={src}
             alt={item.name}
             fill
             className={cn(
-              src === "/buttonIcons/box.svg" ? "object-contain p-7 opacity-70 sm:p-14" : "object-cover",
+              src === "/buttonIcons/box.svg" ? "object-contain p-7 opacity-70 sm:p-14" : "object-contain p-3 sm:p-5",
               src === "/buttonIcons/box.svg" && "theme-icon",
             )}
-            sizes="(max-width: 1024px) 100vw, 400px"
+            sizes="(min-width: 640px) 45vw, 100vw"
             unoptimized
             onError={() => setImgError(true)}
           />
         </div>
-        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-6">
-          <dl className="grid grid-cols-3 gap-2 sm:gap-4">
+        <div className="min-w-0 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5 xl:p-6">
+          {item.category && <p className="wrap-anywhere text-sm font-medium text-[var(--color-text-subtle)]">{item.category}</p>}
+          <h1 className="mt-1 wrap-anywhere text-2xl font-semibold tracking-tight sm:text-3xl">{item.name}</h1>
+          <dl className="mt-4 grid grid-cols-3 gap-2 rounded-lg bg-[var(--color-bg-subtle)] p-3 sm:gap-4">
             <div>
               <dt className="text-xs font-semibold text-[var(--color-text-subtle)]">Disponível</dt>
-              <dd className="mt-1 text-lg font-bold tabular-nums text-[var(--color-text)]">{item.availableQuantity}</dd>
+              <dd className="mt-1 text-xl font-bold tabular-nums text-[var(--color-text)]">{item.availableQuantity}</dd>
             </div>
             <div>
               <dt className="text-xs font-semibold text-[var(--color-text-subtle)]">Total</dt>
@@ -130,12 +130,6 @@ function InventoryItemDetail({ id, catalogo }: { id: string; catalogo?: string |
               <dd className="mt-1 text-lg font-bold text-[var(--color-text)]">{item.loanedQuantity}</dd>
             </div>
           </dl>
-          {item.description && (
-            <div className="mt-4 space-y-1">
-              <h2 className="text-sm font-semibold text-[var(--color-text)]">Descrição</h2>
-              <p className="break-words text-sm leading-relaxed text-[var(--color-text-subtle)]">{item.description}</p>
-            </div>
-          )}
 
           {!item.isActive ? (
             <p role="status" className="mt-6 border-t border-[var(--color-border)] pt-4 text-sm">Item inativo.</p>
@@ -208,7 +202,27 @@ function InventoryItemDetail({ id, catalogo }: { id: string; catalogo?: string |
             </Link>
           )}
         </div>
+        {item.description && (
+          <section aria-labelledby="item-description" className="min-w-0 rounded-xl border border-[var(--color-border)] p-4 @min-[36rem]:col-span-2 sm:p-5">
+            <h2 id="item-description" className="text-base font-semibold">Descrição do equipamento</h2>
+            <p className="mt-2 max-w-[72ch] whitespace-pre-line wrap-anywhere text-sm leading-relaxed text-[var(--color-text-subtle)]">{item.description}</p>
+          </section>
+        )}
+        {!backToStock && item.category && <MoreFromCategory category={item.category} />}
       </div>
     </div>
+  );
+}
+
+function MoreFromCategory({ category }: { category: string }) {
+  const categories = useCatalogCategories();
+  const selected = Array.isArray(categories) ? categories.find(option => option.name === category) : undefined;
+  if (!selected) return null;
+
+  return (
+    <Link href={`/items?${new URLSearchParams({ categoria: selected.id })}`}
+      className="inline-flex min-h-11 w-fit items-center rounded-lg border border-[var(--color-border)] px-3 text-sm font-medium text-[var(--color-primary)] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] @min-[36rem]:col-span-2">
+      Ver mais desta categoria
+    </Link>
   );
 }
