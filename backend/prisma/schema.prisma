@@ -67,6 +67,7 @@ model User {
   notifications       Notification[]
   permissionOverrides UserPermissionOverride[]
   passwordResetCodes  PasswordResetCode[]
+  passwordRecovery    PasswordRecovery?
 
   @@map("users")
 }
@@ -241,4 +242,15 @@ model EmailVerification {
   attempts  Int
 
   @@map("email_verifications")
+}
+
+model PasswordRecovery {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  digest    String
+  issuedAt  DateTime
+  expiresAt DateTime
+  attempts  Int
+
+  @@map("password_recoveries")
 }
