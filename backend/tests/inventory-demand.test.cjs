@@ -141,7 +141,7 @@ test('mede demanda efetiva por item e cruza com o saldo atual, inclusive reserva
   assert.deepEqual(stock.itemsByCategory.sort(byCategory), baseline.itemsByCategory.sort(byCategory));
 
   const ExcelJS = require('exceljs');
-  const file = await request('/export/inventory', { ...period, categoryId: cables.id });
+  const file = await request('/export/inventory', period);
   assert.equal(file.status, 200);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(Buffer.from(await file.arrayBuffer()));
@@ -149,4 +149,36 @@ test('mede demanda efetiva por item e cruza com o saldo atual, inclusive reserva
   const names = workbook.getWorksheet('Estoque').getColumn(1).values;
   assert.ok(names.includes(reserved.name));
   assert.ok(names.includes(inactive.name));
+
+  const rankedByRequests = (await (await request('/inventory/demand', {
+    ...period, categoryId: cables.id, order: 'requests',
+  })).json()).data.ranking;
+  assert.deepEqual(rankedByRequests.map(row => row.itemId), [inactive.id, renamed.id, alfa.id, beta.id]);
+
+  const stockPage = (await (await request('/inventory/items', { categoryId: cables.id, page: 2, limit: 2 })).json());
+  assert.equal(stockPage.total, 4);
+  assert.equal(stockPage.data.length, 2);
+  assert.equal((await request('/inventory/items', { categoryId: cables.id }, borrower)).status, 403);
+  const categoryFile = await request('/export/inventory', { categoryId: cables.id });
+  const categoryWorkbook = new ExcelJS.Workbook();
+  await categoryWorkbook.xlsx.load(Buffer.from(await categoryFile.arrayBuffer()));
+  assert.equal(categoryWorkbook.getWorksheet('Posição').getCell('B2').value, cables.name);
+  const categoryNames = categoryWorkbook.getWorksheet('Estoque').getColumn(1).values;
+  assert.ok(!categoryNames.includes(reserved.name));
+  const inactiveRow = categoryNames.indexOf(inactive.name);
+  assert.equal(categoryWorkbook.getWorksheet('Estoque').getCell(inactiveRow, 4).value, 0);
+  assert.ok(stockPage.data.every(item => categoryNames.includes(item.name)));
+
+  const itemScope = { ...period, itemId: renamed.id };
+  const detail = await (await request('/loans/list', { ...itemScope, limit: 1 })).json();
+  assert.equal(detail.total, 2);
+  assert.equal(detail.totalPages, 2);
+  assert.ok(detail.data[0].items.every(line => line.inventoryItemId === renamed.id));
+  const itemFile = await request('/export/loans', { ...itemScope, page: 2, limit: 1 });
+  const itemWorkbook = new ExcelJS.Workbook();
+  await itemWorkbook.xlsx.load(Buffer.from(await itemFile.arrayBuffer()));
+  assert.equal(itemWorkbook.getWorksheet('Empréstimos').rowCount, 3);
+  assert.deepEqual(itemWorkbook.getWorksheet('Empréstimos').getColumn(4).values.slice(2), [2, 5]);
+  assert.equal(itemWorkbook.getWorksheet('Período').getCell('B5').value, current.name);
+
 });

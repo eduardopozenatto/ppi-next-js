@@ -7,6 +7,7 @@ import {
   getLoansReport,
   getReportLoanActivity,
   listReportLoans,
+  listReportInventory,
   exportInventoryXlsx,
   exportLoansXlsx,
 } from '../controllers/reports.controller';
@@ -18,6 +19,7 @@ router.use(requirePermission('gerar_relatorios'));
 
 router.get('/inventory', getInventoryReport);
 router.get('/inventory/demand', getInventoryDemand);
+router.get('/inventory/items', listReportInventory);
 router.get('/loans', getLoansReport);
 router.get('/loans/activity', getReportLoanActivity);
 router.get('/loans/list', listReportLoans);

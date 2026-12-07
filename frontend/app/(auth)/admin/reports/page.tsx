@@ -4,13 +4,10 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/Button/Button";
-import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
-import { displayReturnDay, requestedReturnDay } from "@/lib/validations/loan";
-import { api, BASE_URL } from "@/lib/api/client";
-import { useToast } from "@/components/shared/Toast";
-import type { ApiResponse, PaginatedResponse } from "@/types/api";
-import type { Loan } from "@/types/loan";
-import { LoanActivityChart } from "./LoanActivityChart";
+import { api } from "@/lib/api/client";
+import type { ApiResponse } from "@/types/api";
+import { LoanActivityChart, type ActivitySelection } from "./LoanActivityChart";
+import { ReportExport, ReportLoanTable, ReportStockTable } from "./ReportDetailTable";
 import { InventoryDemandPanels, LowStockPanel, type LowStock } from "./InventoryDemandPanels";
 import {
   readReportPeriod, reportRangeLabel, ReportPeriodFilter, reportSelectClass,
@@ -19,7 +16,6 @@ import {
 
 const views = { estoque: "Estoque", emprestimos: "Empréstimos", demanda: "Demanda" } as const;
 type View = keyof typeof views;
-const campusDate = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo" });
 const campusTime = new Intl.DateTimeFormat("pt-BR", {
   timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short",
 });
@@ -34,12 +30,6 @@ interface InventoryReport {
 interface LoansReport {
   range: DateRange | null;
   summary: { totalLoans: number; activeLoans: number; overdueLoans: number };
-}
-
-function returnDateLabel(loan: Loan) {
-  if (loan.returnedDate) return campusDate.format(new Date(loan.returnedDate));
-  if (loan.status === "pending" || loan.status === "in_review" || loan.status === "cancelled") return "Não atribuído";
-  return displayReturnDay(requestedReturnDay(loan.dueDate));
 }
 
 function updateFilters(values: Record<string, string | null>) {
@@ -65,16 +55,14 @@ function ReportViews() {
   const categoryId = category.length <= 128 ? category : "";
   const pageParam = Number(params.get("page"));
   const page = Number.isInteger(pageParam) && pageParam > 0 && pageParam <= 1_000_000 ? pageParam : 1;
-  const tableRegion = useRef<HTMLElement>(null);
-  const { addToast } = useToast();
-  const [exporting, setExporting] = useState(false);
-
+  const stockTrigger = useRef<HTMLButtonElement>(null);
+  const [activityPoint, setActivityPoint] = useState<{ query: string; value: ActivitySelection }>();
+  const [stockCategory, setStockCategory] = useState("");
+  const [stockOrder, setStockOrder] = useState<"balance" | "name">("balance");
   const [inventoryRevision, setInventoryRevision] = useState(0);
   const [summaryRevision, setSummaryRevision] = useState(0);
-  const [tableRevision, setTableRevision] = useState(0);
   const [inventory, setInventory] = useState<{ key: string; data: InventoryReport | "error" }>();
   const [summary, setSummary] = useState<{ key: string; data: LoansReport | "error" }>();
-  const [table, setTable] = useState<{ key: string; data: PaginatedResponse<Loan> | "error" }>();
 
   const inventoryEndpoint = view === "emprestimos" ? null
     : `/reports/inventory?includeDemand=false${view === "estoque" ? "&includeLowStock=true" : ""}`;
@@ -88,9 +76,13 @@ function ReportViews() {
   const rangeLabel = reportRangeLabel(range ?? null);
   // Usar as datas resolvidas pela API para evitar recortes distintos na virada do dia.
   const resolvedQuery = range ? new URLSearchParams({ period: "custom", ...range }).toString() : "period=all";
-  const listEndpoint = loansReport ? `/reports/loans/list?${resolvedQuery}&page=${page}` : null;
-  const tableKey = `${summaryKey}#${listEndpoint}#${tableRevision}`;
-  const tableResult = table?.key === tableKey ? table.data : null;
+  const selection = activityPoint?.query === resolvedQuery ? activityPoint.value : null;
+  const loanDetailQuery = selection ? new URLSearchParams({ period: "custom", ...selection }).toString() : resolvedQuery;
+  const detailLabel = selection
+    ? `${selection.event === "returns" ? "Devoluções pela data da baixa" : "Solicitações pela data de criação"} · ${reportRangeLabel(selection)}`
+    : `Pedidos pela data de criação · ${rangeLabel}`;
+  const selectedStock = invReport?.itemsByCategory.find(row => row.categoryId === stockCategory);
+  const stockParams = selectedStock ? new URLSearchParams({ categoryId: selectedStock.categoryId }).toString() : "";
 
   useEffect(() => {
     if (!inventoryEndpoint) return;
@@ -110,21 +102,8 @@ function ReportViews() {
     return () => { current = false; };
   }, [query, summaryKey, view]);
 
-  useEffect(() => {
-    if (!listEndpoint) return;
-    let current = true;
-    api.get<PaginatedResponse<Loan>>(listEndpoint, { cache: "no-store" })
-      .then(data => {
-        if (!current) return;
-        const lastPage = Math.max(1, data.totalPages);
-        if (page > lastPage) updateFilters({ page: lastPage === 1 ? null : String(lastPage) });
-        else setTable({ key: tableKey, data });
-      })
-      .catch(() => { if (current) setTable({ key: tableKey, data: "error" }); });
-    return () => { current = false; };
-  }, [listEndpoint, page, tableKey]);
-
   function applyPeriod(value: ReportPeriod) {
+    setActivityPoint(undefined);
     updateFilters({
       period: value.period,
       startDate: value.period === "custom" ? value.startDate : null,
@@ -135,37 +114,17 @@ function ReportViews() {
 
   function goToPage(nextPage: number) {
     updateFilters({ page: nextPage === 1 ? null : String(nextPage) });
-    tableRegion.current?.focus();
   }
 
-  async function handleExport() {
-    if (exporting || view === "demanda" || (view === "emprestimos" && !loansReport)) return;
-    setExporting(true);
-    try {
-      const endpoint = view === "estoque" ? "/reports/export/inventory" : `/reports/export/loans?${resolvedQuery}`;
-      const response = await fetch(`${BASE_URL}${endpoint}`, { credentials: "include", cache: "no-store" });
-      if (!response.ok) throw new Error("Falha ao exportar.");
-
-      const url = window.URL.createObjectURL(await response.blob());
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = view === "estoque"
-        ? `estoque-${new Date().toISOString().slice(0, 10)}.xlsx`
-        : range ? `emprestimos-${range.startDate}-a-${range.endDate}.xlsx` : "emprestimos-historico.xlsx";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-      addToast({ title: "Exportado", message: "Relatório baixado com sucesso.", variant: "success" });
-    } catch {
-      addToast({ title: "Erro", message: "Falha ao exportar o relatório.", variant: "error" });
-    } finally {
-      setExporting(false);
-    }
+  function selectActivity(value: ActivitySelection) {
+    setActivityPoint({ query: resolvedQuery, value });
+    goToPage(1);
   }
 
   const categoryOptions = [...(invReport?.itemsByCategory ?? [])]
     .sort((a, b) => a.categoryName.localeCompare(b.categoryName, "pt-BR"));
+  const orderedStock = stockOrder === "name" ? categoryOptions : [...categoryOptions].sort((a, b) => a.availableQuantity - b.availableQuantity);
+  const maxStock = Math.max(1, ...orderedStock.map(row => row.totalQuantity));
   const demandParams = new URLSearchParams(query);
   if (categoryId) demandParams.set("categoryId", categoryId);
 
@@ -175,7 +134,12 @@ function ReportViews() {
       <div role="group" aria-label="Tipo de relatório" className="mb-5 flex flex-wrap border-b border-[var(--color-border)]">
         {(Object.keys(views) as View[]).map(value => (
           <button key={value} type="button" aria-pressed={view === value}
-            onClick={() => updateFilters({ view: value, page: null })}
+            onClick={() => {
+              if (value === view) return;
+              setActivityPoint(undefined);
+              setStockCategory("");
+              updateFilters({ view: value, page: null });
+            }}
             className={`min-h-11 border-b-2 px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] sm:px-4 ${view === value
               ? "border-[var(--color-primary)]" : "border-transparent text-[var(--color-text-subtle)]"}`}>
             {views[value]}
@@ -225,33 +189,35 @@ function ReportViews() {
                   <div className="flex gap-1.5"><dt>Unidades disponíveis</dt><dd className="font-semibold">{invReport.summary.availableQuantity}</dd></div>
                   <div className="flex gap-1.5"><dt>Usuários</dt><dd className="font-semibold">{invReport.summary.totalUsers} ({invReport.summary.activeUsers} ativos)</dd></div>
                 </dl>
-                <div role="region" aria-labelledby="report-categories" tabIndex={0}
-                  className="min-w-0 overflow-x-auto rounded-lg border border-[var(--color-border)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
-                  <table aria-labelledby="report-categories" className="w-full text-left text-sm">
-                    <thead className="bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)]">
-                      <tr>
-                        <th scope="col" className="px-3 py-2.5 sm:px-4">Categoria</th>
-                        <th scope="col" className="px-3 py-2.5 sm:px-4 text-right">Total (unidades)</th>
-                        <th scope="col" className="px-3 py-2.5 sm:px-4 text-right">Disponível</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--color-border)]">
-                      {invReport.itemsByCategory.map((row) => (
-                        <tr key={row.categoryId} className="hover:bg-[var(--color-bg-subtle)]/50">
-                          <th scope="row" className="break-words px-3 py-2.5 font-medium sm:px-4">{row.categoryName}</th>
-                          <td className="px-3 py-2.5 sm:px-4 text-right tabular-nums text-[var(--color-text-subtle)]">{row.totalQuantity}</td>
-                          <td className="px-3 py-2.5 sm:px-4 text-right tabular-nums text-[var(--color-text-subtle)]">{row.availableQuantity}</td>
-                        </tr>
-                      ))}
-                      {invReport.itemsByCategory.length === 0 && (
-                        <tr>
-                          <td colSpan={3} className="px-5 py-4 text-center text-[var(--color-text-subtle)]">Sem dados de estoque.</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-
+                <label className="block max-w-xs text-sm font-medium">
+                  Ordenar categorias
+                  <select className={reportSelectClass} value={stockOrder} onChange={event => setStockOrder(event.target.value === "name" ? "name" : "balance")}>
+                    <option value="balance">Menor saldo primeiro</option>
+                    <option value="name">Nome da categoria</option>
+                  </select>
+                </label>
+                {orderedStock.length === 0 ? <p className="text-sm">Sem dados de estoque.</p> : (
+                  <ul aria-label="Saldo por categoria" className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
+                    {orderedStock.map(row => (
+                      <li key={row.categoryId}>
+                        <button type="button" aria-pressed={row.categoryId === stockCategory}
+                          onClick={event => { stockTrigger.current = event.currentTarget; setStockCategory(row.categoryId); }}
+                          className="block w-full px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-primary)] aria-pressed:bg-[var(--color-bg-subtle)]">
+                          <span className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+                            <span className="min-w-0 wrap-anywhere font-medium">{row.categoryName}</span>
+                            <span className="tabular-nums text-[var(--color-text-subtle)]">{row.availableQuantity} disponíveis de {row.totalQuantity} unidades</span>
+                          </span>
+                          <span aria-hidden="true" className="relative mt-1.5 block h-2">
+                            <span className="absolute inset-y-0 left-0 rounded border border-[var(--color-text-subtle)]"
+                              style={{ width: `${row.totalQuantity / maxStock * 100}%` }} />
+                            <span className="absolute inset-y-0 left-0 rounded bg-[var(--color-primary)]"
+                              style={{ width: `${row.availableQuantity / maxStock * 100}%` }} />
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </>
             )}
             {inventoryResult === "error" && (
@@ -262,12 +228,23 @@ function ReportViews() {
             )}
             {inventoryResult === null && <p role="status" className="text-sm">Carregando estoque…</p>}
           </section>
-          {invReport?.lowStock && <LowStockPanel stock={invReport.lowStock} />}
+          {selectedStock && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p role="status" className="min-w-0 wrap-anywhere text-sm">Categoria selecionada · {selectedStock.categoryName}</p>
+                <Button variant="secondary" onClick={() => { stockTrigger.current?.focus(); setStockCategory(""); }}>Limpar seleção</Button>
+              </div>
+              <ReportStockTable key={stockParams} query={stockParams} title={`Estoque · ${selectedStock.categoryName}`} />
+            </div>
+          )}
+          {invReport?.lowStock && !selectedStock && <LowStockPanel stock={invReport.lowStock} />}
           <section aria-label="Exportação do estoque" className="space-y-2 border-t border-[var(--color-border)] pt-4">
-            <p className="text-sm text-[var(--color-text-subtle)]">O Excel registra a posição do estoque completo no momento do download.</p>
-            <Button variant="secondary" onClick={handleExport} disabled={exporting}>
-              {exporting ? "Exportando…" : "Exportar posição do estoque (.xlsx)"}
-            </Button>
+            <p className="text-sm text-[var(--color-text-subtle)]">{selectedStock
+              ? "O Excel inclui todos os equipamentos da categoria selecionada na posição atual."
+              : "O Excel registra a posição do estoque completo no momento do download."}</p>
+            <ReportExport endpoint={`/reports/export/inventory${stockParams ? `?${stockParams}` : ""}`}
+              name={selectedStock ? "estoque-categoria.xlsx" : "estoque-completo.xlsx"}
+              label={selectedStock ? "Exportar categoria (.xlsx)" : "Exportar posição do estoque (.xlsx)"} />
           </section>
         </div>
       )}
@@ -294,72 +271,28 @@ function ReportViews() {
               </div>
             )}
           </section>
-          {loansReport && <LoanActivityChart query={resolvedQuery} />}
-          <section ref={tableRegion} tabIndex={-1} aria-label="Resultados de empréstimos" className="min-w-0 space-y-3 rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
-            {tableResult === "error" ? (
-              <div className="space-y-2">
-                <p role="alert">Falha ao carregar a listagem de empréstimos.</p>
-                <Button variant="secondary" onClick={() => setTableRevision(value => value + 1)}>Tentar novamente</Button>
-              </div>
-            ) : tableResult ? (
-              <>
-                <div role="region" aria-label="Tabela de pedidos" tabIndex={0}
-                  className="overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
-                  <table className="w-full min-w-[40rem] text-left text-sm">
-                    <caption className="border-b border-[var(--color-border)] px-4 py-3 text-left font-semibold">
-                      Pedidos pela data de criação · {rangeLabel}
-                    </caption>
-                    <thead className="bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)]">
-                      <tr>
-                        <th scope="col" className="px-3 py-2.5 sm:px-4">Item</th>
-                        <th scope="col" className="px-3 py-2.5 sm:px-4">Usuário</th>
-                        <th scope="col" className="px-3 py-2.5 text-right sm:px-4">Data do pedido</th>
-                        <th scope="col" className="px-3 py-2.5 text-right sm:px-4">Devolução</th>
-                        <th scope="col" className="px-3 py-2.5 text-right sm:px-4">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--color-border)]">
-                      {tableResult.data.map(loan => (
-                        <tr key={loan.id} className="hover:bg-[var(--color-bg-subtle)]/50">
-                          <td className="px-3 py-2.5 sm:px-4 font-medium">{loan.items.map(item => item.inventoryItemName).join(", ")}</td>
-                          <td className="px-3 py-2.5 sm:px-4 text-[var(--color-text-subtle)]">{loan.borrowerName}</td>
-                          <td className="px-3 py-2.5 text-right tabular-nums sm:px-4 text-[var(--color-text-subtle)]">{campusDate.format(new Date(loan.createdAt))}</td>
-                          <td className="px-3 py-2.5 text-right tabular-nums sm:px-4 text-[var(--color-text-subtle)]">
-                            {returnDateLabel(loan)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right sm:px-4"><LoanStatusBadge status={loan.status} /></td>
-                        </tr>
-                      ))}
-                      {tableResult.data.length === 0 && (
-                        <tr>
-                          <td colSpan={5} className="px-5 py-4 text-center text-[var(--color-text-subtle)]">Nenhum pedido no período selecionado.</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                <p role="status" className="text-sm text-[var(--color-text-subtle)]">
-                  {tableResult.total} {tableResult.total === 1 ? "pedido" : "pedidos"} no período
-                </p>
-                {tableResult.totalPages > 1 && (
-                  <nav aria-label="Páginas de empréstimos" className="flex flex-wrap items-center justify-center gap-2">
-                    <Button variant="secondary" className="w-auto sm:min-w-0" disabled={page === 1} onClick={() => goToPage(page - 1)}>Anterior</Button>
-                    <span className="text-sm tabular-nums">Página {page} de {tableResult.totalPages}</span>
-                    <Button variant="secondary" className="w-auto sm:min-w-0" disabled={page >= tableResult.totalPages} onClick={() => goToPage(page + 1)}>Próxima</Button>
-                  </nav>
-                )}
-              </>
-            ) : loansReport && <p role="status" className="text-sm text-[var(--color-text-subtle)]">Carregando empréstimos…</p>}
-          </section>
           {loansReport && (
-            <section aria-label="Exportação de pedidos" className="mt-5 space-y-2 border-t border-[var(--color-border)] pt-4">
-              <p className="text-sm text-[var(--color-text-subtle)]">
-                O Excel inclui todos os pedidos criados no período aplicado, inclusive os de outras páginas.
-              </p>
-              <Button variant="secondary" onClick={handleExport} disabled={exporting}>
-                {exporting ? "Exportando…" : "Exportar pedidos do período (.xlsx)"}
-              </Button>
-            </section>
+            <>
+              <LoanActivityChart query={resolvedQuery} selection={selection} onSelect={selectActivity} />
+              {selection && (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <p role="status" className="text-sm">Seleção · {detailLabel}</p>
+                  <Button variant="secondary" onClick={() => { document.getElementById("loan-activity-title")?.focus(); setActivityPoint(undefined); goToPage(1); }}>Limpar seleção</Button>
+                </div>
+              )}
+              <ReportLoanTable key={loanDetailQuery} query={loanDetailQuery} title={detailLabel}
+                page={selection ? undefined : page} onPageChange={selection ? undefined : goToPage} />
+              <section aria-label="Exportação de empréstimos" className="mt-5 space-y-2 border-t border-[var(--color-border)] pt-4">
+                <p className="text-sm text-[var(--color-text-subtle)]">
+                  {selection ? "O Excel inclui toda a seleção, inclusive registros de outras páginas."
+                    : "O Excel inclui todos os pedidos criados no período aplicado, inclusive os de outras páginas."}
+                </p>
+                <ReportExport endpoint={`/reports/export/loans?${loanDetailQuery}`}
+                  name={selection ? `${selection.event === "returns" ? "devolucoes" : "solicitacoes"}-${selection.startDate}-${selection.endDate}.xlsx`
+                    : range ? `emprestimos-${range.startDate}-a-${range.endDate}.xlsx` : "emprestimos-historico.xlsx"}
+                  label={selection ? "Exportar seleção (.xlsx)" : "Exportar pedidos do período (.xlsx)"} />
+              </section>
+            </>
           )}
         </>
       )}
