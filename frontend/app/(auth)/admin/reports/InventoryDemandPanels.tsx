@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/Button/Button";
 import { api } from "@/lib/api/client";
 import { reportRangeLabel, type DateRange } from "./ReportPeriodFilter";
-import { ReportExport, ReportLoanTable } from "./ReportDetailTable";
+import { ReportExport, ReportLoanTable, ReportStockTable } from "./ReportDetailTable";
 import type { ApiResponse } from "@/types/api";
 
 interface InventoryDemand {
@@ -23,12 +23,6 @@ interface InventoryDemand {
 export interface LowStock {
   emptyCount: number;
   oneLeftCount: number;
-  items: {
-    id: string;
-    name: string;
-    availableQuantity: number;
-    category: { name: string };
-  }[];
 }
 
 const numberLabel = new Intl.NumberFormat("pt-BR");
@@ -118,6 +112,7 @@ export function InventoryDemandPanels({ query, filters }: { query: string; filte
 }
 
 export function LowStockPanel({ stock }: { stock: LowStock }) {
+  const [expanded, setExpanded] = useState(false);
   return (
     <section aria-labelledby="inventory-low-stock-title" className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]">
       <div className="px-4 py-3">
@@ -128,31 +123,19 @@ export function LowStockPanel({ stock }: { stock: LowStock }) {
           <div className="flex items-baseline gap-2"><dt>Com uma unidade</dt><dd className="font-semibold">{numberLabel.format(stock.oneLeftCount)}</dd></div>
         </dl>
       </div>
-      {stock.items.length === 0 ? (
+      {stock.emptyCount + stock.oneLeftCount === 0 ? (
         <p className="px-4 pb-4 text-sm text-[var(--color-text-subtle)]">Nenhum item ativo com estoque baixo.</p>
       ) : (
-        <div role="region" tabIndex={0} aria-label="Itens com estoque baixo"
-          className="max-h-80 overflow-auto focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
-          <table aria-labelledby="inventory-low-stock-title" className="w-full text-left text-sm tabular-nums">
-            <thead className="sticky top-0 bg-[var(--color-bg-subtle)] text-xs text-[var(--color-text-subtle)]">
-              <tr>
-                <th scope="col" className="px-4 py-2.5">Equipamento</th>
-                <th scope="col" className="px-4 py-2.5 text-right">Disponível</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--color-border)]">
-              {stock.items.map(item => (
-                <tr key={item.id}>
-                  <th scope="row" className="break-words px-4 py-2.5 font-medium">
-                    {item.name}
-                    <span className="mt-0.5 block text-xs font-normal text-[var(--color-text-subtle)]">{item.category.name}</span>
-                  </th>
-                  <td className="px-4 py-2.5 text-right">{numberLabel.format(item.availableQuantity)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <details className="px-4 pb-4" onToggle={event => setExpanded(event.currentTarget.open)}>
+          <summary className="w-fit cursor-pointer rounded text-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+            Ver itens com estoque baixo
+          </summary>
+          {expanded && (
+            <div className="mt-3">
+              <ReportStockTable query="lowStock=true" title="Itens com estoque baixo" />
+            </div>
+          )}
+        </details>
       )}
     </section>
   );

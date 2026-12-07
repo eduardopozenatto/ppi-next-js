@@ -53,7 +53,17 @@ export function rankInventoryDemand(
   `);
 }
 
-export async function inventoryLowStock(db: Prisma.TransactionClient) {
+export async function inventoryLowStock(db: Prisma.TransactionClient, includeItems = true) {
+  if (!includeItems) {
+    const groups = await db.inventoryItem.groupBy({
+      by: ['availableQuantity'], where: lowStockWhere, _count: { _all: true },
+    });
+    return {
+      emptyCount: groups.find(group => group.availableQuantity === 0)?._count._all ?? 0,
+      oneLeftCount: groups.find(group => group.availableQuantity === 1)?._count._all ?? 0,
+    };
+  }
+
   const items = await db.inventoryItem.findMany({
     where: lowStockWhere,
     select: { id: true, name: true, availableQuantity: true, category: { select: { name: true } } },

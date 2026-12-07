@@ -181,4 +181,30 @@ test('mede demanda efetiva por item e cruza com o saldo atual, inclusive reserva
   assert.deepEqual(itemWorkbook.getWorksheet('Empréstimos').getColumn(4).values.slice(2), [2, 5]);
   assert.equal(itemWorkbook.getWorksheet('Período').getCell('B5').value, current.name);
 
+
+  await prisma.inventoryItem.createMany({
+    data: Array.from({ length: 12 }, (_, index) => ({
+      id: prefix + 'Saldo' + index,
+      name: prefix + ' Saldo ' + index,
+      categoryId: accessories.id,
+      quantity: 3,
+      availableQuantity: index % 2,
+    })),
+  });
+  const summary = (await (await request('/inventory', { includeDemand: 'false', includeLowStock: 'counts' })).json()).data;
+  assert.deepEqual(summary.lowStock, {
+    emptyCount: stock.lowStock.emptyCount + 6,
+    oneLeftCount: stock.lowStock.oneLeftCount + 6,
+  });
+  const pages = await Promise.all([1, 2].map(async page => {
+    const response = await request('/inventory/items', { page, lowStock: 'true' });
+    assert.equal(response.status, 200);
+    return response.json();
+  }));
+  assert.equal(pages[0].data.length, 10);
+  assert.equal(pages[0].total, summary.lowStock.emptyCount + summary.lowStock.oneLeftCount);
+  assert.equal(new Set(pages.flatMap(page => page.data.map(row => row.id))).size, pages[0].data.length + pages[1].data.length);
+  assert.ok(pages.flatMap(page => page.data).every(row => row.isActive && row.availableQuantity <= 1));
+  assert.equal((await request('/inventory/items', { lowStock: 'true' }, borrower)).status, 403);
+
 });

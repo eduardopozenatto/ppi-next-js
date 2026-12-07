@@ -8,7 +8,7 @@ import { AppError } from '../middlewares/errorHandler';
 import { LOAN_CAMPUS_TIME_ZONE, loanCalendarDay, loanQuerySchema } from '../schemas/loan.schema';
 import { reportLoanPeriod } from '../schemas/report-period';
 import { loanReportActivity } from '../services/loan-report-activity';
-import { demandStatuses, inventoryDemand, inventoryLowStock, rankInventoryDemand } from '../services/inventory-demand';
+import { demandStatuses, inventoryDemand, inventoryLowStock, lowStockWhere, rankInventoryDemand } from '../services/inventory-demand';
 import { sendPaginated, sendSuccess } from '../utils/response';
 import { formatLoan, loanDetails } from './loans.controller';
 
@@ -64,15 +64,16 @@ export const listReportLoans = async (req: Request, res: Response, next: NextFun
 
 export const listReportInventory = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const parsed = categorySchema.extend(pagination.shape).safeParse(req.query);
+    const parsed = categorySchema.extend({ ...pagination.shape, lowStock: z.enum(['true', 'false']).optional() }).safeParse(req.query);
     if (!parsed.success) throw new AppError('Categoria ou página inválida.', 400);
-    const { categoryId, page, limit } = parsed.data;
-    const where = { categoryId };
+    const { categoryId, page, limit, lowStock } = parsed.data;
+    const where = lowStock === 'true' ? { categoryId, ...lowStockWhere } : { categoryId };
+    const orderBy = lowStock === 'true' ? [{ availableQuantity: 'asc' as const }, ...stockOrder] : stockOrder;
     const [total, items] = await prisma.$transaction([
       prisma.inventoryItem.count({ where }),
       prisma.inventoryItem.findMany({
-        where, orderBy: stockOrder, skip: (page - 1) * limit, take: limit,
-        select: { id: true, name: true, quantity: true, availableQuantity: true, isActive: true },
+        where, orderBy, skip: (page - 1) * limit, take: limit,
+        select: { id: true, name: true, quantity: true, availableQuantity: true, isActive: true, category: { select: { name: true } } },
       }),
     ], { isolationLevel: 'RepeatableRead' });
     sendPaginated(res, items, total, page, limit);
@@ -113,7 +114,9 @@ export const getInventoryReport = async (req: Request, res: Response) => {
         }),
         tx.user.count(),
         tx.user.count({ where: { isActive: true } }),
-        req.query.includeLowStock === 'true' ? inventoryLowStock(tx) : undefined,
+        req.query.includeLowStock === 'true' || req.query.includeLowStock === 'counts'
+          ? inventoryLowStock(tx, req.query.includeLowStock === 'true')
+          : undefined,
         req.query.includeDemand === 'false' ? [] : rankInventoryDemand(reportLoanPeriod({}), undefined, tx),
       ]);
       const categories = await tx.category.findMany({
