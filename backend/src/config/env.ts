@@ -10,7 +10,7 @@ const envSchema = z.object({
     .transform((val) => parseInt(val, 10))
     .pipe(z.number().positive()),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
-  CORS_ORIGIN: z.string().default('http://localhost:3000'),
+  CORS_ORIGIN: z.string().default(process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3000'),
   NODE_ENV: z
     .enum(['development', 'production', 'test'])
     .default('development'),
