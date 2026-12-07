@@ -140,7 +140,7 @@ export function RecoveryForm() {
         <form aria-labelledby="recovery-title" className="flex flex-col gap-4" onSubmit={continueWithCode}>
           <p role="status" className="break-words text-sm text-[var(--color-text-subtle)]">
             {resent && "Você solicitou outro código. "}
-            Se o endereço estiver cadastrado, o código será enviado para <strong>{email.trim()}</strong>. O código vale por 15 minutos.
+            Se o endereço estiver verificado em uma conta local, o código será enviado para <strong>{email.trim()}</strong>. O código vale por 15 minutos.
           </p>
           <div className="space-y-1">
             <Input ref={stepInput} label="Código de 6 dígitos" name="code" inputMode="numeric" autoComplete="one-time-code"

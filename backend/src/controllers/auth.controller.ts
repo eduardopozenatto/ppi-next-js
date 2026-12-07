@@ -18,7 +18,7 @@ import {
   requestPhoneChangeSchema,
   confirmPhoneChangeSchema,
 } from '../schemas/auth.schema';
-import { sendResetCodeEmail } from '../utils/email';
+import { confirmPasswordRecovery, requestPasswordRecovery } from '../services/password-recovery';
 import { sendSmsCode } from '../utils/sms';
 import { z } from 'zod';
 import { env } from '../config/env';
@@ -387,55 +387,8 @@ export async function forgotPassword(
   try {
     const data = forgotPasswordSchema.parse(req.body);
 
-    // Buscar user — se não encontrado, retorna sucesso mesmo assim (segurança)
-    const user = await prisma.user.findUnique({
-      where: { email: data.email },
-    });
-    console.log('[DEBUG] forgotPassword user lookup:', data.email, user ? user.id : 'NOT_FOUND');
-
-    let devCode: string | undefined;
-
-    if (user) {
-      // Invalidar códigos anteriores
-      await prisma.passwordResetCode.updateMany({
-        where: { userId: user.id, used: false },
-        data: { used: true },
-      });
-
-      // Gerar código de 6 dígitos
-      const code = Math.floor(100000 + Math.random() * 900000).toString();
-      devCode = code;
-
-      // Criar registro
-      await prisma.passwordResetCode.create({
-        data: {
-          code,
-          userId: user.id,
-          expiresAt: new Date(Date.now() + 15 * 60 * 1000), // 15 minutos
-        },
-      });
-
-      // Enviar email
-      try {
-        await sendResetCodeEmail(user.email, code);
-      } catch (emailErr) {
-        console.error('[forgotPassword] Falha ao enviar email:', emailErr);
-        // Log do código para debug em dev quando SMTP não está configurado
-        console.log(`[forgotPassword] Código de reset para ${user.email}: ${code}`);
-      }
-    }
-
-    // Se não houver SMTP configurado ou não estiver em produção, mas o SMTP não estiver ativo,
-    // consideramos como ambiente de teste/local para retornar o devCode no toast.
-    // Se o desenvolvedor configurar SMTP_USER e SMTP_PASS, ele quer testar o fluxo real de email,
-    // então isTestEnv será false para ocultar o código do response e forçar o envio e recebimento real.
-    const isTestEnv = env.NODE_ENV !== 'production' && (!env.SMTP_PASS || !env.SMTP_USER);
-
-    sendSuccess(
-      res,
-      isTestEnv && devCode ? { devCode } : null,
-      'Se o email existir, um código foi enviado'
-    );
+    await requestPasswordRecovery(data.email);
+    sendSuccess(res, null, 'Se a conta estiver apta à recuperação, você receberá um código.');
   } catch (err) {
     if (err instanceof z.ZodError) {
       next(
@@ -457,42 +410,7 @@ export async function resetPassword(
   try {
     const data = resetPasswordSchema.parse(req.body);
 
-    const user = await prisma.user.findUnique({
-      where: { email: data.email },
-    });
-
-    if (!user) {
-      throw new AppError('Código inválido ou expirado', 400);
-    }
-
-    const resetCode = await prisma.passwordResetCode.findFirst({
-      where: {
-        code: data.code,
-        userId: user.id,
-        used: false,
-        expiresAt: { gte: new Date() },
-      },
-    });
-
-    if (!resetCode) {
-      throw new AppError('Código inválido ou expirado', 400);
-    }
-
-    // Marcar como usado
-    await prisma.passwordResetCode.update({
-      where: { id: resetCode.id },
-      data: { used: true },
-    });
-
-    // Atualizar senha
-    const hashedNew = await hashPassword(data.newPassword);
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        password: hashedNew,
-        mustChangePassword: false,
-      },
-    });
+    await confirmPasswordRecovery(data.email, data.code, data.newPassword);
 
     sendSuccess(res, null, 'Senha redefinida com sucesso');
   } catch (err) {
