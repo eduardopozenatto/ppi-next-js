@@ -80,6 +80,12 @@ export const loanQuerySchema = z.object({
   limit: z.union([z.string(), z.number()]).transform(Number).default(10),
 });
 
+export const ownLoanQuerySchema = loanQuerySchema.extend({
+  status: z.union([loanQuerySchema.shape.status.unwrap(), z.enum(['open', 'history'])]).optional(),
+  page: loanQuerySchema.shape.page.refine(value => Number.isInteger(value) && value >= 1 && value <= 1_000_000),
+  limit: loanQuerySchema.shape.limit.refine(value => Number.isInteger(value) && value >= 1 && value <= 100),
+});
+
 export const loanSearchSchema = z.object({
   search: z.string().trim().min(1).max(254).optional(),
   borrowerId: z.string().trim().min(1).max(128).optional(),

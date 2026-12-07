@@ -12,6 +12,7 @@ import {
   updateLoanStatusSchema,
   updateOwnLoanSchema,
   loanQuerySchema,
+  ownLoanQuerySchema,
   loanSearchSchema,
 } from '../schemas/loan.schema';
 import { Prisma } from '../generated/prisma/client';
@@ -167,7 +168,9 @@ async function listLoans(
   try {
     if (!req.user) throw new AppError('Usuário não autenticado', 401);
     const searchInput = scope === 'administrative' && req.method === 'POST' ? loanSearchSchema.parse(req.body) : undefined;
-    const query = searchInput ? { ...searchInput, limit: 10 } : loanQuerySchema.parse(req.query);
+    const query = searchInput
+      ? { ...searchInput, limit: 10 }
+      : (scope === 'own' ? ownLoanQuerySchema : loanQuerySchema).parse(req.query);
     const { status, page, limit } = query;
     const whereClause: Prisma.LoanWhereInput = {};
     const term = searchInput?.search;
@@ -192,6 +195,8 @@ async function listLoans(
     if (status) {
       if (status === 'in_progress') whereClause.status = { in: [LoanStatus.active, LoanStatus.overdue] };
       else if (status === 'awaiting_decision') whereClause.status = { in: awaitingDecision };
+      else if (status === 'open') whereClause.status = { in: ['pending', 'in_review', 'active', 'overdue'] };
+      else if (status === 'history') whereClause.status = { in: ['returned', 'cancelled'] };
       else whereClause.status = status;
     }
 

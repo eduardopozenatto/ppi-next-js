@@ -14,12 +14,13 @@ import { api, ApiRequestError } from "@/lib/api/client";
 import { loanPopupsEnabled } from "@/lib/loan-popups";
 import { formatDate } from "@/lib/utils";
 import { displayReturnDay, requestedReturnDay } from "@/lib/validations/loan";
+import { personalLoansHref, personalLoansPage } from "@/lib/personal-loans";
 import type { ApiResponse } from "@/types/api";
 import type { Loan, LoanStatus } from "@/types/loan";
 
 interface LoanDetailPageProps {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ aba?: string; acao?: string }>;
+  searchParams: Promise<{ aba?: string; acao?: string; pagina?: string }>;
 }
 
 type LoanAction = "editar" | "cancelar";
@@ -30,12 +31,12 @@ function canCancel(status: LoanStatus) {
 
 export default function LoanDetailPage({ params, searchParams }: LoanDetailPageProps) {
   const { id } = use(params);
-  const { aba, acao } = use(searchParams);
+  const { aba, acao, pagina } = use(searchParams);
   const requestedAction = acao === "editar" || acao === "cancelar" ? acao : null;
-  return <LoanDetail key={id} id={id} history={aba === "historico"} requestedAction={requestedAction} />;
+  return <LoanDetail key={id} id={id} backHref={personalLoansHref(aba === "historico", personalLoansPage(pagina))} requestedAction={requestedAction} />;
 }
 
-function LoanDetail({ id, history, requestedAction }: { id: string; history: boolean; requestedAction: LoanAction | null }) {
+function LoanDetail({ id, backHref, requestedAction }: { id: string; backHref: string; requestedAction: LoanAction | null }) {
   const [loan, setLoan] = useState<Loan | null>(null);
   const [loadError, setLoadError] = useState<"unavailable" | "missing" | null>(null);
   const [action, setAction] = useState<LoanAction | null>(null);
@@ -51,7 +52,6 @@ function LoanDetail({ id, history, requestedAction }: { id: string; history: boo
   const userId = user?.id;
   const { addToast } = useToast();
   const endpoint = `/loans/${encodeURIComponent(id)}`;
-  const backHref = history ? "/loans?aba=historico" : "/loans";
 
   const refreshLoan = useCallback(async () => {
     const version = ++requestVersion.current;

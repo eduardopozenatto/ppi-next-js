@@ -105,6 +105,22 @@ test('limita lista e detalhe pessoais ao titular e separa fila de relatórios', 
   assert.equal((await search({ search: '19426735807' })).total, 0);
   assert.equal((await request(approver, '/loans/search', {})).status, 400);
 
+  const ownHistoryResponse = await request(student, '/loans?status=history&page=2');
+  assert.equal(ownHistoryResponse.status, 200);
+  const ownHistory = await ownHistoryResponse.json();
+  assert.equal(ownHistory.total, 11);
+  assert.equal(ownHistory.totalPages, 2);
+  assert.equal(ownHistory.data.length, 1);
+  assert.equal(ownHistory.data[0].status, 'returned');
+  assert.equal(ownHistory.data[0].borrowerId, student);
+
+  const open = await (await request(student, '/loans?status=open')).json();
+  assert.deepEqual(open.data.map(loan => loan.id), [studentLoan.id]);
+  assert.equal(open.total, 1);
+  assert.equal((await (await request(admin, '/loans?status=history')).json()).total, 0);
+  assert.equal((await request(student, '/loans?status=open&page=0')).status, 400);
+  assert.equal((await request(approver, '/loans/queue?status=history')).status, 400);
+
   const history = { borrowerId: student, excludeLoanId: studentLoan.id };
   const historyFirst = await search(history);
   assert.equal(historyFirst.total, 11);
