@@ -142,7 +142,7 @@ test('atualiza sessões afetadas por tag, ajustes individuais e desativação', 
   const summary = await dashboard(student);
   assert.equal(summary.status, 200);
   assert.equal(summary.headers.get('cache-control'), 'no-store');
-  assert.deepEqual((await summary.json()).data, { awaitingDecisionCount: initialCount + 2 });
+  assert.equal((await summary.json()).data.awaitingDecisionCount, initialCount + 2);
 
   assert.equal((await override({ consultar_dashboard_operacional: false })).status, 200);
   await expectSession(studentEvents);

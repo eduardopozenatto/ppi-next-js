@@ -18,9 +18,9 @@ import {
 import { Prisma } from '../generated/prisma/client';
 import { z } from 'zod';
 import { LoanStatus } from '../generated/prisma/enums';
-import { loanDueDaySql } from '../utils/loan-calendar-sql';
+import { returnScheduleWindow } from '../utils/loan-calendar-sql';
 import { awaitingDecision } from '../utils/loan-status';
-import { businessDayAfter, businessDaysBetween } from '../utils/business-days';
+import { businessDaysBetween } from '../utils/business-days';
 import { isQuarantineBalanceConflict, restoreReturnedStock } from '../services/inventory-quarantine';
 
 const campusDay = new Intl.DateTimeFormat('en-CA', { timeZone: LOAN_CAMPUS_TIME_ZONE });
@@ -111,25 +111,11 @@ export async function listReturnSchedule(req: Request, res: Response, next: Next
     const parsed = returnScheduleQuery.safeParse(req.query);
     if (!parsed.success) throw new AppError('Grupo ou página inválidos.', 400);
     const { group, page } = parsed.data;
-    const today = campusDay.format(new Date());
-    const upcomingEnd = businessDayAfter(today, 7);
-    // No fim de semana, o último dia útil continua na faixa atual da agenda.
-    const lastBusinessDay = Prisma.sql`today - greatest(0, extract(isodow FROM today)::int - 5)`;
-    const conditions = {
-      overdue: Prisma.sql`due_day < ${lastBusinessDay}`,
-      today: Prisma.sql`due_day BETWEEN ${lastBusinessDay} AND today`,
-      upcoming: Prisma.sql`due_day > today AND due_day <= ${upcomingEnd}::date
-        AND extract(isodow FROM due_day) <= 5`,
-    };
+    const { openLoans, conditions } = returnScheduleWindow(campusDay.format(new Date()));
 
     const { loans, total } = await prisma.$transaction(async tx => {
       const [selection] = await tx.$queryRaw<{ ids: string[]; total: number }[]>(Prisma.sql`
-        WITH open_loans AS (
-          SELECT id, ${loanDueDaySql(Prisma.sql`"dueDate"`)} AS due_day,
-            ${today}::date AS today
-          FROM loans
-          WHERE status IN ('active', 'overdue')
-        ),
+        WITH open_loans AS (${openLoans}),
         matching AS (
           SELECT id, due_day
           FROM open_loans

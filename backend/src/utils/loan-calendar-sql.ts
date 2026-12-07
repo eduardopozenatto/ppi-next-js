@@ -1,5 +1,6 @@
 import { Prisma } from '../generated/prisma/client';
 import { LOAN_CAMPUS_TIME_ZONE } from '../schemas/loan.schema';
+import { businessDayAfter } from './business-days';
 
 export function loanDueDaySql(column: Prisma.Sql) {
   // Os vencimentos antigos à meia-noite UTC já representam o dia civil.
@@ -18,4 +19,24 @@ export function businessDaysBetweenSql(start: Prisma.Sql, end: Prisma.Sql) {
         extract(isodow FROM ${start})::int AS weekday
     ) AS period
   )`;
+}
+
+export function returnScheduleWindow(today: string) {
+  const upcomingEnd = businessDayAfter(today, 7);
+  // No fim de semana, o último dia útil continua na faixa atual da agenda.
+  const lastBusinessDay = Prisma.sql`today - greatest(0, extract(isodow FROM today)::int - 5)`;
+
+  return {
+    upcomingEnd,
+    openLoans: Prisma.sql`
+      SELECT id, ${loanDueDaySql(Prisma.sql`"dueDate"`)} AS due_day, ${today}::date AS today
+      FROM loans WHERE status IN ('active', 'overdue')
+    `,
+    conditions: {
+      overdue: Prisma.sql`due_day < ${lastBusinessDay}`,
+      today: Prisma.sql`due_day BETWEEN ${lastBusinessDay} AND today`,
+      upcoming: Prisma.sql`due_day > today AND due_day <= ${upcomingEnd}::date
+        AND extract(isodow FROM due_day) <= 5`,
+    },
+  };
 }
