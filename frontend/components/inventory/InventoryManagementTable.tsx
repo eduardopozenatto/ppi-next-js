@@ -22,6 +22,10 @@ type EditableItem = {
   description: string;
   quantity: number;
   availableQuantity: number;
+  originalQuantity: number;
+  originalAvailableQuantity: number;
+  protectedQuantity: number;
+  updatedAt?: string;
   categoryId: string;
   image: string;
   isActive: boolean;
@@ -141,6 +145,10 @@ export function InventoryManagementTable() {
       description: item.description || "",
       quantity: item.quantity,
       availableQuantity: item.availableQuantity,
+      originalQuantity: item.quantity,
+      originalAvailableQuantity: item.availableQuantity,
+      protectedQuantity: (item.reservedQuantity ?? 0) + item.loanedQuantity + (item.quarantinedQuantity ?? 0),
+      updatedAt: item.updatedAt,
       categoryId: cat?.id ?? "",
       image: item.image,
       isActive: item.isActive,
@@ -160,18 +168,38 @@ export function InventoryManagementTable() {
     setImagePreview(URL.createObjectURL(file));
   }
 
+  const changesStock = editModal && (editModal.quantity !== editModal.originalQuantity ||
+    editModal.availableQuantity !== editModal.originalAvailableQuantity);
+  const invalidBalance = Boolean(editModal && changesStock && (
+    !Number.isInteger(editModal.quantity) || !Number.isInteger(editModal.availableQuantity) ||
+    editModal.quantity > 2_147_483_647 ||
+    editModal.availableQuantity < 0 ||
+    editModal.quantity < editModal.availableQuantity + editModal.protectedQuantity
+  ));
+
   async function handleSaveEdit() {
-    if (!editModal) return;
+    if (!editModal || saving || invalidBalance) return;
     setSaving(true);
     try {
       // 1. Update the item fields
-      await api.put(`/inventory/${editModal.id}`, {
+      const saved = await api.put<ApiResponse<{ updatedAt: string }>>(`/inventory/${editModal.id}`, {
         name: editModal.name,
         description: editModal.description,
-        quantity: editModal.quantity,
-        availableQuantity: editModal.availableQuantity,
+        ...(changesStock && {
+          quantity: editModal.quantity,
+          availableQuantity: editModal.availableQuantity,
+          expectedUpdatedAt: editModal.updatedAt,
+        }),
         categoryId: editModal.categoryId || undefined,
         isActive: editModal.isActive,
+      });
+
+      // If the upload fails, retry it without resubmitting the saved balance.
+      setEditModal({
+        ...editModal,
+        originalQuantity: editModal.quantity,
+        originalAvailableQuantity: editModal.availableQuantity,
+        updatedAt: saved.data?.updatedAt,
       });
 
       // 2. Upload image if one was selected
@@ -193,10 +221,10 @@ export function InventoryManagementTable() {
       setEditModal(null);
       setImageFile(null);
       setImagePreview(null);
-      refreshItems();
     } catch (err) {
       addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao atualizar", variant: "error" });
     } finally {
+      refreshItems();
       setSaving(false);
     }
   }
@@ -422,14 +450,20 @@ export function InventoryManagementTable() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="mb-1 block text-sm font-medium text-[var(--color-text)]">Quantidade Total</label>
-                  <input type="number" min={0} value={editModal.quantity} onChange={(e) => setEditModal({ ...editModal, quantity: Number(e.target.value) })} className={inputClass} />
+                  <label htmlFor="edit-stock-total" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Quantidade total</label>
+                  <input id="edit-stock-total" type="number" min={editModal.protectedQuantity} aria-describedby="edit-stock-limit" aria-invalid={invalidBalance} value={editModal.quantity} onChange={(e) => setEditModal({ ...editModal, quantity: Number(e.target.value) })} className={inputClass} />
                 </div>
                 <div>
-                  <label className="mb-1 block text-sm font-medium text-[var(--color-text)]">Disponível</label>
-                  <input type="number" min={0} value={editModal.availableQuantity} onChange={(e) => setEditModal({ ...editModal, availableQuantity: Number(e.target.value) })} className={inputClass} />
+                  <label htmlFor="edit-stock-available" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Disponível</label>
+                  <input id="edit-stock-available" type="number" min={0} max={Math.max(0, editModal.quantity - editModal.protectedQuantity)} aria-describedby="edit-stock-limit" aria-invalid={invalidBalance} value={editModal.availableQuantity} onChange={(e) => setEditModal({ ...editModal, availableQuantity: Number(e.target.value) })} className={inputClass} />
                 </div>
               </div>
+
+              <p id="edit-stock-limit" className={invalidBalance ? "text-sm text-[var(--color-danger)]" : "text-sm text-[var(--color-text-subtle)]"}>
+                {invalidBalance
+                  ? "Informe quantidades inteiras e não negativas. O total deve comportar o disponível e as unidades já comprometidas."
+                  : `${editModal.protectedQuantity} unidade(s) entre reserva, empréstimo e quarentena.`}
+              </p>
 
               {/* Image upload */}
               <div>
@@ -484,7 +518,7 @@ export function InventoryManagementTable() {
             </div>
             <div className="mt-6 flex justify-end gap-3">
               <Button type="button" variant="secondary" onClick={() => { setEditModal(null); setImageFile(null); setImagePreview(null); }}>Cancelar</Button>
-              <Button type="button" onClick={handleSaveEdit} disabled={saving}>{saving ? "Salvando..." : "Salvar"}</Button>
+              <Button type="button" onClick={handleSaveEdit} disabled={saving || invalidBalance}>{saving ? "Salvando..." : "Salvar"}</Button>
             </div>
           </div>
         </div>

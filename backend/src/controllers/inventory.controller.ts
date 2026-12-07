@@ -57,10 +57,17 @@ export async function listItems(
       whereClause.isActive = true;
     }
 
+    const canManageStock = req.user?.userPermissions.manipular_estoque === true;
     const total = await prisma.inventoryItem.count({ where: whereClause });
     const items = await prisma.inventoryItem.findMany({
       where: whereClause,
-      include: { category: true },
+      include: {
+        category: true,
+        loanItems: canManageStock ? {
+          where: { loan: { status: { in: ['pending', 'in_review'] } } },
+          select: { quantity: true },
+        } : false,
+      },
       skip: (page - 1) * limit,
       take: limit,
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
@@ -74,7 +81,11 @@ export async function listItems(
       quantity: item.quantity,
       availableQuantity: item.availableQuantity,
       loanedQuantity: item.loanedQuantity,
-      ...(req.user?.userPermissions.manipular_estoque === true && { quarantinedQuantity: item.quarantinedQuantity }),
+      ...(canManageStock && {
+        quarantinedQuantity: item.quarantinedQuantity,
+        reservedQuantity: item.loanItems.reduce((total, line) => total + line.quantity, 0),
+        updatedAt: item.updatedAt,
+      }),
       image: item.image || '',
       category: item.category?.name || '',
       description: item.description,
@@ -186,31 +197,53 @@ export async function updateItem(
 ): Promise<void> {
   try {
     const id = getParam(req.params.id);
-    const data = updateInventorySchema.parse(req.body);
-
-    const itemExists = await prisma.inventoryItem.findUnique({ where: { id } });
-    if (!itemExists) {
-      throw new AppError('Item não encontrado', 404);
-    }
-
-    // Convert null to undefined for Prisma compatibility
-    const updateData: any = { ...data };
-    if (updateData.categoryId === null) {
-      updateData.categoryId = undefined;
-    }
-    if (updateData.image === null) {
-      updateData.image = undefined;
-    }
-
-    const updatedItem = await prisma.inventoryItem.update({
+    const { expectedUpdatedAt, loanedQuantity, categoryId, image, ...data } =
+      updateInventorySchema.parse(req.body);
+    const update = {
       where: { id },
-      data: updateData,
+      data: { ...data, categoryId: categoryId ?? undefined, image: image ?? undefined },
       include: { category: true },
-    });
+    };
+
+    const changesStock = data.quantity !== undefined || data.availableQuantity !== undefined ||
+      loanedQuantity !== undefined;
+
+    const updatedItem = changesStock ? await prisma.$transaction(async tx => {
+      // As movimentações de empréstimo e quarentena também escrevem nesta linha.
+      const rows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM inventory_items WHERE id = ${id} FOR UPDATE
+      `;
+      if (!rows.length) throw new AppError('Item não encontrado', 404);
+
+      const current = await tx.inventoryItem.findUniqueOrThrow({ where: { id } });
+      if (expectedUpdatedAt && current.updatedAt.toISOString() !== expectedUpdatedAt) {
+        throw new AppError('O estoque mudou. Feche a edição e abra o item novamente.', 409);
+      }
+      if (loanedQuantity !== undefined && loanedQuantity !== current.loanedQuantity) {
+        throw new AppError('A quantidade emprestada é atualizada pelos empréstimos e devoluções.', 409);
+      }
+
+      const reservations = await tx.loanItem.aggregate({
+        where: { inventoryItemId: id, loan: { status: { in: ['pending', 'in_review'] } } },
+        _sum: { quantity: true },
+      });
+      const reserved = reservations._sum.quantity ?? 0;
+      const total = data.quantity ?? current.quantity;
+      const available = data.availableQuantity ?? current.availableQuantity;
+      const committed = reserved + current.loanedQuantity + current.quarantinedQuantity;
+
+      if (available + committed > total) {
+        throw new AppError('O total deve comportar as unidades disponíveis, reservadas, emprestadas e em quarentena.', 409);
+      }
+
+      return tx.inventoryItem.update(update);
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }) : await prisma.inventoryItem.update(update);
 
     sendSuccess(res, updatedItem, 'Item atualizado com sucesso');
   } catch (err) {
-    if (isQuarantineBalanceConflict(err)) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+      next(new AppError('Item não encontrado', 404));
+    } else if (isQuarantineBalanceConflict(err)) {
       next(new AppError('O saldo informado não comporta as unidades em quarentena.', 409));
     } else if (isDuplicateItemName(err)) {
       next(new AppError('Já existe um item com esse nome.', 409));

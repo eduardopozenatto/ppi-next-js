@@ -17,9 +17,10 @@ export const updateInventorySchema = z.object({
   name: z.string().trim().min(2).optional(),
   description: z.string().optional(),
   isActive: z.boolean().optional(),
-  quantity: z.number().int().min(0).optional(),
-  availableQuantity: z.number().int().min(0).optional(),
-  loanedQuantity: z.number().int().min(0).optional(),
+  quantity: z.number().int().min(0).max(2_147_483_647).optional(),
+  availableQuantity: z.number().int().min(0).max(2_147_483_647).optional(),
+  loanedQuantity: z.number().int().min(0).max(2_147_483_647).optional(),
+  expectedUpdatedAt: z.iso.datetime().optional(),
   categoryId: z.string().optional().nullable(),
   image: z.string().optional().nullable(),
 });
