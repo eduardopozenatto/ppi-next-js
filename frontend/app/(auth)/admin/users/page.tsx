@@ -383,7 +383,7 @@ function AdminUsersContent() {
             <p className="font-semibold">{deleteModal.name}</p>
             <p className="text-[var(--color-text-subtle)]">{deleteModal.email}</p>
           </div>
-          <p className="text-sm text-[var(--color-text-subtle)]">Os dados associados, incluindo notificações e permissões, serão removidos.</p>
+          <p className="text-sm text-[var(--color-text-subtle)]">Somente contas sem histórico de empréstimos podem ser excluídas. Para retirar o acesso e preservar o histórico, desative a conta em Editar usuário.</p>
           <p className="mt-2 text-sm font-semibold text-[var(--color-danger)]">
             Esta ação NÃO pode ser desfeita.
           </p>

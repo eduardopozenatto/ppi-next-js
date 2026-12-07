@@ -273,65 +273,8 @@ export const deleteUser = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Você não pode excluir sua própria conta' });
     }
 
-    // Deletar em transação para garantir atomicidade
-    await prisma.$transaction(async (tx) => {
-      // 1. Restabelecer estoque de empréstimos pendentes ou ativos do usuário
-      const activeOrPendingLoans = await tx.loan.findMany({
-        where: {
-          borrowerId: id,
-          status: { in: ['pending', 'in_review', 'active', 'overdue'] },
-        },
-        include: { items: true },
-      });
-
-      for (const loan of activeOrPendingLoans) {
-        if (loan.status === 'pending' || loan.status === 'in_review') {
-          for (const item of loan.items) {
-            await tx.inventoryItem.update({
-              where: { id: item.inventoryItemId },
-              data: { availableQuantity: { increment: item.quantity } },
-            });
-          }
-        } else if (loan.status === 'active' || loan.status === 'overdue') {
-          for (const item of loan.items) {
-            await tx.inventoryItem.update({
-              where: { id: item.inventoryItemId },
-              data: {
-                availableQuantity: { increment: item.quantity },
-                loanedQuantity: { decrement: item.quantity },
-              },
-            });
-          }
-        }
-      }
-
-      // 2. Buscar IDs de todos os empréstimos do usuário
-      const allLoans = await tx.loan.findMany({
-        where: {
-          borrowerId: id,
-        },
-        select: { id: true },
-      });
-
-      const loanIds = allLoans.map((l) => l.id);
-
-      // 3. Deletar LoanItems desses empréstimos (deleteMany não faz cascade)
-      if (loanIds.length > 0) {
-        await tx.loanItem.deleteMany({
-          where: { loanId: { in: loanIds } },
-        });
-
-        // 4. Deletar os empréstimos
-        await tx.loan.deleteMany({
-          where: { id: { in: loanIds } },
-        });
-      }
-
-      // 4. Hard delete do usuário — cascata em notifications, permissionOverrides, passwordResetCodes
-      await tx.user.delete({
-        where: { id },
-      });
-    });
+    // A FK de empréstimos impede a exclusão mesmo se um vínculo for criado simultaneamente.
+    await prisma.user.delete({ where: { id } });
 
     notifySessionChanged(id);
     return res.json({ success: true, message: 'Usuário excluído permanentemente' });
@@ -340,7 +283,7 @@ export const deleteUser = async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
     }
     if (error.code === 'P2003') {
-      return res.status(400).json({ success: false, message: 'Não é possível excluir: existem registros vinculados ao usuário. Verifique empréstimos e tente novamente.' });
+      return res.status(409).json({ success: false, message: 'Esta conta tem registros vinculados e não pode ser excluída. Desative a conta em Editar usuário para preservar o histórico.' });
     }
     console.error('[deleteUser]', error);
     return res.status(500).json({ success: false, message: 'Erro interno ao excluir usuário', errors: [String(error)] });
