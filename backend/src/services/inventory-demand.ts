@@ -12,7 +12,16 @@ interface DemandRow {
   requestCount: number;
 }
 
-export function rankInventoryDemand(period: ReturnType<typeof reportLoanPeriod>, categoryId?: string) {
+export const lowStockWhere = {
+  isActive: true, availableQuantity: { in: [0, 1] },
+} satisfies Prisma.InventoryItemWhereInput;
+
+export function rankInventoryDemand(
+  period: ReturnType<typeof reportLoanPeriod>,
+  categoryId?: string,
+  db: Prisma.TransactionClient = prisma,
+  order: 'quantity' | 'requests' = 'quantity',
+) {
   const dates = period.where.createdAt;
   const byDate = dates ? Prisma.sql`
     AND l."createdAt" >= (${dates.gte.toISOString()}::timestamptz AT TIME ZONE 'UTC')
@@ -20,7 +29,11 @@ export function rankInventoryDemand(period: ReturnType<typeof reportLoanPeriod>,
   ` : Prisma.empty;
   const byCategory = categoryId ? Prisma.sql`AND i."categoryId" = ${categoryId}` : Prisma.empty;
 
-  return prisma.$queryRaw<DemandRow[]>(Prisma.sql`
+  const rankedBy = order === 'requests'
+    ? Prisma.sql`"requestCount" DESC, "borrowedQuantity" DESC`
+    : Prisma.sql`"borrowedQuantity" DESC, "requestCount" DESC`;
+
+  return db.$queryRaw<DemandRow[]>(Prisma.sql`
     SELECT i.id AS "itemId", i.name AS "itemName", c.name AS "categoryName",
       i."isActive", i."availableQuantity",
       sum(li.quantity)::double precision AS "borrowedQuantity",
@@ -33,7 +46,7 @@ export function rankInventoryDemand(period: ReturnType<typeof reportLoanPeriod>,
       ${byDate}
       ${byCategory}
     GROUP BY i.id, c.name
-    ORDER BY "borrowedQuantity" DESC, "requestCount" DESC, i.name ASC, i.id ASC
+    ORDER BY ${rankedBy}, i.name ASC, i.id ASC
     LIMIT 5
   `);
 }
@@ -42,7 +55,7 @@ export async function inventoryDemand(period: ReturnType<typeof reportLoanPeriod
   const [ranking, items] = await prisma.$transaction([
     rankInventoryDemand(period, categoryId),
     prisma.inventoryItem.findMany({
-      where: { isActive: true, availableQuantity: { in: [0, 1] } },
+      where: lowStockWhere,
       select: {
         id: true, name: true, availableQuantity: true,
         category: { select: { name: true } },

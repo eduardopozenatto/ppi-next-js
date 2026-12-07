@@ -4,7 +4,7 @@ import { useLoanUpdate } from "@/contexts/LiveUpdatesContext";
 import { Input } from "@/components/Input/Input";
 import { loanPopupsEnabled } from "@/lib/loan-popups";
 import { AdminGate } from "@/components/layout/AdminGate";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ReturnDateInput } from "@/components/loans/ReturnDateInput";
 import { LoanReturnDetails } from "@/components/loans/LoanReturnDetails";
 import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
@@ -14,6 +14,7 @@ import { Button } from "@/components/Button/Button";
 import { approvalDateError, displayReturnDay, parseReturnDay, requestedReturnDay } from "@/lib/validations/loan";
 import { formatDate } from "@/lib/utils";
 import { api, ApiRequestError } from "@/lib/api/client";
+import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/components/shared/Toast";
 import { BorrowerLoanHistory } from "./BorrowerLoanHistory";
@@ -23,12 +24,13 @@ import type { ApiResponse, PaginatedResponse } from "@/types/api";
 import type { Loan, LoanReturnCondition } from "@/types/loan";
 
 export default function ApprovalsPage() {
-  return <AdminGate><ApprovalsQueue /></AdminGate>;
+  return <AdminGate><Suspense><ApprovalsQueue /></Suspense></AdminGate>;
 }
 
 function ApprovalsQueue() {
   const { user: currentUser, refreshUser } = useAuth();
-  const [view, setView] = useState<"queue" | "returns">("queue");
+  const params = useSearchParams();
+  const [view, setView] = useState<"queue" | "returns">(params.get("view") === "returns" ? "returns" : "queue");
   const [schedule, setSchedule] = useState<ReturnSchedulePosition>({ group: "today", page: 1 });
   const returnsView = useRef<HTMLButtonElement>(null);
   const [loans, setLoans] = useState<Loan[]>([]);
@@ -92,7 +94,7 @@ function ApprovalsQueue() {
   const [term, setTerm] = useState("");
   const [search, setSearch] = useState("");
   const [borrower, setBorrower] = useState<Pick<Loan, "borrowerId" | "borrowerName" | "borrowerEmail"> | null>(null);
-  const [statusFilter, setStatusFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState(params.get("status") === "awaiting_decision" ? "awaiting_decision" : "");
   const [total, setTotal] = useState(0);
   const [loadError, setLoadError] = useState(false);
   const hasFilters = Boolean(search || borrower || statusFilter);
@@ -338,6 +340,7 @@ function ApprovalsQueue() {
                 refreshQueue();
               }} className="min-h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
                 <option value="">Todas</option>
+                <option value="awaiting_decision">Aguardando decisão</option>
                 <option value="pending">Pendente</option>
                 <option value="in_review">Em análise</option>
                 <option value="in_progress">Ativos e atrasados</option>
