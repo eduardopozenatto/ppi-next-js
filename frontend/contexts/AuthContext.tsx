@@ -28,7 +28,7 @@ interface AuthContextValue {
   ) => Promise<string | null>;
   logout: () => Promise<void>;
   /** Re-fetcha o perfil do backend para atualizar dados em memória */
-  refreshUser: () => Promise<void>;
+  refreshUser: () => Promise<LabSessionUser | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -41,13 +41,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const canRefreshSession = useRef(true);
 
   const refreshUser = useCallback(async () => {
-    if (changingSession.current || !canRefreshSession.current) return;
+    if (changingSession.current || !canRefreshSession.current) return null;
     const version = ++requestVersion.current;
     try {
       const { data } = await api.get<ApiResponse<LabSessionUser>>("/auth/me", { cache: "no-store" });
       if (version === requestVersion.current) {
         setCurrentUser(previous => JSON.stringify(previous) === JSON.stringify(data) ? previous : data);
         setStatus("authenticated");
+        return data;
       }
     } catch (error) {
       if (version === requestVersion.current) {
@@ -60,6 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
     }
+    return null;
   }, []);
 
   useEffect(() => {
