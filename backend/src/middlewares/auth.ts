@@ -108,18 +108,15 @@ export async function requireAuth(
  * Factory para retornar um middleware que verifica se o usuário possui a permissão x.
  * Requer o "requireAuth" antes.
  */
-export function requirePermission(permissionKey: string) {
+export function requirePermission(...permissionKeys: string[]) {
   return (req: Request, _res: Response, next: NextFunction) => {
     if (!req.user) {
       return next(new AppError('Usuário não autenticado', 401));
     }
 
-    if (req.user.userPermissions[permissionKey] !== true) {
-      // Diferencie administradores totais - "gerenciar_roles" é a permissão máxima, se quiser liberar
-      // Aqui seguiremos um checador restrito no booleano.
-      return next(
-        new AppError(`Acesso negado. Requer permissão: ${permissionKey}`, 403)
-      );
+    const grants = req.user.userPermissions;
+    if (!permissionKeys.some(key => grants[key] === true)) {
+      return next(new AppError(`Acesso negado. Requer permissão: ${permissionKeys.join(' ou ')}`, 403));
     }
 
     next();

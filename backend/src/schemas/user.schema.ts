@@ -22,6 +22,10 @@ export const updateUserSchema = z.object({
   isActive: z.boolean().optional(),
 });
 
+export const updateUserTagSchema = z.strictObject({
+  tagId: z.string().trim().min(1).max(128).nullable(),
+});
+
 // Para o override de permissões
 export const updatePermissionOverrideSchema = z.object({
   customOverrides: tagPermissionsSchema.partial(),

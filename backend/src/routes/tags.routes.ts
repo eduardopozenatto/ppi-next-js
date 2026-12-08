@@ -13,8 +13,8 @@ const router: RouterType = Router();
 
 router.use(requireAuth);
 // O gerenciamento de tags normalmente requer admin, mas a tag controla roles e permissions
-// Vamos exigir 'gerenciar_roles' para mexer com elas.
-router.use(requirePermission('gerenciar_roles'));
+// Vamos exigir 'gerenciar_acessos' para mexer com elas.
+router.use(requirePermission('gerenciar_acessos'));
 
 router.get('/', getTags);
 router.get('/:id', getTagById);

@@ -40,7 +40,8 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
     } });
     return prisma.user.create({ data: { name: label, email: prefix + label + '@example.test', password: 'fixture', tagId: tag.id } });
   }
-  const operator = await account('Operador', { aprovar_emprestimos: true, pedir_emprestimos: true });
+  const operator = await account('Calendário', { gerenciar_calendario: true });
+  const approver = await account('Aprovações', { aprovar_emprestimos: true, gerenciar_calendario: false, pedir_emprestimos: true });
   const student = await account('Aluno', { pedir_emprestimos: true });
   const category = await prisma.category.create({ data: { name: prefix } });
   const item = await prisma.inventoryItem.create({ data: {
@@ -73,6 +74,11 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   const week = events + '?from=2027-01-04&to=2027-01-10';
   const holiday = { date: '2027-01-06', type: 'holiday', title: 'Feriado no campus', observation: 'Anotação reservada' };
   assert.equal((await request(student, path)).status, 403);
+  assert.equal((await request(approver, path)).status, 403);
+  assert.equal((await request(approver, path, 'PUT', rules)).status, 403);
+  assert.equal((await request(operator, '/loans/queue')).status, 403);
+  assert.equal((await request(operator, '/loans/queue/returns')).status, 403);
+  assert.equal((await request(approver, '/loans/queue')).status, 200);
   assert.equal((await request(student, path, 'PUT', rules)).status, 403);
   assert.equal((await request(operator, path, 'PUT', { ...rules, closing: 480 })).status, 400);
   assert.equal((await request(operator, path, 'PUT', { ...rules, blockedDates: ['2027-02-30'] })).status, 400);
@@ -102,6 +108,7 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   const bulk = events + '/bulk';
   const recess = { type: 'closure', title: 'Recesso', dates: ['2027-01-30', '2027-01-31', '2027-02-01', '2027-02-01'] };
   assert.equal((await request(student, bulk, 'POST', recess)).status, 403);
+  assert.equal((await request(approver, bulk, 'POST', recess)).status, 403);
   assert.equal((await request(operator, bulk, 'POST', { ...recess, dates: ['2027-02-30'] })).status, 400);
   assert.equal((await request(operator, bulk, 'POST', { ...recess, dates: [holiday.date, '2027-01-28'] })).status, 409);
   assert.equal(await prisma.loanRequestCalendarEvent.count({ where: { date: '2027-01-28' } }), 0);
@@ -192,9 +199,10 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   assert.equal(await stock(), 2);
 
   t.mock.timers.setTime(Date.parse('2027-01-06T11:00:00Z'));
-  assert.equal((await request(operator, '/loans', 'POST', { ...loanBody, borrowerEmail: student.email })).status, 409);
-  assert.equal((await request(operator, '/loans/' + loan.id + '/status', 'PUT', { status: 'active' })).status, 200);
-  assert.equal((await request(operator, '/loans/' + loan.id + '/status', 'PUT', { status: 'returned', returnCondition: 'normal' })).status, 200);
+  assert.equal((await request(approver, '/loans', 'POST', { ...loanBody, borrowerEmail: student.email })).status, 409);
+  assert.equal((await request(operator, '/loans/' + loan.id + '/status', 'PUT', { status: 'active' })).status, 403);
+  assert.equal((await request(approver, '/loans/' + loan.id + '/status', 'PUT', { status: 'active' })).status, 200);
+  assert.equal((await request(approver, '/loans/' + loan.id + '/status', 'PUT', { status: 'returned', returnCondition: 'normal' })).status, 200);
   assert.equal(await stock(), 3);
 
   const cleared = await request(operator, events + '/' + holidayEvent.id, 'DELETE', { revision: holidayEvent.revision });

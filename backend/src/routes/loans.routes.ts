@@ -38,7 +38,7 @@ router.get('/calendar', async (req, res) => {
   sendSuccess(res, await listPublishedLoanCalendar(req.query));
 });
 const calendar: RouterType = Router();
-calendar.use(requirePermission('aprovar_emprestimos'));
+calendar.use(requirePermission('gerenciar_calendario'));
 calendar.get('/', async (_req, res) => {
   res.set('Cache-Control', 'no-store');
   sendSuccess(res, await getLoanRequestCalendar());

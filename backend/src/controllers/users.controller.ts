@@ -7,12 +7,18 @@ import { notifySessionChanged } from '../services/loan-notifications';
 import { canAssignAccess, changeAdministrativeAccess, requireAssignableAccess } from '../services/access-administration';
 import { sendPaginated, sendSuccess } from '../utils/response';
 import { getParam } from '../utils/params';
-import { searchUsersSchema, updateUserSchema, updatePermissionOverrideSchema, createUserSchema } from '../schemas/user.schema';
+import { searchUsersSchema, updateUserSchema, updateUserTagSchema, updatePermissionOverrideSchema, createUserSchema } from '../schemas/user.schema';
+import { canonicalGrants, effectivePermissions } from '../utils/permissions';
 import { hashPassword } from '../utils/crypto';
 import { institutionalMatriculas } from '../utils/cpf';
 import { sendNewAccountEmail } from '../utils/email';
 
 const directoryTag = { id: true, name: true, color: true } as const;
+const directoryAccess = {
+  id: true, name: true, email: true, tagId: true,
+  tag: { select: { ...directoryTag, permissions: true } },
+  permissionOverrides: { select: { userId: true, tagId: true, customOverrides: true } },
+} as const;
 
 export const getDirectoryTagOptions = async (req: Request, res: Response) => {
   try {
@@ -22,7 +28,7 @@ export const getDirectoryTagOptions = async (req: Request, res: Response) => {
     });
     const grants = req.user?.userPermissions ?? {};
     sendSuccess(res, tags.map(({ id, name, color, permissions }) => ({
-      id, name, color, assignable: canAssignAccess(grants, permissions),
+      id, name, color, assignable: canAssignAccess(grants, canonicalGrants(permissions, true)),
     })));
   } catch (error) {
     console.error('[getDirectoryTagOptions]', error);
@@ -47,8 +53,8 @@ export const getUsers = async (req: Request, res: Response) => {
       take: limit,
       orderBy: { createdAt: 'desc' },
       include: {
-        tag: req.user?.userPermissions.gerenciar_roles === true ? true : { select: directoryTag },
-        permissionOverrides: req.user?.userPermissions.gerenciar_roles === true,
+        tag: req.user?.userPermissions.gerenciar_acessos === true ? true : { select: directoryTag },
+        permissionOverrides: req.user?.userPermissions.gerenciar_acessos === true,
         sigaaIdentity: { select: { provider: true } },
       },
     });
@@ -70,21 +76,27 @@ export const searchUsers = async (req: Request, res: Response) => {
   if (!parsed.success) return res.status(400).json({ success: false, message: 'Filtros inválidos.' });
 
   const { search, tagId, origin, page } = parsed.data;
+  const canManageUsers = req.user?.userPermissions.gerenciar_usuarios === true;
+  const canManageAccess = req.user?.userPermissions.gerenciar_acessos === true;
   const limit = 10;
   const filters: Prisma.Sql[] = [Prisma.sql`u."deletedAt" IS NULL`];
   if (search) {
     const pattern = '%' + search.replace(/[\\%_]/g, '\\$&') + '%';
-    filters.push(Prisma.sql`(u."name" ILIKE ${pattern} OR u."email" ILIKE ${pattern} OR u."matricula" ILIKE ${pattern})`);
+    const matricula = canManageUsers ? Prisma.sql` OR u."matricula" ILIKE ${pattern}` : Prisma.empty;
+    filters.push(Prisma.sql`(u."name" ILIKE ${pattern} OR u."email" ILIKE ${pattern}${matricula})`);
   }
   if (tagId === null) filters.push(Prisma.sql`u."tagId" IS NULL`);
   else if (tagId !== undefined) filters.push(Prisma.sql`u."tagId" = ${tagId}`);
 
+  if (origin && !canManageAccess) {
+    return res.status(403).json({ success: false, message: 'O filtro por ajustes individuais requer gestão de acessos.' });
+  }
   if (origin) {
     const hasCurrentOverrides = Prisma.sql`EXISTS (
       SELECT 1 FROM "user_permission_overrides" overrides
       WHERE overrides."userId" = u."id" AND overrides."tagId" = u."tagId"
         AND jsonb_typeof(overrides."customOverrides") = 'object'
-        AND overrides."customOverrides" <> '{}'::jsonb
+        AND overrides."customOverrides" - 'gerenciar_permissoes' - 'gerenciar_itens' <> '{}'::jsonb
     )`;
     filters.push(origin === 'custom' ? hasCurrentOverrides : Prisma.sql`NOT ${hasCurrentOverrides}`);
   }
@@ -101,17 +113,35 @@ export const searchUsers = async (req: Request, res: Response) => {
             LIMIT ${limit} OFFSET ${(page - 1) * limit}) AS ids
         FROM matches
       `);
-      const users = await tx.user.findMany({
+      const query = {
         where: { id: { in: match.ids } },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        include: {
-          tag: req.user?.userPermissions.gerenciar_roles === true ? true : { select: directoryTag },
-          permissionOverrides: req.user?.userPermissions.gerenciar_roles === true,
-          sigaaIdentity: { select: { provider: true } },
-        },
-        omit: { password: true },
-      });
-      return { users, total: match.total };
+      } satisfies Prisma.UserFindManyArgs;
+      const users = canManageUsers
+        ? await tx.user.findMany({
+          ...query,
+          include: {
+            tag: canManageAccess ? directoryAccess.tag : { select: directoryTag },
+            permissionOverrides: canManageAccess ? directoryAccess.permissionOverrides : false,
+            sigaaIdentity: { select: { provider: true } },
+          },
+          omit: { password: true },
+        })
+        : await tx.user.findMany({ ...query, select: directoryAccess });
+      return {
+        users: users.map(user => ({
+          ...user,
+          ...('permissionOverrides' in user && {
+            permissionOverrides: user.permissionOverrides
+              .filter(override => override.tagId === user.tagId)
+              .map(override => ({ ...override, customOverrides: canonicalGrants(override.customOverrides) })),
+          }),
+          tag: user.tag && ('permissions' in user.tag
+            ? { ...user.tag, permissions: canonicalGrants(user.tag.permissions, true) }
+            : user.tag),
+        })),
+        total: match.total,
+      };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 
     return sendPaginated(res, users, total, page, limit);
@@ -128,8 +158,8 @@ export const getUserById = async (req: Request, res: Response) => {
     const user = await prisma.user.findUnique({
       where: { id, deletedAt: null },
       include: {
-        tag: req.user?.userPermissions.gerenciar_roles === true ? true : { select: directoryTag },
-        permissionOverrides: req.user?.userPermissions.gerenciar_roles === true,
+        tag: req.user?.userPermissions.gerenciar_acessos === true ? true : { select: directoryTag },
+        permissionOverrides: req.user?.userPermissions.gerenciar_acessos === true,
         sigaaIdentity: { select: { provider: true } },
       },
     });
@@ -195,11 +225,18 @@ export const updateUser = async (req: Request, res: Response) => {
     const { email, phone, ...changes } = validatedData;
     const write = async (tx: Prisma.TransactionClient, permissions: Record<string, boolean>) => {
       if (changes.role || changes.tagId) {
-        const current = await tx.user.findUniqueOrThrow({ where: { id, deletedAt: null }, select: { tagId: true } });
-        const tag = changes.tagId && changes.tagId !== current.tagId && await tx.tag.findUnique({
-          where: { id: changes.tagId }, select: { permissions: true },
+        const current = await tx.user.findUniqueOrThrow({
+          where: { id, deletedAt: null }, select: { tagId: true, permissionOverrides: true },
         });
-        requireAssignableAccess(permissions, tag ? tag.permissions : null, changes.role);
+        const tagId = changes.tagId;
+        const tag = tagId && tagId !== current.tagId
+          ? await tx.tag.findUnique({ where: { id: tagId }, select: { permissions: true } })
+          : null;
+        requireAssignableAccess(permissions, canonicalGrants(tag?.permissions, true), changes.role);
+        if (tagId && tag) {
+          const targetGrants = effectivePermissions({ ...current, tagId, tag });
+          requireAssignableAccess(permissions, targetGrants);
+        }
       }
       if (email) {
         await tx.user.updateMany({
@@ -215,7 +252,7 @@ export const updateUser = async (req: Request, res: Response) => {
       }
       return tx.user.update({
         where: { id, deletedAt: null }, data: changes,
-        include: { tag: permissions.gerenciar_roles === true ? true : { select: directoryTag } },
+        include: { tag: permissions.gerenciar_acessos === true ? true : { select: directoryTag } },
       });
     };
     const changesAccess = changes.tagId !== undefined || changes.isActive !== undefined || changes.role !== undefined;
@@ -242,6 +279,35 @@ export const updateUser = async (req: Request, res: Response) => {
   }
 };
 
+export const updateUserTag = async (req: Request, res: Response) => {
+  const id = getParam(req.params.id);
+  const result = updateUserTagSchema.safeParse(req.body);
+  if (!id || !result.success) {
+    return res.status(400).json({ success: false, message: 'Informe uma tag válida.' });
+  }
+  const { tagId } = result.data;
+  try {
+    await changeAdministrativeAccess(req.user?.id, 'gerenciar_acessos', async tx => {
+      if (tagId && !await tx.tag.findUnique({ where: { id: tagId }, select: { id: true } })) {
+        throw new AppError('Tag não encontrada.', 404);
+      }
+      await tx.user.update({ where: { id, deletedAt: null }, data: { tagId }, select: { id: true } });
+    });
+    notifySessionChanged(id);
+    return res.status(204).end();
+  } catch (error) {
+    if (error instanceof AppError) return res.status(error.statusCode).json({ success: false, message: error.message });
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      return res.status(404).json({ success: false, message: 'Usuário não encontrado.' });
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+      return res.status(404).json({ success: false, message: 'Tag não encontrada.' });
+    }
+    console.error('[updateUserTag]', error);
+    return res.status(500).json({ success: false, message: 'Não foi possível alterar a tag.' });
+  }
+};
+
 export const createUser = async (req: Request, res: Response) => {
   const parsed = createUserSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -256,10 +322,9 @@ export const createUser = async (req: Request, res: Response) => {
   const cpfConflict = 'Este CPF já está vinculado ou pertence a um cadastro legado. Revise a conta existente.';
 
   try {
-    const tag = await prisma.tag.findUnique({ where: { id: input.tagId }, select: { permissions: true } });
-    if (!tag) throw new AppError('Selecione uma tag válida.', 400, { tagId: ['Selecione uma tag válida.'] });
-
-    requireAssignableAccess(req.user?.userPermissions ?? {}, tag.permissions, input.role);
+    const requestedTag = await prisma.tag.findUnique({ where: { id: input.tagId }, select: { permissions: true } });
+    if (!requestedTag) throw new AppError('Selecione uma tag válida.', 400, { tagId: ['Selecione uma tag válida.'] });
+    requireAssignableAccess(req.user?.userPermissions ?? {}, canonicalGrants(requestedTag.permissions, true), input.role);
 
     if (cpf) {
       const [identity, legacy] = await Promise.all([
@@ -276,15 +341,21 @@ export const createUser = async (req: Request, res: Response) => {
     })) throw new AppError('Matrícula já está em uso por outro usuário.', 409);
 
     const tempPassword = provider ? undefined : randomInt(100000, 1000000).toString();
-    const user = await prisma.user.create({
-      data: {
-        name: input.name, email, matricula, tagId: input.tagId, role: input.role ?? 'user',
-        isActive: input.isActive ?? true, password: await hashPassword(tempPassword ?? randomUUID()),
-        mustChangePassword: !provider, mustCompleteProfile: Boolean(provider),
-        ...(cpf && provider && { sigaaIdentity: { create: { cpf, provider } } }),
-      },
-      omit: { password: true },
-      include: { tag: req.user?.userPermissions.gerenciar_roles === true ? true : { select: directoryTag } },
+    const password = await hashPassword(tempPassword ?? randomUUID());
+    const user = await changeAdministrativeAccess(req.user?.id, 'gerenciar_usuarios', async (tx, permissions) => {
+      const tag = await tx.tag.findUnique({ where: { id: input.tagId }, select: { permissions: true } });
+      if (!tag) throw new AppError('Selecione uma tag válida.', 400, { tagId: ['Selecione uma tag válida.'] });
+      requireAssignableAccess(permissions, canonicalGrants(tag.permissions, true), input.role);
+      return tx.user.create({
+        data: {
+          name: input.name, email, matricula, tagId: input.tagId, role: input.role ?? 'user',
+          isActive: input.isActive ?? true, password,
+          mustChangePassword: !provider, mustCompleteProfile: Boolean(provider),
+          ...(cpf && provider && { sigaaIdentity: { create: { cpf, provider } } }),
+        },
+        omit: { password: true },
+        include: { tag: permissions.gerenciar_acessos === true ? true : { select: directoryTag } },
+      });
     });
 
     if (tempPassword) {
@@ -390,15 +461,14 @@ export const updateUserPermissionOverride = async (req: Request, res: Response) 
 
     const validatedData = updatePermissionOverrideSchema.parse(req.body);
 
-    const override = await changeAdministrativeAccess(req.user?.id, 'gerenciar_usuarios', async (tx, permissions) => {
+    const customOverrides = canonicalGrants(validatedData.customOverrides);
+    const override = await changeAdministrativeAccess(req.user?.id, 'gerenciar_acessos', async tx => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
       await tx.user.findUniqueOrThrow({ where: { id: userId, deletedAt: null }, select: { id: true } });
-      if (permissions.gerenciar_roles !== true) throw new AppError('Você não tem acesso à gestão de permissões.', 403);
-      requireAssignableAccess(permissions, validatedData.customOverrides);
       return tx.userPermissionOverride.upsert({
         where: { userId_tagId: { userId, tagId } },
-        update: { customOverrides: validatedData.customOverrides },
-        create: { userId, tagId, customOverrides: validatedData.customOverrides },
+        update: { customOverrides },
+        create: { userId, tagId, customOverrides },
       });
     });
 

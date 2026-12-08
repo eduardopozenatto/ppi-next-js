@@ -17,11 +17,10 @@ const ALUNO_PERMISSIONS = {
   manipular_estoque: false,
   gerar_relatorios: false,
   aprovar_emprestimos: false,
-  gerenciar_itens: false,
+  gerenciar_calendario: false,
   gerenciar_usuarios: false,
-  gerenciar_roles: false,
+  gerenciar_acessos: false,
   gerenciar_categorias: false,
-  gerenciar_permissoes: false,
 };
 
 const ESTAGIARIO_PERMISSIONS = {
@@ -31,11 +30,10 @@ const ESTAGIARIO_PERMISSIONS = {
   manipular_estoque: true,
   gerar_relatorios: true,
   aprovar_emprestimos: true,
-  gerenciar_itens: false,
+  gerenciar_calendario: true,
   gerenciar_usuarios: false,
-  gerenciar_roles: false,
+  gerenciar_acessos: false,
   gerenciar_categorias: false,
-  gerenciar_permissoes: false,
 };
 
 const LABORATORISTA_PERMISSIONS = {
@@ -45,11 +43,10 @@ const LABORATORISTA_PERMISSIONS = {
   manipular_estoque: true,
   gerar_relatorios: true,
   aprovar_emprestimos: true,
-  gerenciar_itens: true,
+  gerenciar_calendario: true,
   gerenciar_usuarios: true,
-  gerenciar_roles: true,
+  gerenciar_acessos: true,
   gerenciar_categorias: true,
-  gerenciar_permissoes: true,
 };
 
 async function seedTags(prisma: Pick<PrismaClient, 'tag'>) {

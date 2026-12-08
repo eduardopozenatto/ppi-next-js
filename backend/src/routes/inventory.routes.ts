@@ -45,8 +45,6 @@ router.get('/management', requireAuth, requirePermission('manipular_estoque'), l
 router.get('/:id', getItemById);
 
 router.use(requireAuth);
-// A permissão "manipular_estoque" é do estagiario. A "gerenciar_itens" é do lab. 
-// Vamos exigir "manipular_estoque" pois é o degrau menor para inventário ou "gerenciar_itens" no Auth middleware
 router.post('/', requirePermission('manipular_estoque'), createItem);
 router.put('/:id', requirePermission('manipular_estoque'), updateItem);
 router.delete('/:id', requirePermission('manipular_estoque'), deleteItem);
