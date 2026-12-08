@@ -16,6 +16,7 @@ export interface LabSessionUser {
   phone?: string | null;
   emailVerified?: boolean;
   phoneVerified?: boolean;
+  phoneVerificationAvailable?: boolean;
   matricula?: string;
   avatarUrl?: string | null;
   tag: LabUserTag;
