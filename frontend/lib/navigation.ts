@@ -92,7 +92,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
   {
     id: "manageCalendar",
     href: "/admin/calendar",
-    label: "Calendário de empréstimos",
+    label: "Cronograma",
     iconSrc: "/buttonIcons/calendar.svg",
     permission: "gerenciar_calendario",
     section: "admin",

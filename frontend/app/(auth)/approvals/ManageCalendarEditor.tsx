@@ -9,7 +9,7 @@ export function ManageCalendarEditor() {
 
   return (
     <div data-wide-calendar="">
-      <PageHeader title="Calendário de empréstimos" className="mb-3 pb-2 sm:mb-3" />
+      <PageHeader title="Cronograma" className="mb-3 pb-2 sm:mb-3" />
       <LoanRequestCalendar onAccessDenied={refreshUser} />
     </div>
   );

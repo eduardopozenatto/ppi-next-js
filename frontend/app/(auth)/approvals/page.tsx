@@ -344,7 +344,7 @@ function ApprovalsQueue() {
         </button>
         {currentUser?.userPermissions.gerenciar_calendario && (
           <Link href="/admin/calendar" className="inline-flex min-h-11 items-center px-4 py-2 text-sm font-semibold text-[var(--color-text-subtle)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
-            Calendário
+            Cronograma
           </Link>
         )}
       </div>
