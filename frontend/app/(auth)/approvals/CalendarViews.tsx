@@ -2,7 +2,7 @@ import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from "react";
 import { Button } from "@/components/Button/Button";
 import { cn } from "@/lib/utils";
 import {
-  dayNames, effectiveWindowsForDay, eventTypes, formatCalendarDate, formatMonthName, hourLabel, periodDates, shiftDay, windowsLabel,
+  dayNames, effectiveWindowsForDay, eventTypes, formatCalendarDate, formatMonthName, hourLabel, periodDates, shiftDay, validCalendarDate, windowsLabel,
   type CalendarDay, type CalendarEvent,
 } from "@/lib/calendar/dates";
 
@@ -17,14 +17,14 @@ const hourHeight = 34;
 const hours = Array.from({ length: 24 }, (_, hour) => hour * 60);
 
 function onDateKey(event: KeyboardEvent<HTMLElement>) {
-  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-calendar-date]");
+  const button = (event.target as HTMLElement).closest<HTMLElement>("[data-calendar-date]");
   if (!button) return;
   const offsets: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
   const offset = offsets[event.key];
   if (!offset || !button.dataset.calendarDate) return;
   event.preventDefault();
   const nextDate = shiftDay(button.dataset.calendarDate, offset);
-  const next = event.currentTarget.querySelector<HTMLButtonElement>(`[data-calendar-date="${nextDate}"]`);
+  const next = event.currentTarget.querySelector<HTMLElement>(`[data-calendar-date="${nextDate}"]`);
   if (!next) return;
   button.tabIndex = -1;
   next.tabIndex = 0;
@@ -107,10 +107,11 @@ export function CalendarDaySummary({ day, events, onDate, onEvent }: {
   );
 }
 
-export function CalendarMonth({ days, events, selected, today, onDate, onEvent, onSummary }: SelectionProps & {
+export function CalendarMonth({ days, events, selected, today, onDate, onEvent, onSummary, batch }: SelectionProps & {
   days: CalendarDay[];
   events: Map<string, CalendarEvent[]>;
   onSummary: (date: string) => void;
+  batch?: { dates: ReadonlySet<string>; onToggle: (date: string, range: boolean, isolated: boolean) => void };
 }) {
   return (
     <div className="flex min-h-[24rem] flex-1 flex-col overflow-hidden rounded-lg border border-[var(--color-border)]">
@@ -121,25 +122,54 @@ export function CalendarMonth({ days, events, selected, today, onDate, onEvent, 
         {days.map(({ date }, index) => {
           const entries = events.get(date) ?? [];
           const inactive = !date.startsWith(selected.slice(0, 7));
+          const checked = batch?.dates.has(date) ?? false;
           return (
             <div key={date} className={cn(
               "relative min-h-11 min-w-0 border-[var(--color-border)] p-0.5 sm:min-h-23 sm:p-1",
               index % 7 !== 6 && "border-r", index < days.length - 7 && "border-b",
-              inactive && "bg-[var(--color-bg-subtle)]/55",
+              checked ? "bg-[var(--color-primary)]/15" : inactive && "bg-[var(--color-bg-subtle)]/55",
             )}>
-              <DateButton
-                date={date} selected={selected} today={today} focusDate={selected} inactive={inactive} fillCell
-                hasEvents={entries.length > 0} onClick={e => onDate(date, e.currentTarget)}
-                className="h-10 w-full sm:h-7 sm:w-8"
-              />
-              <div className="pointer-events-none relative z-10 mt-1 hidden space-y-0.5 sm:block [&>button]:pointer-events-auto">
-                {entries.slice(0, 2).map(event => <EventButton key={event.id} event={event} onEvent={onEvent} compact />)}
-                {entries.length > 2 && (
-                  <button type="button" onClick={() => onSummary(date)} className={cn("w-full truncate rounded px-1 text-left text-xs text-[var(--color-text-subtle)] hover:underline", gridFocus)}>
-                    +{entries.length - 2} <span className="sr-only">eventos em {formatCalendarDate(date)}</span>
-                  </button>
-                )}
-              </div>
+              {batch ? (
+                <label className={cn(
+                  "absolute inset-0.5 flex cursor-pointer select-none flex-col items-center justify-center gap-0.5 rounded-md text-xs hover:bg-[var(--color-bg-subtle)] focus-within:ring-2 focus-within:ring-inset focus-within:ring-[var(--color-primary)] sm:flex-row sm:items-start sm:justify-start sm:gap-1.5 sm:px-1 sm:pt-2.5",
+                  inactive && !checked && "text-[var(--color-text-subtle)]",
+                  date === today && "font-bold",
+                )} onClick={event => {
+                  if (event.target instanceof HTMLInputElement || (!event.shiftKey && !event.ctrlKey && !event.metaKey)) return;
+                  if (!validCalendarDate(date)) return;
+                  event.preventDefault();
+                  batch.onToggle(date, event.shiftKey, event.ctrlKey || event.metaKey);
+                }}>
+                  <input
+                    type="checkbox" data-calendar-date={date} tabIndex={date === selected ? 0 : -1}
+                    aria-label={formatCalendarDate(date) + (entries.length ? ", com eventos" : "")}
+                    aria-current={date === today ? "date" : undefined}
+                    checked={checked} disabled={!validCalendarDate(date)} className="size-3.5 shrink-0 accent-[var(--color-primary)]"
+                    onChange={event => {
+                      const click = event.nativeEvent;
+                      batch.onToggle(date, click instanceof MouseEvent && click.shiftKey,
+                        click instanceof MouseEvent && (click.ctrlKey || click.metaKey));
+                    }}
+                  />
+                  <span aria-hidden className="tabular-nums">{Number(date.slice(-2))}</span>
+                </label>
+              ) : (
+                <>
+                  <DateButton
+                    date={date} selected={selected} today={today} focusDate={selected} inactive={inactive} fillCell
+                    hasEvents={entries.length > 0} onClick={e => onDate(date, e.currentTarget)}
+                    className="h-10 w-full sm:h-7 sm:w-8"
+                  />
+                  <div className="pointer-events-none relative z-10 mt-1 hidden space-y-0.5 sm:block [&>button]:pointer-events-auto">
+                    {entries.slice(0, 2).map(event => <EventButton key={event.id} event={event} onEvent={onEvent} compact />)}
+                    {entries.length > 2 && (
+                      <button type="button" onClick={() => onSummary(date)} className={cn("w-full truncate rounded px-1 text-left text-xs text-[var(--color-text-subtle)] hover:underline", gridFocus)}>
+                        +{entries.length - 2} <span className="sr-only">eventos em {formatCalendarDate(date)}</span>
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           );
         })}

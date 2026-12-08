@@ -4,7 +4,7 @@ import { Input } from "@/components/Input/Input";
 import { api, ApiRequestError } from "@/lib/api/client";
 import type { ApiResponse } from "@/types/api";
 import {
-  dayNames, eventTypes, formatCalendarDate, hourLabel, minutesFromTime, shiftDay, validCalendarDate, weekday, weeklyWindowsForDay, windowsLabel,
+  addCalendarRange, dayNames, eventTypes, formatCalendarDate, hourLabel, minutesFromTime, validCalendarDate, weekday, weeklyWindowsForDay, windowsLabel,
   type CalendarEvent, type CalendarEventType, type CalendarPeriod, type CalendarWindow, type WeeklyRule,
 } from "@/lib/calendar/dates";
 
@@ -433,9 +433,10 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
   );
 }
 
-export function CalendarBulkEditor({ date, weekly, onClose, onDenied, onSaved }: Pick<EditorActions, "onClose" | "onDenied"> & {
+export function CalendarBulkEditor({ date, weekly, initialDates, onClose, onDenied, onSaved }: Pick<EditorActions, "onClose" | "onDenied"> & {
   date: string;
   weekly: WeeklyRule;
+  initialDates?: string[];
   onSaved: (count: number, first: string) => void;
 }) {
   const [from, setFrom] = useState(date);
@@ -450,11 +451,8 @@ export function CalendarBulkEditor({ date, weekly, onClose, onDenied, onSaved }:
   const [error, setError] = useState("");
   const [conflictDates, setConflictDates] = useState<string[]>([]);
 
-  const validRange = validCalendarDate(from) && validCalendarDate(to) && from <= to && to <= shiftDay(from, 365);
-  const dates: string[] = [];
-  if (validRange) {
-    for (let day = from; day <= to; day = shiftDay(day, 1)) dates.push(day);
-  }
+  const range = initialDates ? null : addCalendarRange(new Set(), from, to);
+  const dates = initialDates ?? (range ? [...range] : []);
 
   function isSelected(day: string) {
     return overrides[day] ?? weekdays.includes(weekday(day));
@@ -496,32 +494,36 @@ export function CalendarBulkEditor({ date, weekly, onClose, onDenied, onSaved }:
   return (
     <form onSubmit={save} aria-busy={busy} className="space-y-4">
       <fieldset disabled={busy} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
-          <Input type="date" label="Data inicial" value={from} required data-calendar-focus="" onChange={event => {
-            setFrom(event.target.value);
-            setOverrides({});
-          }} />
-          <Input type="date" label="Data final" value={to} required onChange={event => {
-            setTo(event.target.value);
-            setOverrides({});
-          }} />
-        </div>
-        {!validRange && <p className="text-sm text-[var(--color-danger)]">Informe um período válido de até 366 dias.</p>}
-        <fieldset>
-          <legend className="mb-2 text-sm font-medium">Dias da semana</legend>
-          <div className="flex flex-wrap gap-2">
-            {dayNames.map((name, index) => (
-              <label key={name} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-2 text-xs">
-                <input type="checkbox" checked={weekdays.includes(index + 1)} onChange={event => {
-                  setWeekdays(event.target.checked ? [...weekdays, index + 1] : weekdays.filter(value => value !== index + 1));
-                }} />
-                {name}
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        {!initialDates && (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <Input type="date" label="Data inicial" value={from} required data-calendar-focus="" onChange={event => {
+                setFrom(event.target.value);
+                setOverrides({});
+              }} />
+              <Input type="date" label="Data final" value={to} required onChange={event => {
+                setTo(event.target.value);
+                setOverrides({});
+              }} />
+            </div>
+            {!range && <p className="text-sm text-[var(--color-danger)]">Informe um período válido de até 366 dias.</p>}
+            <fieldset>
+              <legend className="mb-2 text-sm font-medium">Dias da semana</legend>
+              <div className="flex flex-wrap gap-2">
+                {dayNames.map((name, index) => (
+                  <label key={name} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-2 text-xs">
+                    <input type="checkbox" checked={weekdays.includes(index + 1)} onChange={event => {
+                      setWeekdays(event.target.checked ? [...weekdays, index + 1] : weekdays.filter(value => value !== index + 1));
+                    }} />
+                    {name}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          </>
+        )}
         {dates.length > 0 && (
-          <details className="rounded-lg border border-[var(--color-border)] px-3 py-2">
+          <details open={initialDates ? true : undefined} className="rounded-lg border border-[var(--color-border)] px-3 py-2">
             <summary className="cursor-pointer text-sm">Ajustar datas individuais</summary>
             <div className="mt-2 grid max-h-48 grid-cols-2 gap-1 overflow-y-auto">
               {dates.map(day => (
@@ -538,7 +540,7 @@ export function CalendarBulkEditor({ date, weekly, onClose, onDenied, onSaved }:
         )}
         <label className="block space-y-1.5 text-sm font-medium">
           <span>Tipo de exceção</span>
-          <select className={fieldClass} value={kind} onChange={event => {
+          <select className={fieldClass} value={kind} data-calendar-focus={initialDates ? "" : undefined} onChange={event => {
             setKind(event.target.value === "special_hours" ? "special_hours" : "closure");
           }}>
             <option value="closure">Fechamento o dia inteiro</option>

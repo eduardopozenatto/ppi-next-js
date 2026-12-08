@@ -60,6 +60,20 @@ export function shiftDay(date: string, days: number) {
   return iso(value);
 }
 
+export const calendarSelectionLimit = 366;
+
+export function addCalendarRange(selection: ReadonlySet<string>, from: string, to: string) {
+  if (!validCalendarDate(from) || !validCalendarDate(to) || from > to || to > shiftDay(from, calendarSelectionLimit - 1)) {
+    return null;
+  }
+  const dates = new Set(selection);
+  for (let date = from; date <= to; date = shiftDay(date, 1)) {
+    dates.add(date);
+    if (dates.size > calendarSelectionLimit) return null;
+  }
+  return dates;
+}
+
 export function shiftPeriod(date: string, view: CalendarView, amount: number) {
   if (view === "week") return shiftDay(date, amount * 7);
   const value = utc(date);
