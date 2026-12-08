@@ -21,6 +21,9 @@ export interface Loan {
   dueDate: string;
   proposedPickupAt?: string;
   confirmedPickupAt?: string;
+  proposedReturnAt?: string;
+  confirmedReturnAt?: string;
+  confirmedReturnConflict?: boolean;
   returnedDate?: string;
   notes?: string;
   labObservation?: string;

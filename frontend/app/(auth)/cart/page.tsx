@@ -4,7 +4,7 @@ import { useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Input } from "@/components/Input/Input";
-import { parsePickup } from "@/lib/loan-pickup";
+import { parseAppointment } from "@/lib/loan-appointment";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/Button/Button";
 import { api, ApiRequestError } from "@/lib/api/client";
@@ -21,6 +21,9 @@ export default function CartPage() {
   const { items: lines, updateQuantity, removeItem, clearCart, totalCount: totalUnits, totalDistinct: totalItems } = useCart();
   const [returnDate, setReturnDate] = useState(() => displayReturnDay(cartDueDate().toISOString().slice(0, 10)));
   const [returnDateError, setReturnDateError] = useState("");
+  const [returnTime, setReturnTime] = useState("");
+  const [returnTimeError, setReturnTimeError] = useState(false);
+  const returnTimeField = useRef<HTMLInputElement>(null);
   const [pickup, setPickup] = useState("");
   const [pickupError, setPickupError] = useState(false);
   const pickupField = useRef<HTMLInputElement>(null);
@@ -57,18 +60,24 @@ export default function CartPage() {
     if (user?.userPermissions.pedir_emprestimos !== true || requestInFlight.current || lines.length === 0) return;
 
     const date = loanReturnDateSchema.safeParse(returnDate);
-    const proposedPickupAt = parsePickup(pickup);
+    const proposedPickupAt = parseAppointment(pickup);
+    const proposedReturnAt = date.success ? parseAppointment(date.data + "T" + returnTime) : null;
     const missingMessage = !message.trim();
     setRequestError("");
     setReturnDateError(date.success ? "" : date.error.issues[0].message);
     setMessageError(missingMessage);
     setPickupError(!proposedPickupAt);
+    setReturnTimeError(date.success && !proposedReturnAt);
     if (!date.success) {
       returnDateField.current?.focus();
       return;
     }
     if (!proposedPickupAt) {
       pickupField.current?.focus();
+      return;
+    }
+    if (!proposedReturnAt) {
+      returnTimeField.current?.focus();
       return;
     }
     if (missingMessage) {
@@ -83,6 +92,7 @@ export default function CartPage() {
         items: lines.map(line => ({ inventoryItemId: String(line.id), quantity: line.quantity })),
         notes: message,
         proposedPickupAt,
+        proposedReturnAt,
         dueDate: new Date(date.data + "T12:00:00Z").toISOString(),
       });
       clearCart();
@@ -203,6 +213,14 @@ export default function CartPage() {
                   setReturnDate(value);
                 }}
                 min={loanDateAfter(7)} max={loanDateAfter(30)} error={returnDateError} />
+
+              <div>
+                <Input ref={returnTimeField} type="time" label="Hora da devolução sugerida (horário de Brasília)" required
+                  value={returnTime} aria-invalid={returnTimeError}
+                  aria-describedby={returnTimeError ? "cart-return-time-error" : undefined}
+                  onChange={event => { setReturnTime(event.target.value); setReturnTimeError(false); }} />
+                {returnTimeError && <p id="cart-return-time-error" role="alert" className="mt-1 text-sm text-[var(--color-danger)]">Informe a hora da devolução.</p>}
+              </div>
 
               <div>
                 <label htmlFor="cart-message" className="mb-1.5 block text-sm font-medium">Mensagem para o laboratorista *</label>

@@ -29,6 +29,7 @@ export type CalendarPeriod = {
   days: CalendarDay[];
   pickups?: { id: string; at: string; borrowerName: string; conflict: boolean }[];
   pickupConflicts?: string[];
+  returnConflicts?: string[];
 };
 
 export const eventTypes = {

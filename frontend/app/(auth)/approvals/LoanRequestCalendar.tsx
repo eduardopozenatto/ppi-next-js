@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/Button/Button";
 import { useLoanUpdate } from "@/contexts/LiveUpdatesContext";
-import { formatPickup } from "@/lib/loan-pickup";
+import { formatAppointment } from "@/lib/loan-appointment";
 import { Input } from "@/components/Input/Input";
 import { loanDateAfter } from "@/lib/validations/loan";
 import { cn } from "@/lib/utils";
@@ -269,30 +269,33 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
         </div>
       )}
 
-      {!!data?.pickupConflicts?.length && (
-        <section className="rounded-lg border border-[var(--color-border)] p-3 text-sm">
+      {[
+        { label: "retiradas confirmadas", dates: data?.pickupConflicts },
+        { label: "devoluções agendadas", dates: data?.returnConflicts },
+      ].map(({ label, dates }) => dates?.length ? (
+        <section key={label} className="rounded-lg border border-[var(--color-border)] p-3 text-sm">
           <p role="status">
-            Há retiradas confirmadas fora do horário atual do Cronograma em{" "}
-            {data.pickupConflicts.length === 1 ? formatCalendarDate(data.pickupConflicts[0]) : `${data.pickupConflicts.length} dias deste período`}.
-            Confira as retiradas antes do atendimento.
+            Há {label} fora do horário atual do Cronograma em{" "}
+            {dates.length === 1 ? formatCalendarDate(dates[0]) : `${dates.length} dias deste período`}.
+            Confira os agendamentos antes do atendimento.
           </p>
-          {data.pickupConflicts.length > 1 && (
+          {dates.length > 1 && (
             <details className="mt-2">
               <summary className="cursor-pointer">Ver datas em conflito</summary>
               <ul className="mt-1 max-h-40 overflow-y-auto">
-                {data.pickupConflicts.map(date => <li key={date}>{formatCalendarDate(date)}</li>)}
+                {dates.map(date => <li key={date}>{formatCalendarDate(date)}</li>)}
               </ul>
             </details>
           )}
         </section>
-      )}
+      ) : null)}
       {!!data?.pickups?.length && (
         <details className="rounded-lg border border-[var(--color-border)] p-3 text-sm">
           <summary className="cursor-pointer font-medium">Retiradas confirmadas ({data.pickups.length})</summary>
           <ul className="mt-2 max-h-64 divide-y divide-[var(--color-border)] overflow-y-auto">
             {data.pickups.map(pickup => (
               <li key={pickup.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2">
-                <time dateTime={pickup.at}>{formatPickup(pickup.at)}</time>
+                <time dateTime={pickup.at}>{formatAppointment(pickup.at)}</time>
                 <span>{pickup.borrowerName}</span>
                 {pickup.conflict && <strong className="text-[var(--color-danger)]">Fora do horário atual</strong>}
               </li>

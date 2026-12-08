@@ -12,7 +12,7 @@ import { useToast } from "@/components/shared/Toast";
 import type { ApiResponse } from "@/types/api";
 import type { LabInventoryListItem } from "@/types/lab-inventory";
 import { displayReturnDay, loanDateAfter, newLoanSchema, type NewLoanFormValues } from "@/lib/validations/loan";
-import { parsePickup } from "@/lib/loan-pickup";
+import { parseAppointment } from "@/lib/loan-appointment";
 import { cn } from "@/lib/utils";
 import { loanPopupsEnabled } from "@/lib/loan-popups";
 import { useAuth } from "@/hooks/useAuth";
@@ -50,6 +50,7 @@ export function NewLoanForm() {
       itemId: "",
       quantity: 1,
       pickup: "",
+      returnTime: "",
       dueDate: displayReturnDay(loanDateAfter(7)),
       notes: "",
     },
@@ -102,7 +103,8 @@ export function NewLoanForm() {
       await api.post("/loans", {
         items: [{ inventoryItemId: data.itemId, quantity: data.quantity }],
         notes: data.notes,
-        proposedPickupAt: parsePickup(data.pickup),
+        proposedPickupAt: parseAppointment(data.pickup),
+        proposedReturnAt: parseAppointment(data.dueDate + "T" + data.returnTime),
         dueDate: new Date(data.dueDate + "T12:00:00Z").toISOString(),
         borrowerEmail: isAdmin ? data.borrowerEmail : undefined,
       });
@@ -199,14 +201,20 @@ export function NewLoanForm() {
         </div>
         <div>
           <Input type="datetime-local" label="Retirada sugerida (horário de Brasília)" required
-            aria-invalid={Boolean(errors.pickup)} aria-describedby={errors.pickup ? "loan-pickup-error" : undefined}
+            aria-invalid={Boolean(errors.pickup)} aria-describedby={errors.pickup ? "loan-appointment-error" : undefined}
             {...register("pickup")} />
-          {errors.pickup && <p id="loan-pickup-error" role="alert" className="mt-1 text-sm text-[var(--color-danger)]">{errors.pickup.message}</p>}
+          {errors.pickup && <p id="loan-appointment-error" role="alert" className="mt-1 text-sm text-[var(--color-danger)]">{errors.pickup.message}</p>}
         </div>
         <Controller name="dueDate" control={control} render={({ field }) => (
           <ReturnDateInput {...field} id="loan-date" weekdaysOnly label="Devolução prevista (7 a 30 dias úteis após o pedido)"
             min={loanDateAfter(7)} max={loanDateAfter(30)} error={errors.dueDate?.message} />
         )} />
+        <div>
+          <Input type="time" label="Hora da devolução sugerida (horário de Brasília)" required
+            aria-invalid={Boolean(errors.returnTime)} aria-describedby={errors.returnTime ? "loan-return-time-error" : undefined}
+            {...register("returnTime")} />
+          {errors.returnTime && <p id="loan-return-time-error" role="alert" className="mt-1 text-sm text-[var(--color-danger)]">{errors.returnTime.message}</p>}
+        </div>
         <div>
           <label htmlFor="loan-notes" className="mb-1.5 block text-sm font-medium">Mensagem para o laboratorista (opcional)</label>
           <textarea id="loan-notes" rows={3} placeholder="Explique o motivo do empréstimo"

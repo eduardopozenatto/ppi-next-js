@@ -22,10 +22,18 @@ import { LoanStatus } from '../generated/prisma/enums';
 import { returnScheduleWindow } from '../utils/loan-calendar-sql';
 import { awaitingDecision } from '../utils/loan-status';
 import { businessDaysBetween } from '../utils/business-days';
-import { ensureLoanRequestsOpen, ensurePickupAvailable } from '../services/loan-request-calendar';
+import { ensureLoanRequestsOpen, ensureLoanAppointmentsAvailable, hasReturnScheduleConflict } from '../services/loan-request-calendar';
 import { isQuarantineBalanceConflict, restoreReturnedStock } from '../services/inventory-quarantine';
 
 const campusDay = new Intl.DateTimeFormat('en-CA', { timeZone: LOAN_CAMPUS_TIME_ZONE });
+
+function appointmentDueDate(appointment: Date, dueDate?: Date) {
+  const day = campusDay.format(appointment);
+  if (dueDate && day !== loanCalendarDay(dueDate)) {
+    throw new AppError('A data de devolução deve corresponder ao horário informado.', 400);
+  }
+  return new Date(day + 'T12:00:00Z');
+}
 
 function pastDue(dueDate: Date, now: Date): boolean {
   return businessDaysBetween(loanCalendarDay(dueDate), campusDay.format(now)) > 0;
@@ -62,6 +70,8 @@ export function formatLoan(l: Prisma.LoanGetPayload<{ include: typeof loanDetail
     dueDate: l.dueDate.toISOString(),
     proposedPickupAt: l.proposedPickupAt?.toISOString(),
     confirmedPickupAt: l.confirmedPickupAt?.toISOString(),
+    proposedReturnAt: l.proposedReturnAt?.toISOString(),
+    confirmedReturnAt: l.confirmedReturnAt?.toISOString(),
     returnedDate: l.returnedDate?.toISOString(),
     notes: l.notes,
     labObservation: l.labObservation,
@@ -90,7 +100,11 @@ async function getLoan(req: Request, res: Response, next: NextFunction, own: boo
       include: loanDetails,
     });
     if (!loan) throw new AppError('Empréstimo não encontrado', 404);
-    sendSuccess(res, formatLoan(loan));
+    const confirmedReturnConflict = !own && loan.confirmedReturnAt &&
+      (loan.status === LoanStatus.active || loan.status === LoanStatus.overdue)
+      ? await hasReturnScheduleConflict(prisma, loan.confirmedReturnAt)
+      : undefined;
+    sendSuccess(res, { ...formatLoan(loan), confirmedReturnConflict });
   } catch (err) {
     next(err);
   }
@@ -255,13 +269,17 @@ export async function createLoan(
       borrowerId = targetUser.id;
     }
 
-    const dueDate = scheduledLoanDueDate(data.dueDate);
+    const requestedDueDate = scheduledLoanDueDate(data.dueDate);
+    const proposedReturnAt = data.proposedReturnAt ? new Date(data.proposedReturnAt) : undefined;
+    const dueDate = proposedReturnAt ? appointmentDueDate(proposedReturnAt, requestedDueDate) : requestedDueDate;
     const proposedPickupAt = data.proposedPickupAt ? new Date(data.proposedPickupAt) : undefined;
 
     // Cria a transação pois os dados devem ser decrementados da availableQuantity de cada Item
     const result = await prisma.$transaction(async (tx) => {
       await ensureLoanRequestsOpen(tx);
-      if (proposedPickupAt) await ensurePickupAvailable(tx, proposedPickupAt, dueDate);
+      if (proposedPickupAt || proposedReturnAt) {
+        await ensureLoanAppointmentsAvailable(tx, proposedPickupAt, dueDate, proposedReturnAt);
+      }
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${borrowerId} FOR KEY SHARE`;
       const borrower = await tx.user.findUnique({ where: { id: borrowerId, deletedAt: null }, select: { id: true } });
       if (!borrower) throw new AppError('A conta do solicitante foi excluída.', 409);
@@ -319,6 +337,7 @@ export async function createLoan(
           loanDate: new Date(),
           dueDate,
           proposedPickupAt,
+          proposedReturnAt,
           notes: data.notes,
           items: {
             create: itensComDetalhes.map((i) => ({
@@ -490,7 +509,7 @@ export async function updateLoanStatus(
 ): Promise<void> {
   try {
     const id = getParam(req.params.id);
-    const { status, labObservation, dueDate, confirmedPickupAt, returnCondition, returnObservation, damagedItems, expectedUpdatedAt } =
+    const { status, labObservation, dueDate, confirmedPickupAt, confirmedReturnAt, returnCondition, returnObservation, damagedItems, expectedUpdatedAt } =
       updateLoanStatusSchema.parse(req.body);
 
     const newDueDate = status === LoanStatus.active && dueDate ? scheduledLoanDueDate(dueDate) : undefined;
@@ -532,7 +551,8 @@ export async function updateLoanStatus(
 
       const updatePayload: Prisma.LoanUpdateManyMutationInput = { status };
       if (status === LoanStatus.active) {
-        const effectiveDate = newDueDate ?? loan.dueDate;
+        const returnAt = confirmedReturnAt ? new Date(confirmedReturnAt) : loan.proposedReturnAt;
+        const effectiveDate = returnAt ? appointmentDueDate(returnAt, newDueDate) : newDueDate ?? loan.dueDate;
         if (!isWeekdayDueDate(effectiveDate)) {
           throw new AppError('Escolha uma data de devolução de segunda a sexta-feira', 400);
         }
@@ -545,20 +565,17 @@ export async function updateLoanStatus(
           throw new AppError('A devolução deve ser pelo menos 7 dias úteis após o pedido.', 400);
         }
         const pickup = confirmedPickupAt ? new Date(confirmedPickupAt) : loan.proposedPickupAt;
-        if (pickup) {
-          await ensurePickupAvailable(tx, pickup, effectiveDate);
-          updatePayload.confirmedPickupAt = pickup;
+        if (pickup || returnAt) {
+          await ensureLoanAppointmentsAvailable(tx, pickup, effectiveDate, returnAt);
+          if (pickup) updatePayload.confirmedPickupAt = pickup;
+          if (returnAt) updatePayload.confirmedReturnAt = returnAt;
         }
+        if (returnAt || newDueDate) updatePayload.dueDate = effectiveDate;
       }
 
       const wasAwaitingDecision = awaitingDecision.includes(loan.status);
       const isDecision = status === LoanStatus.active || status === LoanStatus.cancelled;
       if (isDecision) updatePayload.labObservation = labObservation;
-
-      // Se aprovando e dueDate fornecida pelo admin, atualizar a data de devolução
-      if (newDueDate) {
-        updatePayload.dueDate = newDueDate;
-      }
 
       if (
         status === LoanStatus.returned &&

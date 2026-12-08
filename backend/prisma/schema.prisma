@@ -153,6 +153,8 @@ model Loan {
   dueDate        DateTime
   proposedPickupAt  DateTime?
   confirmedPickupAt DateTime?
+  proposedReturnAt  DateTime?
+  confirmedReturnAt DateTime?
   returnedDate   DateTime?
   notes          String?
   labObservation String?
@@ -168,6 +170,7 @@ model Loan {
   items LoanItem[]
 
   @@index([confirmedPickupAt])
+  @@index([confirmedReturnAt])
   @@map("loans")
 }
 

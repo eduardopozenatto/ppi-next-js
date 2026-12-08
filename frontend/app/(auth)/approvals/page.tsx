@@ -11,8 +11,8 @@ import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/Button/Button";
-import { approvalDateError, displayReturnDay, loanDateAfter, parseReturnDay, requestedReturnDay } from "@/lib/validations/loan";
-import { formatPickup, parsePickup, pickupInputValue } from "@/lib/loan-pickup";
+import { approvalDateError, displayReturnDay, parseReturnDay, requestedReturnDay } from "@/lib/validations/loan";
+import { formatAppointment, parseAppointment, appointmentInputValue } from "@/lib/loan-appointment";
 import { formatDate } from "@/lib/utils";
 import { api, ApiRequestError } from "@/lib/api/client";
 import { useSearchParams } from "next/navigation";
@@ -106,6 +106,8 @@ function ApprovalsQueue() {
   }, [action, selectedId, selected?.updatedAt]);
 
   const [dueDate, setDueDate] = useState("");
+  const [returnTime, setReturnTime] = useState("");
+  const [returnTimeError, setReturnTimeError] = useState("");
   const [pickupInput, setPickupInput] = useState("");
   const [pickupError, setPickupError] = useState("");
   const [returnCondition, setReturnCondition] = useState<LoanReturnCondition>("normal");
@@ -286,8 +288,13 @@ function ApprovalsQueue() {
   const requestedError = approveModal ? approvalDateError(requestedDay, approveModal.loanDate) : "";
 
   function openApproval(loan: Loan) {
-    setPickupInput(loan.proposedPickupAt ? pickupInputValue(loan.proposedPickupAt) : "");
+    setPickupInput(loan.proposedPickupAt ? appointmentInputValue(loan.proposedPickupAt) : "");
     setPickupError("");
+    const proposed = loan.proposedReturnAt ? appointmentInputValue(loan.proposedReturnAt) : "";
+    setDueDate(proposed ? displayReturnDay(requestedReturnDay(loan.dueDate)) : "");
+    setDueDateError("");
+    setReturnTime(proposed.slice(11));
+    setReturnTimeError("");
     setAction("approve");
   }
 
@@ -296,9 +303,18 @@ function ApprovalsQueue() {
     const day = parseReturnDay(dueDate);
     const error = dueDate && !day ? "Informe uma data válida no formato DD/MM/AAAA." : approvalDateError(day, approveModal.loanDate);
     if (error) { setDueDateError(error); return; }
-    const confirmedPickupAt = parsePickup(pickupInput);
+    const confirmedPickupAt = parseAppointment(pickupInput);
     if ((pickupInput || approveModal.proposedPickupAt) && !confirmedPickupAt) {
       setPickupError("Informe a data e hora da retirada.");
+      return;
+    }
+    const confirmedReturnAt = parseAppointment(day + "T" + returnTime);
+    if ((returnTime || approveModal.proposedReturnAt) && !confirmedReturnAt) {
+      setReturnTimeError("Informe a hora da devolução.");
+      return;
+    }
+    if (confirmedReturnAt && !confirmedPickupAt) {
+      setPickupError("Informe a retirada antes de agendar a devolução.");
       return;
     }
     setActionError("");
@@ -309,6 +325,7 @@ function ApprovalsQueue() {
         expectedUpdatedAt: approveModal.updatedAt,
         dueDate: day === requestedDay ? undefined : new Date(day + "T12:00:00Z").toISOString(),
         confirmedPickupAt: confirmedPickupAt ?? undefined,
+        confirmedReturnAt: confirmedReturnAt ?? undefined,
         labObservation: observation || undefined,
       });
       if (loanPopupsEnabled(currentUser?.id)) addToast({ title: "Aprovado", message: "Empréstimo aprovado com sucesso", variant: "success" });
@@ -485,23 +502,32 @@ function ApprovalsQueue() {
                 </dd></div>
                 <div><dt className="text-[var(--color-text-subtle)]">Quantidade</dt> <dd className="font-medium text-[var(--color-text)]">{detailModal.items.reduce((a, i) => a + i.quantity, 0)}</dd></div>
                 <div><dt className="text-[var(--color-text-subtle)]">Data da solicitação</dt> <dd className="font-medium text-[var(--color-text)]">{formatDate(detailModal.createdAt)}</dd></div>
-                {(awaitingDecision || inProgress) && (
+                {awaitingDecision && (
                   <div>
-                    <dt className="text-[var(--color-text-subtle)]">{awaitingDecision ? "Devolução sugerida pelo solicitante" : "Devolução prevista"}</dt>
-                    <dd className="font-medium">{displayReturnDay(requestedReturnDay(detailModal.dueDate))}</dd>
+                    <dt className="text-[var(--color-text-subtle)]">Devolução sugerida pelo solicitante</dt>
+                    <dd className="font-medium">{detailModal.proposedReturnAt ? formatAppointment(detailModal.proposedReturnAt) : displayReturnDay(requestedReturnDay(detailModal.dueDate))}</dd>
+                  </div>
+                )}
+                {(inProgress || (detailModal.status === "returned" && detailModal.confirmedReturnAt)) && (
+                  <div>
+                    <dt className="text-[var(--color-text-subtle)]">{detailModal.confirmedReturnAt ? "Devolução agendada" : "Devolução prevista"}</dt>
+                    <dd className="font-medium">{detailModal.confirmedReturnAt ? formatAppointment(detailModal.confirmedReturnAt) : displayReturnDay(requestedReturnDay(detailModal.dueDate))}</dd>
+                    {latest?.id === detailModal.id && latest.confirmedReturnConflict && (
+                      <dd role="status" className="text-sm text-[var(--color-danger)]">O horário agendado está fora do funcionamento atual do Cronograma.</dd>
+                    )}
                   </div>
                 )}
                 {detailModal.status === "returned" && detailModal.returnedDate && (
                   <div>
-                    <dt className="text-[var(--color-text-subtle)]">Devolvido em</dt>
-                    <dd className="font-medium">{displayReturnDay(loanDateAfter(0, new Date(detailModal.returnedDate)))}</dd>
+                    <dt className="text-[var(--color-text-subtle)]">Devolução registrada</dt>
+                    <dd className="font-medium">{formatAppointment(detailModal.returnedDate)}</dd>
                   </div>
                 )}
                 <div>
                   <dt className="text-[var(--color-text-subtle)]">
                     {detailModal.confirmedPickupAt ? "Retirada confirmada" : detailModal.proposedPickupAt ? "Retirada sugerida" : "Retirada"}
                   </dt>
-                  <dd className="font-medium">{detailPickup ? formatPickup(detailPickup) : "Sem horário registrado"}</dd>
+                  <dd className="font-medium">{detailPickup ? formatAppointment(detailPickup) : "Sem horário registrado"}</dd>
                 </div>
                 {detailModal.notes && <div><dt className="text-[var(--color-text-subtle)]">Mensagem do aluno</dt><dd className="mt-1 rounded-lg border-l-4 border-l-[var(--color-primary)] bg-[var(--color-bg-subtle)] p-3 text-[var(--color-text)]">{detailModal.notes}</dd></div>}
               </dl>
@@ -545,17 +571,29 @@ function ApprovalsQueue() {
               )}
               <div className="mt-4 space-y-4">
                 <div>
-                  <p className="mb-1 text-sm">Data solicitada: {displayReturnDay(requestedDay)}</p>
+                  <p className="mb-1 text-sm">Devolução sugerida: {approveModal.proposedReturnAt ? formatAppointment(approveModal.proposedReturnAt) : displayReturnDay(requestedDay)}</p>
                   <button type="button" disabled={Boolean(requestedError)} className="mb-2 text-sm text-[var(--color-primary)] underline disabled:opacity-50"
-                    onClick={() => { setDueDate(displayReturnDay(requestedDay)); setDueDateError(""); }}>
-                    Usar data solicitada
+                    onClick={() => {
+                      setDueDate(displayReturnDay(requestedDay));
+                      setReturnTime(approveModal.proposedReturnAt ? appointmentInputValue(approveModal.proposedReturnAt).slice(11) : "");
+                      setDueDateError("");
+                      setReturnTimeError("");
+                    }}>
+                    Usar devolução sugerida
                   </button>
                   {requestedError && <p className="mb-2 text-sm text-[var(--color-text-subtle)]">{requestedError}</p>}
                   <ReturnDateInput id="approve-date" weekdaysOnly label="Data de devolução *" value={dueDate} error={dueDateError}
                     onChange={value => { setDueDate(value); setDueDateError(""); }} />
                 </div>
                 <div>
-                  {approveModal.proposedPickupAt && <p className="mb-1 text-sm">Retirada sugerida: {formatPickup(approveModal.proposedPickupAt)}</p>}
+                  <Input id="approve-return-time" type="time" label="Hora da devolução (horário de Brasília)"
+                    value={returnTime} required={Boolean(approveModal.proposedReturnAt)} aria-invalid={Boolean(returnTimeError)}
+                    aria-describedby={returnTimeError ? "approve-return-time-error" : undefined}
+                    onChange={event => { setReturnTime(event.target.value); setReturnTimeError(""); }} />
+                  {returnTimeError && <p id="approve-return-time-error" role="alert" className="mt-1 text-sm text-[var(--color-danger)]">{returnTimeError}</p>}
+                </div>
+                <div>
+                  {approveModal.proposedPickupAt && <p className="mb-1 text-sm">Retirada sugerida: {formatAppointment(approveModal.proposedPickupAt)}</p>}
                   <Input id="approve-pickup" type="datetime-local" label="Confirmar retirada (horário de Brasília)"
                     value={pickupInput} required={Boolean(approveModal.proposedPickupAt)} aria-invalid={Boolean(pickupError)}
                     aria-describedby={pickupError ? "approve-pickup-error" : undefined}

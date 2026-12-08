@@ -4,19 +4,19 @@ const campusInputFormat = new Intl.DateTimeFormat("sv-SE", {
 });
 const campusDisplay = new Intl.DateTimeFormat("pt-BR", { timeZone, dateStyle: "short", timeStyle: "short" });
 
-export function pickupInputValue(instant: Date | string) {
+export function appointmentInputValue(instant: Date | string) {
   return campusInputFormat.format(new Date(instant)).replace(" ", "T");
 }
 
-export function parsePickup(value: string) {
+export function parseAppointment(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
   const local = new Date(value + "Z");
   if (Number.isNaN(local.getTime())) return null;
-  const observed = new Date(pickupInputValue(local) + "Z");
+  const observed = new Date(appointmentInputValue(local) + "Z");
   const candidate = new Date(local.getTime() + (local.getTime() - observed.getTime()));
-  return pickupInputValue(candidate) === value ? candidate.toISOString() : null;
+  return appointmentInputValue(candidate) === value ? candidate.toISOString() : null;
 }
 
-export function formatPickup(instant: string) {
+export function formatAppointment(instant: string) {
   return campusDisplay.format(new Date(instant));
 }

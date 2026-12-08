@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { prisma } from '../config/database';
 import { Prisma } from '../generated/prisma/client';
 import { AppError } from '../middlewares/errorHandler';
-import { LOAN_CAMPUS_TIME_ZONE, loanCalendarDay } from '../schemas/loan.schema';
+import { isWeekdayDueDate, LOAN_CAMPUS_TIME_ZONE, loanCalendarDay } from '../schemas/loan.schema';
 
 const calendarId = 1;
 const calendarLockNamespace = 5065731;
@@ -176,6 +176,7 @@ export async function listLoanRequestCalendarEvents(query: unknown, showPickupDe
   const { from, to } = calendarRange(query);
   const dayStart = Date.parse(from);
   const dayEnd = Date.parse(to);
+  const range = { gte: new Date(dayStart - dayMs), lt: new Date(dayEnd + 2 * dayMs) };
   return prisma.$transaction(async tx => {
     const [weekly, events, scheduled] = await Promise.all([
       getWeeklyRule(tx),
@@ -185,16 +186,22 @@ export async function listLoanRequestCalendarEvents(query: unknown, showPickupDe
       }),
       tx.loan.findMany({
         where: { status: { in: ['active', 'overdue'] },
-          confirmedPickupAt: { gte: new Date(dayStart - dayMs), lt: new Date(dayEnd + 2 * dayMs) } },
-        select: { id: true, confirmedPickupAt: true, ...(showPickupDetails && { borrower: { select: { name: true } } }) },
+          OR: [{ confirmedPickupAt: range }, { confirmedReturnAt: range }] },
+        select: { id: true, confirmedPickupAt: true, confirmedReturnAt: true, ...(showPickupDetails && { borrower: { select: { name: true } } }) },
         orderBy: [{ confirmedPickupAt: 'asc' }, { id: 'asc' }],
       }),
     ]);
     const days = resolvePeriod(from, to, weekly, events);
     const hours = new Map(days.map(day => [day.date, day.effectiveWindows]));
     const pickupConflicts = new Set<string>();
+    const returnConflicts = new Set<string>();
     const now = new Date();
     const pickups = scheduled.flatMap(loan => {
+      if (loan.confirmedReturnAt && loan.confirmedReturnAt >= now) {
+        const { date, minutes } = campusSlot(loan.confirmedReturnAt);
+        const windows = hours.get(date);
+        if (windows && !withinWindows(windows, minutes)) returnConflicts.add(date);
+      }
       const at = loan.confirmedPickupAt;
       if (!at) return [];
       const { date, minutes } = campusSlot(at);
@@ -204,7 +211,7 @@ export async function listLoanRequestCalendarEvents(query: unknown, showPickupDe
       if (conflict) pickupConflicts.add(date);
       return showPickupDetails ? [{ id: loan.id, at: at.toISOString(), borrowerName: loan.borrower?.name, conflict }] : [];
     });
-    return { weekly, events, days, pickups, pickupConflicts: [...pickupConflicts] };
+    return { weekly, events, days, pickups, pickupConflicts: [...pickupConflicts], returnConflicts: [...returnConflicts].sort() };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
 
@@ -386,17 +393,37 @@ async function effectiveCalendarDay(db: Prisma.TransactionClient, date: string) 
   return resolveDay(date, weekly, exception ?? undefined);
 }
 
-export async function ensurePickupAvailable(db: Prisma.TransactionClient, pickup: Date, dueDate: Date) {
+export async function hasReturnScheduleConflict(db: Prisma.TransactionClient, instant: Date) {
+  if (instant < new Date()) return false;
+  const { date, minutes } = campusSlot(instant);
+  const { effectiveWindows } = await effectiveCalendarDay(db, date);
+  return !withinWindows(effectiveWindows, minutes);
+}
+
+export async function ensureLoanAppointmentsAvailable(
+  db: Prisma.TransactionClient, pickup: Date | null | undefined, dueDate: Date, returnAt?: Date | null,
+) {
   // A confirmação e as alterações do Cronograma observam uma ordem comum.
   await db.$queryRaw`SELECT pg_advisory_xact_lock_shared(${calendarLockNamespace}::int, ${calendarId}::int)::text`;
-  const { date, minutes } = campusSlot(pickup);
+  if (!pickup) throw new AppError('Informe a retirada antes de agendar a devolução.', 400);
   if (pickup <= new Date()) throw new AppError('Escolha uma data e hora futuras para a retirada.', 400);
-  if (date >= loanCalendarDay(dueDate)) {
+  const pickupSlot = campusSlot(pickup);
+  if (returnAt) {
+    if (returnAt <= pickup) throw new AppError('A devolução deve ocorrer depois da retirada.', 400);
+    if (!isWeekdayDueDate(dueDate)) throw new AppError('Escolha uma data de devolução de segunda a sexta-feira.', 400);
+  } else if (pickupSlot.date >= loanCalendarDay(dueDate)) {
     throw new AppError('A retirada deve ocorrer antes do dia previsto para a devolução.', 400);
   }
-  const { effectiveWindows } = await effectiveCalendarDay(db, date);
-  if (!withinWindows(effectiveWindows, minutes)) {
+  const pickupDay = await effectiveCalendarDay(db, pickupSlot.date);
+  if (!withinWindows(pickupDay.effectiveWindows, pickupSlot.minutes)) {
     throw new AppError('O horário de retirada está fora do funcionamento do Cronograma. Escolha outro horário.', 409);
+  }
+  if (returnAt) {
+    const slot = campusSlot(returnAt);
+    const day = slot.date === pickupSlot.date ? pickupDay : await effectiveCalendarDay(db, slot.date);
+    if (!withinWindows(day.effectiveWindows, slot.minutes)) {
+      throw new AppError('O horário de devolução está fora do funcionamento do Cronograma. Escolha outro horário.', 409);
+    }
   }
 }
 

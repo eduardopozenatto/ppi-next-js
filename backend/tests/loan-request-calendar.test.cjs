@@ -443,6 +443,65 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   assert.equal(pickupDetail.proposedPickupAt, proposedPickupAt);
   assert.equal(pickupDetail.confirmedPickupAt, approvedPickupAt);
 
+  const returnProposal = {
+    ...pickupOrder, proposedPickupAt, proposedReturnAt: '2027-01-29T19:00:00Z',
+  };
+  for (const [dueDate, proposedReturnAt, expected, message] of [
+    ['2027-01-30T12:00:00Z', '2027-01-30T19:00:00Z', 400, /segunda a sexta-feira/],
+    [pickupOrder.dueDate, '2027-01-29T15:30:00Z', 409, /horário de devolução está fora/],
+    ['2027-01-25T12:00:00Z', '2027-01-25T13:00:00Z', 400, /depois da retirada/],
+    ['2027-01-25T12:00:00Z', '2027-01-25T12:00:00Z', 400, /depois da retirada/],
+    ['2027-01-28T12:00:00Z', '2027-01-29T19:00:00Z', 400, /corresponder/],
+  ]) {
+    const invalid = await request(student, '/loans', 'POST', { ...returnProposal, dueDate, proposedReturnAt });
+    assert.equal(invalid.status, expected);
+    const body = await invalid.json();
+    assert.match(body.errors?.dueDate?.[0] ?? body.message, message);
+  }
+  assert.equal((await request(student, '/loans', 'POST', { ...returnProposal, proposedPickupAt: undefined })).status, 400);
+  const timedResponse = await request(student, '/loans', 'POST', returnProposal);
+  assert.equal(timedResponse.status, 201);
+  const { data: timed } = await timedResponse.json();
+  assert.equal(timed.proposedReturnAt, '2027-01-29T19:00:00.000Z');
+  assert.equal(timed.confirmedReturnAt, null);
+
+  const returnExceptionResponse = await request(operator, events, 'POST', {
+    date: '2027-01-28', type: 'special_hours', title: 'Atendimento estendido',
+    windows: [{ opening: 840, closing: 900 }],
+  });
+  assert.equal(returnExceptionResponse.status, 201);
+  const { data: returnException } = await returnExceptionResponse.json();
+  const timedPath = '/loans/' + timed.id;
+  const returnDecision = (confirmedReturnAt, expectedUpdatedAt = timed.updatedAt) =>
+    request(calendarApprover, timedPath + '/status', 'PUT', { status: 'active', confirmedReturnAt, expectedUpdatedAt });
+  assert.equal((await returnDecision('2027-01-28T19:00:00Z')).status, 409);
+  t.mock.timers.setTime(Date.parse('2027-01-04T11:02:00Z'));
+  const confirmedReturnAt = '2027-01-28T17:45:00.000Z';
+  const competingReturns = await Promise.all([returnDecision(confirmedReturnAt), returnDecision(confirmedReturnAt)]);
+  assert.deepEqual(competingReturns.map(response => response.status).sort(), [200, 409]);
+  const approvedReturn = (await (await request(student, timedPath)).json()).data;
+  assert.equal(approvedReturn.dueDate, '2027-01-28T12:00:00.000Z');
+  assert.equal(approvedReturn.confirmedReturnAt, confirmedReturnAt);
+  assert.equal(approvedReturn.proposedReturnAt, '2027-01-29T19:00:00.000Z');
+
+  const closedReturn = await request(operator, events + '/' + returnException.id, 'PUT', {
+    date: '2027-01-28', type: 'holiday', title: 'Feriado após aprovar', windows: null, revision: returnException.revision,
+  });
+  assert.equal(closedReturn.status, 200);
+  const returnRange = '?from=2027-01-28&to=2027-01-28';
+  assert.deepEqual((await (await request(operator, events + returnRange)).json()).data.returnConflicts, ['2027-01-28']);
+  const attendance = (await (await request(approver, '/loans/queue/' + timed.id)).json()).data;
+  assert.equal(attendance.confirmedReturnConflict, true);
+  assert.equal((await (await request(student, timedPath)).json()).data.confirmedReturnConflict, undefined);
+  const returnInstant = '2027-01-30T22:15:00.000Z';
+  t.mock.timers.setTime(Date.parse(returnInstant));
+  assert.equal((await request(approver, timedPath + '/status', 'PUT', { status: 'returned', returnCondition: 'normal' })).status, 200);
+  const returnedOutsideHours = (await (await request(student, timedPath)).json()).data;
+  assert.equal(returnedOutsideHours.returnedDate, returnInstant);
+  assert.equal(returnedOutsideHours.confirmedReturnAt, confirmedReturnAt);
+  assert.equal(returnedOutsideHours.returnedLate, true);
+  assert.deepEqual((await (await request(operator, events + returnRange)).json()).data.returnConflicts, []);
+
   const allClosed = Array.from({ length: 7 }, () => []);
   assert.equal((await request(operator, path, 'PUT', { revision: 2, weeklyWindows: allClosed })).status, 200);
   await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-01-04T16:30:00Z')), /dia da semana/);
