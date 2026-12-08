@@ -24,7 +24,7 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
 
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
-    await prisma.loanRequestCalendarEvent.deleteMany({ where: { OR: [{ date: { startsWith: '2027-01-' } }, { date: '2027-02-01' }] } });
+    await prisma.loanRequestCalendarEvent.deleteMany({ where: { OR: [{ date: { startsWith: '2027-01-' } }, { date: '2027-02-01' }, { title: { startsWith: prefix } }] } });
     await prisma.loanRequestCalendar.deleteMany({ where: { id: 1 } });
     await prisma.loan.deleteMany({ where: { borrower: { email: { startsWith: prefix } } } });
     await prisma.inventoryItem.deleteMany({ where: { category: { name: prefix } } });
@@ -63,12 +63,15 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   assert.equal(emptyCalendar.status, 200);
   assert.equal(emptyCalendar.headers.get('cache-control'), 'no-store');
   assert.deepEqual((await emptyCalendar.json()).data.days[0], {
-    date: '2027-01-04', effective: null, source: 'unpublished',
+    date: '2027-01-04', effective: null, effectiveWindows: [], source: 'unpublished',
   });
   assert.equal((await request(student, '/loans/calendar?from=2027-01-01&to=2028-01-02')).status, 400);
 
   const defaults = (await (await request(operator, path)).json()).data;
-  assert.deepEqual(defaults, { revision: 0, weekdays: [1, 2, 3, 4, 5, 6, 7], opening: 0, closing: 1440, blockedDates: [] });
+  assert.deepEqual(defaults, {
+    revision: 0, weekdays: [1, 2, 3, 4, 5, 6, 7], opening: 0, closing: 1440, blockedDates: [],
+    weeklyWindows: Array.from({ length: 7 }, () => [{ opening: 0, closing: 1440 }]),
+  });
   const rules = { revision: 0, weekdays: [1, 2, 3, 4, 5], opening: 480, closing: 1080 };
   const events = path + '/events';
   const week = events + '?from=2027-01-04&to=2027-01-10';
@@ -137,10 +140,10 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
     { id: publicNotice.id, date: holiday.date, type: 'notice', title: 'Atividade no campus' },
   ]);
   assert.deepEqual(publicCalendar.days.find(day => day.date === special.date), {
-    date: special.date, effective: { opening: 600, closing: 840 }, source: 'special_hours',
+    date: special.date, effective: { opening: 600, closing: 840 }, effectiveWindows: [{ opening: 600, closing: 840 }], source: 'special_hours',
   });
   assert.deepEqual(publicCalendar.days.find(day => day.date === '2027-01-10'), {
-    date: '2027-01-10', effective: null, source: 'weekly',
+    date: '2027-01-10', effective: null, effectiveWindows: [], source: 'weekly',
   });
   assert.doesNotMatch(JSON.stringify(publicCalendar), /Título restrito|Nota privada|Anotação reservada|Feriado no campus|observation|revision/);
   assert.equal((await request(operator, events + '/' + publicNotice.id, 'PUT', {
@@ -149,7 +152,8 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   const afterRemoval = (await (await request(student, published)).json()).data;
   assert.equal(afterRemoval.events.some(event => event.id === publicNotice.id), false);
   assert.deepEqual(calendar.days.find(day => day.date === holiday.date), {
-    date: holiday.date, standard: { opening: 480, closing: 1080 }, effective: null, source: 'holiday',
+    date: holiday.date, standard: { opening: 480, closing: 1080 }, effective: null,
+    standardWindows: [{ opening: 480, closing: 1080 }], effectiveWindows: [], source: 'holiday',
   });
   assert.deepEqual(calendar.days.find(day => day.date === special.date).effective, { opening: 600, closing: 840 });
   assert.equal(calendar.days.find(day => day.date === '2027-01-09').standard, null);
@@ -208,4 +212,186 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   const cleared = await request(operator, events + '/' + holidayEvent.id, 'DELETE', { revision: holidayEvent.revision });
   assert.equal(cleared.status, 204);
   assert.equal((await request(student, '/loans', 'POST', loanBody)).status, 201);
+
+  const morning = { opening: 420, closing: 720 };
+  const afternoon = { opening: 810, closing: 1020 };
+  const saturday = [{ opening: 1200, closing: 1260 }, { opening: 1260, closing: 1440 }];
+  const split = [...Array.from({ length: 5 }, () => [afternoon, morning]), saturday, []];
+  const submitted = { revision: 1, weeklyWindows: split };
+  assert.equal((await request(student, path, 'PUT', submitted)).status, 403);
+  assert.equal((await request(approver, path, 'PUT', submitted)).status, 403);
+  for (const invalid of [
+    split.slice(0, 6),
+    [[morning, { opening: 719, closing: 1020 }], ...split.slice(1)],
+    [[{ opening: 900, closing: 600 }], ...split.slice(1)],
+    [[{ opening: 900, closing: 1441 }], ...split.slice(1)],
+  ]) {
+    assert.equal((await request(operator, path, 'PUT', { ...submitted, weeklyWindows: invalid })).status, 400);
+  }
+  const updates = await Promise.all([
+    request(operator, path, 'PUT', submitted),
+    request(operator, path, 'PUT', submitted),
+  ]);
+  assert.deepEqual(updates.map(response => response.status).sort(), [200, 409]);
+  assert.equal((await request(operator, path, 'PUT', { ...rules, revision: 2 })).status, 409);
+
+  const { data: newCalendar } = await (await request(operator, week)).json();
+  const { data: newPublished } = await (await request(student, published)).json();
+  assert.deepEqual(newCalendar.weekly.weeklyWindows[0], [morning, afternoon]);
+  assert.deepEqual(newCalendar.days[0].standardWindows, [morning, afternoon]);
+  assert.deepEqual(newPublished.days[0].effectiveWindows, [morning, afternoon]);
+  assert.deepEqual(newPublished.days[5].effectiveWindows, [{ opening: 600, closing: 840 }]);
+  assert.deepEqual(newPublished.days[6].effectiveWindows, []);
+  assert.match(JSON.stringify(newCalendar), /weeklyWindows/);
+
+  await prisma.inventoryItem.update({ where: { id: item.id }, data: { quantity: 10, availableQuantity: 10 } });
+  for (const [utc, open] of [
+    ['09:59', false], ['10:00', true], ['14:59', true], ['15:00', false],
+    ['16:29', false], ['16:30', true], ['19:59', true], ['20:00', false],
+  ]) {
+    t.mock.timers.setTime(Date.parse(`2027-01-04T${utc}:00Z`));
+    const response = await request(student, '/loans', 'POST', loanBody);
+    assert.equal(response.status, open ? 201 : 409, utc);
+    if (!open) assert.match((await response.json()).message, /07:00 às 12:00 e das 13:30 às 17:00/);
+  }
+
+  const followingWeek = await request(student, '/loans/calendar?from=2027-01-16&to=2027-01-17');
+  assert.deepEqual((await followingWeek.json()).data.days.map(day => day.effectiveWindows), [saturday, []]);
+  await ensureLoanRequestsOpen(prisma, new Date('2027-01-17T00:00:00Z'));
+  await ensureLoanRequestsOpen(prisma, new Date('2027-01-17T02:59:00Z'));
+  await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-01-17T03:00:00Z')), /dia da semana/);
+
+  const monday = '2027-01-18';
+  const firstTurn = { opening: 540, closing: 630 };
+  const secondTurn = { opening: 870, closing: 960 };
+  const specialDay = {
+    date: monday, type: 'special_hours', title: 'Horário privado', observation: 'Registro interno',
+    publicTitle: 'Plantão da biblioteca', windows: [secondTurn, firstTurn],
+  };
+  const notice = { date: monday, type: 'notice', title: 'Aviso interno', publicTitle: 'Aviso aos alunos' };
+  assert.equal((await request(student, events, 'POST', specialDay)).status, 403);
+  assert.equal((await request(operator, events, 'POST', { ...notice, windows: [firstTurn] })).status, 400);
+  for (const invalid of [[], [firstTurn, { opening: 620, closing: 660 }]]) {
+    assert.equal((await request(operator, events, 'POST', { ...specialDay, windows: invalid })).status, 400);
+  }
+  assert.equal((await request(operator, events, 'POST', { ...specialDay, opening: 540, closing: 960 })).status, 400);
+  assert.equal((await request(operator, events, 'POST', notice)).status, 201);
+  const specialResponse = await request(operator, events, 'POST', specialDay);
+  assert.equal(specialResponse.status, 201);
+  const { data: specialMonday } = await specialResponse.json();
+  const mondayUrl = events + '/' + specialMonday.id;
+  assert.deepEqual(specialMonday.windows, [firstTurn, secondTurn]);
+  assert.equal((await request(operator, events, 'POST', { ...holiday, date: monday })).status, 409);
+
+  const scheduleQuery = '?from=2027-01-18&to=2027-01-19';
+  const { data: staffWeek } = await (await request(operator, events + scheduleQuery)).json();
+  assert.deepEqual(staffWeek.days[0].standardWindows, [morning, afternoon]);
+  assert.deepEqual(staffWeek.days[0].effectiveWindows, [firstTurn, secondTurn]);
+  const { data: studentWeek } = await (await request(student, '/loans/calendar' + scheduleQuery)).json();
+  assert.deepEqual(studentWeek.days.map(day => day.effectiveWindows), [[firstTurn, secondTurn], [morning, afternoon]]);
+  assert.deepEqual(studentWeek.events.map(event => event.title).sort(), ['Aviso aos alunos', 'Plantão da biblioteca']);
+  assert.doesNotMatch(JSON.stringify(studentWeek), /Horário privado|Registro interno|Aviso interno/);
+
+  const specialLoan = { ...loanBody, dueDate: '2027-01-29T12:00:00.000Z' };
+  t.mock.timers.setTime(Date.parse('2027-01-18T14:15:00Z'));
+  const pause = await request(student, '/loans', 'POST', specialLoan);
+  assert.equal(pause.status, 409);
+  assert.match((await pause.json()).message, /09:00 às 10:30 e das 14:30 às 16:00/);
+  t.mock.timers.setTime(Date.parse('2027-01-19T14:15:00Z'));
+  assert.equal((await request(student, '/loans', 'POST', specialLoan)).status, 201);
+  await ensureLoanRequestsOpen(prisma, new Date('2027-01-18T12:00:00Z'));
+  await ensureLoanRequestsOpen(prisma, new Date('2027-01-18T17:30:00Z'));
+
+  assert.equal((await request(operator, mondayUrl, 'PUT', {
+    date: monday, type: specialDay.type, title: specialDay.title, revision: 1, opening: 540, closing: 960,
+  })).status, 409);
+
+  const revised = { ...specialDay, revision: 1, windows: [firstTurn, { opening: 900, closing: 990 }] };
+  const revisions = await Promise.all([
+    request(operator, mondayUrl, 'PUT', revised),
+    request(operator, mondayUrl, 'PUT', revised),
+  ]);
+  assert.deepEqual(revisions.map(response => response.status).sort(), [200, 409]);
+  await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-01-18T17:30:00Z')), /15:00 às 16:30/);
+
+  const holidayMonday = await request(operator, mondayUrl, 'PUT', { ...holiday, date: monday, revision: 2, windows: null });
+  assert.equal(holidayMonday.status, 200);
+  await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-01-18T12:00:00Z')), /suspendeu/);
+  assert.equal((await request(operator, mondayUrl, 'DELETE', { revision: 3 })).status, 204);
+  await ensureLoanRequestsOpen(prisma, new Date('2027-01-18T14:15:00Z'));
+  const { data: restored } = await (await request(student, '/loans/calendar' + scheduleQuery)).json();
+  assert.deepEqual(restored.days[0].effectiveWindows, [morning, afternoon]);
+  assert.deepEqual(restored.events.map(event => event.title), ['Aviso aos alunos']);
+
+  const batchTitle = prefix + ' — Turnos em lote';
+  const batchStart = '2027-01-27';
+  const batchEnd = '2027-02-03';
+  const conflictingDate = '2027-02-01';
+  const noticeDate = '2027-02-02';
+  const batch = {
+    type: 'special_hours', title: batchTitle, publicTitle: 'Turnos de recesso',
+    dates: [batchStart, conflictingDate, noticeDate, batchEnd],
+    windows: [afternoon, morning],
+  };
+  assert.equal((await request(student, bulk, 'POST', batch)).status, 403);
+  assert.equal((await request(approver, bulk, 'POST', batch)).status, 403);
+  assert.equal((await request(operator, bulk, 'POST', { ...batch, windows: [] })).status, 400);
+  assert.equal((await request(operator, bulk, 'POST', {
+    ...batch, windows: [morning, { opening: 719, closing: 1020 }],
+  })).status, 400);
+  assert.equal((await request(operator, bulk, 'POST', { ...batch, opening: 420, closing: 1020 })).status, 400);
+
+  const conflict = await request(operator, bulk, 'POST', batch);
+  assert.equal(conflict.status, 409);
+  const conflictBody = await conflict.json();
+  assert.match(conflictBody.message, /01\/02\/2027/);
+  assert.deepEqual(conflictBody.errors.dates, [conflictingDate]);
+  assert.equal(await prisma.loanRequestCalendarEvent.count({ where: { title: batchTitle } }), 0);
+
+  assert.equal((await request(operator, events, 'POST', {
+    date: noticeDate, type: 'notice', title: prefix + ' — Aviso no recesso', publicTitle: 'Aviso no recesso',
+  })).status, 201);
+  const chosenDates = [batchStart, noticeDate, batchEnd];
+  const applied = await request(operator, bulk, 'POST', { ...batch, dates: [...chosenDates, batchStart] });
+  assert.equal(applied.status, 201);
+  assert.equal((await applied.json()).data.count, chosenDates.length);
+  const batchQuery = '?from=2027-01-27&to=2027-02-03';
+  const { data: batchStaff } = await (await request(operator, events + batchQuery)).json();
+  const ownEvents = batchStaff.events.filter(event => event.title === batchTitle);
+  assert.deepEqual(ownEvents.map(event => event.date), chosenDates);
+  assert.equal(new Set(ownEvents.map(event => event.id)).size, chosenDates.length);
+  assert.ok(ownEvents.every(event => event.revision === 1));
+  const { data: batchPublic } = await (await request(student, '/loans/calendar' + batchQuery)).json();
+  assert.deepEqual(batchPublic.days.filter(day => day.source === 'special_hours').map(day => day.date), chosenDates);
+  for (const day of batchPublic.days.filter(day => day.source === 'special_hours')) {
+    assert.deepEqual(day.effectiveWindows, [morning, afternoon]);
+  }
+  assert.equal(batchPublic.days.find(day => day.date === '2027-01-28').source, 'weekly');
+  assert.equal(batchPublic.days.find(day => day.date === conflictingDate).source, 'closure');
+  assert.equal(batchPublic.events.filter(event => event.date === noticeDate).length, 2);
+  await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-02-02T15:00:00Z')), /07:00 às 12:00 e das 13:30 às 17:00/);
+
+  const shared = '2027-02-05';
+  const contenders = [
+    { ...batch, title: prefix + ' — Primeiro lote', dates: ['2027-02-04', shared] },
+    { ...batch, title: prefix + ' — Segundo lote', dates: [shared, '2027-02-06'] },
+  ];
+  const simultaneous = await Promise.all(contenders.map(payload => request(operator, bulk, 'POST', payload)));
+  assert.deepEqual(simultaneous.map(response => response.status).sort(), [201, 409]);
+  const loser = simultaneous.findIndex(response => response.status === 409);
+  assert.deepEqual((await simultaneous[loser].json()).errors.dates, [shared]);
+  assert.equal(await prisma.loanRequestCalendarEvent.count({ where: { title: contenders[loser].title } }), 0);
+
+  const startOfYear = Date.parse('2028-01-01');
+  const datesAtLimit = Array.from({ length: 366 }, (_, i) => new Date(startOfYear + i * 86_400_000).toISOString().slice(0, 10));
+  const atLimit = { ...batch, title: prefix + ' — Limite do lote', dates: datesAtLimit };
+  assert.equal((await request(operator, bulk, 'POST', { ...atLimit, dates: [...datesAtLimit, '2029-01-01'] })).status, 400);
+  const accepted = await request(operator, bulk, 'POST', atLimit);
+  assert.equal(accepted.status, 201);
+  assert.equal((await accepted.json()).data.count, 366);
+
+  const allClosed = Array.from({ length: 7 }, () => []);
+  assert.equal((await request(operator, path, 'PUT', { revision: 2, weeklyWindows: allClosed })).status, 200);
+  await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-01-04T16:30:00Z')), /dia da semana/);
+
 });

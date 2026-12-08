@@ -7,6 +7,8 @@ import { useToast } from "@/components/shared/Toast";
 import { useAuth } from "@/hooks/useAuth";
 import { api } from "@/lib/api/client";
 import { useUserDirectory } from "@/hooks/useUserDirectory";
+import { UserDirectoryTagFilter } from "@/components/admin/settings/UserDirectoryTagFilter";
+import { UserDirectorySortSelect } from "@/components/admin/settings/UserDirectorySortSelect";
 import { Pagination } from "@/components/shared/Pagination";
 import type { Tag, TagPermissions, UserPermissionOverride } from "@/types/settings";
 import { PERMISSION_GROUPS } from "@/lib/permission-groups";
@@ -36,10 +38,10 @@ export function PermissionsList() {
   const { addToast } = useToast();
   const { user: sessionUser, refreshUser } = useAuth();
   const [search, setSearch] = useState("");
-  const [filterTag, setFilterTag] = useState("all");
+  const [filterTags, setFilterTags] = useState<string[]>([]);
   const [filterCustom, setFilterCustom] = useState<"all" | "custom" | "default">("all");
-  const { users, tags, page, total, totalPages, loading, loadError, tagError, tagsReady, retryTags, setPage, refresh, retry } =
-    useUserDirectory<UserWithOverrides>(search, filterTag, filterCustom);
+  const { users, tags, page, total, totalPages, loading, loadError, tagError, tagsReady, retryTags, sort, setSort, setPage, refresh, retry } =
+    useUserDirectory<UserWithOverrides>(search, filterTags, filterCustom);
   const results = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [saving, setSaving] = useState(false);
@@ -120,18 +122,12 @@ export function PermissionsList() {
 
   return (
     <div className="space-y-3">
-      <div role="search" aria-label="Filtrar permissões individuais" className="flex flex-wrap items-end gap-3 border-b border-[var(--color-border)] pb-3">
+      <div role="search" aria-label="Filtrar permissões individuais" className="flex flex-wrap items-start gap-3 border-b border-[var(--color-border)] pb-3">
         <div className="min-w-0 flex-[1_1_16rem]">
           <Input ref={searchInput} label="Buscar por nome ou e-mail" type="search" maxLength={254} value={search}
             onChange={event => setSearch(event.target.value)} />
         </div>
-        <label className="flex min-w-0 flex-[1_1_11rem] flex-col gap-1.5 text-sm font-medium xl:flex-[0_1_12rem]">
-          Tag
-          <select value={filterTag} disabled={!tagsReady} onChange={event => setFilterTag(event.target.value)} className={filterClass}>
-            <option value="all">Todas as tags</option>
-            {tags.map(tag => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
-          </select>
-        </label>
+        <UserDirectoryTagFilter tags={tags} selected={filterTags} ready={tagsReady} onChange={setFilterTags} />
         <label className="flex min-w-0 flex-[1_1_12rem] flex-col gap-1.5 text-sm font-medium xl:flex-[0_1_13rem]">
           Origem das permissões
           <select value={filterCustom} onChange={event => setFilterCustom(event.target.value as typeof filterCustom)} className={filterClass}>
@@ -140,6 +136,7 @@ export function PermissionsList() {
             <option value="default">Sem ajustes individuais</option>
           </select>
         </label>
+        <UserDirectorySortSelect value={sort} onChange={setSort} />
       </div>
 
       {loadError && (

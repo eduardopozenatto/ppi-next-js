@@ -2,7 +2,7 @@ import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from "react";
 import { Button } from "@/components/Button/Button";
 import { cn } from "@/lib/utils";
 import {
-  dayNames, eventTypes, formatCalendarDate, formatMonthName, hourLabel, periodDates, shiftDay, windowLabel,
+  dayNames, effectiveWindowsForDay, eventTypes, formatCalendarDate, formatMonthName, hourLabel, periodDates, shiftDay, validCalendarDate, windowsLabel,
   type CalendarDay, type CalendarEvent,
 } from "@/lib/calendar/dates";
 
@@ -17,14 +17,14 @@ const hourHeight = 34;
 const hours = Array.from({ length: 24 }, (_, hour) => hour * 60);
 
 function onDateKey(event: KeyboardEvent<HTMLElement>) {
-  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-calendar-date]");
+  const button = (event.target as HTMLElement).closest<HTMLElement>("[data-calendar-date]");
   if (!button) return;
   const offsets: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
   const offset = offsets[event.key];
   if (!offset || !button.dataset.calendarDate) return;
   event.preventDefault();
   const nextDate = shiftDay(button.dataset.calendarDate, offset);
-  const next = event.currentTarget.querySelector<HTMLButtonElement>(`[data-calendar-date="${nextDate}"]`);
+  const next = event.currentTarget.querySelector<HTMLElement>(`[data-calendar-date="${nextDate}"]`);
   if (!next) return;
   button.tabIndex = -1;
   next.tabIndex = 0;
@@ -93,7 +93,7 @@ export function CalendarDaySummary({ day, events, onDate, onEvent }: {
         <div>
           <h3 className="text-sm font-semibold first-letter:uppercase">{formatCalendarDate(day.date)}</h3>
           <p className="text-xs text-[var(--color-text-subtle)]">
-            {day.source === "weekly" ? "Envio de pedidos" : eventTypes[day.source].name} · {windowLabel(day.effective)}
+            {day.source === "weekly" ? "Envio de pedidos" : eventTypes[day.source].name} · {windowsLabel(effectiveWindowsForDay(day))}
           </p>
         </div>
         <Button variant="secondary" className="min-h-10 w-auto min-w-0 rounded-lg sm:min-w-0 px-3 py-1.5 text-sm" onClick={e => onDate(day.date, e.currentTarget)}>Adicionar evento</Button>
@@ -107,10 +107,11 @@ export function CalendarDaySummary({ day, events, onDate, onEvent }: {
   );
 }
 
-export function CalendarMonth({ days, events, selected, today, onDate, onEvent, onSummary }: SelectionProps & {
+export function CalendarMonth({ days, events, selected, today, onDate, onEvent, onSummary, batch }: SelectionProps & {
   days: CalendarDay[];
   events: Map<string, CalendarEvent[]>;
   onSummary: (date: string) => void;
+  batch?: { dates: ReadonlySet<string>; onToggle: (date: string, range: boolean, isolated: boolean) => void };
 }) {
   return (
     <div className="flex min-h-[24rem] flex-1 flex-col overflow-hidden rounded-lg border border-[var(--color-border)]">
@@ -121,25 +122,54 @@ export function CalendarMonth({ days, events, selected, today, onDate, onEvent, 
         {days.map(({ date }, index) => {
           const entries = events.get(date) ?? [];
           const inactive = !date.startsWith(selected.slice(0, 7));
+          const checked = batch?.dates.has(date) ?? false;
           return (
             <div key={date} className={cn(
               "relative min-h-11 min-w-0 border-[var(--color-border)] p-0.5 sm:min-h-23 sm:p-1",
               index % 7 !== 6 && "border-r", index < days.length - 7 && "border-b",
-              inactive && "bg-[var(--color-bg-subtle)]/55",
+              checked ? "bg-[var(--color-primary)]/15" : inactive && "bg-[var(--color-bg-subtle)]/55",
             )}>
-              <DateButton
-                date={date} selected={selected} today={today} focusDate={selected} inactive={inactive} fillCell
-                hasEvents={entries.length > 0} onClick={e => onDate(date, e.currentTarget)}
-                className="h-10 w-full sm:h-7 sm:w-8"
-              />
-              <div className="pointer-events-none relative z-10 mt-1 hidden space-y-0.5 sm:block [&>button]:pointer-events-auto">
-                {entries.slice(0, 2).map(event => <EventButton key={event.id} event={event} onEvent={onEvent} compact />)}
-                {entries.length > 2 && (
-                  <button type="button" onClick={() => onSummary(date)} className={cn("w-full truncate rounded px-1 text-left text-xs text-[var(--color-text-subtle)] hover:underline", gridFocus)}>
-                    +{entries.length - 2} <span className="sr-only">eventos em {formatCalendarDate(date)}</span>
-                  </button>
-                )}
-              </div>
+              {batch ? (
+                <label className={cn(
+                  "absolute inset-0.5 flex cursor-pointer select-none flex-col items-center justify-center gap-0.5 rounded-md text-xs hover:bg-[var(--color-bg-subtle)] focus-within:ring-2 focus-within:ring-inset focus-within:ring-[var(--color-primary)] sm:flex-row sm:items-start sm:justify-start sm:gap-1.5 sm:px-1 sm:pt-2.5",
+                  inactive && !checked && "text-[var(--color-text-subtle)]",
+                  date === today && "font-bold",
+                )} onClick={event => {
+                  if (event.target instanceof HTMLInputElement || (!event.shiftKey && !event.ctrlKey && !event.metaKey)) return;
+                  if (!validCalendarDate(date)) return;
+                  event.preventDefault();
+                  batch.onToggle(date, event.shiftKey, event.ctrlKey || event.metaKey);
+                }}>
+                  <input
+                    type="checkbox" data-calendar-date={date} tabIndex={date === selected ? 0 : -1}
+                    aria-label={formatCalendarDate(date) + (entries.length ? ", com eventos" : "")}
+                    aria-current={date === today ? "date" : undefined}
+                    checked={checked} disabled={!validCalendarDate(date)} className="size-3.5 shrink-0 accent-[var(--color-primary)]"
+                    onChange={event => {
+                      const click = event.nativeEvent;
+                      batch.onToggle(date, click instanceof MouseEvent && click.shiftKey,
+                        click instanceof MouseEvent && (click.ctrlKey || click.metaKey));
+                    }}
+                  />
+                  <span aria-hidden className="tabular-nums">{Number(date.slice(-2))}</span>
+                </label>
+              ) : (
+                <>
+                  <DateButton
+                    date={date} selected={selected} today={today} focusDate={selected} inactive={inactive} fillCell
+                    hasEvents={entries.length > 0} onClick={e => onDate(date, e.currentTarget)}
+                    className="h-10 w-full sm:h-7 sm:w-8"
+                  />
+                  <div className="pointer-events-none relative z-10 mt-1 hidden space-y-0.5 sm:block [&>button]:pointer-events-auto">
+                    {entries.slice(0, 2).map(event => <EventButton key={event.id} event={event} onEvent={onEvent} compact />)}
+                    {entries.length > 2 && (
+                      <button type="button" onClick={() => onSummary(date)} className={cn("w-full truncate rounded px-1 text-left text-xs text-[var(--color-text-subtle)] hover:underline", gridFocus)}>
+                        +{entries.length - 2} <span className="sr-only">eventos em {formatCalendarDate(date)}</span>
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           );
         })}
@@ -154,7 +184,7 @@ export function CalendarWeek({ days, events, selected, today, onDate, onEvent, o
   onSelect: (date: string) => void;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
-  const earliest = Math.min(...days.map(day => day.effective?.opening ?? 1440));
+  const earliest = Math.min(...days.map(day => effectiveWindowsForDay(day)[0]?.opening ?? 1440));
   const startHour = Math.min(7, earliest === 0 ? 0 : Math.floor(earliest / 60));
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = startHour * hourHeight;
@@ -168,7 +198,11 @@ export function CalendarWeek({ days, events, selected, today, onDate, onEvent, o
             <span aria-hidden className="text-xs text-[var(--color-text-subtle)]">{dayNames[i].slice(0, 3)}</span>
             <DateButton
               date={date} selected={selected} today={today} focusDate={selected} hasEvents={events.has(date)}
-              onClick={() => onSelect(date)} className="h-11 w-full"
+              onClick={e => {
+                const hasException = events.get(date)?.some(event => event.type !== "notice");
+                if (hasException) onDate(date, e.currentTarget);
+                else onSelect(date);
+              }} className="h-11 w-full"
             />
           </div>
         ))}
@@ -177,21 +211,21 @@ export function CalendarWeek({ days, events, selected, today, onDate, onEvent, o
         tabIndex={0} aria-label="Grade horária da semana">
         <div className="sticky top-0 z-20 grid grid-cols-[3.25rem_repeat(7,minmax(0,1fr))] border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)]" onKeyDown={onDateKey}>
           <div className="self-center text-center text-xs text-[var(--color-text-subtle)]">BRT</div>
-          {days.map(({ date, source, effective }, i) => (
-            <div key={date} className="min-w-0 space-y-1 border-l border-[var(--color-border)] px-1 py-1.5 lg:px-2">
+          {days.map((day, i) => (
+            <div key={day.date} className="min-w-0 space-y-1 border-l border-[var(--color-border)] px-1 py-1.5 lg:px-2">
               <div className="flex flex-wrap items-center gap-x-1">
                 <span aria-hidden className="text-xs text-[var(--color-text-subtle)]">{dayNames[i].slice(0, 3)}</span>
-                <DateButton date={date} selected={selected} today={today} focusDate={selected} onClick={e => onDate(date, e.currentTarget)} className="size-7" />
+                <DateButton date={day.date} selected={selected} today={today} focusDate={selected} onClick={e => onDate(day.date, e.currentTarget)} className="size-7" />
               </div>
               <p className="break-words text-xs font-medium">
-                {source !== "weekly" && <span className="block">{eventTypes[source].name}</span>}
-                {windowLabel(effective)}
+                {day.source !== "weekly" && <span className="block">{eventTypes[day.source].name}</span>}
+                {windowsLabel(effectiveWindowsForDay(day))}
               </p>
-              {events.get(date)?.slice(0, 2).map(event => <EventButton key={event.id} event={event} onEvent={onEvent} compact />)}
-              {(events.get(date)?.length ?? 0) > 2 && (
-                <button type="button" onClick={() => onSelect(date)} className={cn("rounded px-1 text-xs hover:underline", gridFocus)}
-                  aria-label={`Mostrar mais eventos em ${formatCalendarDate(date)}`}>
-                  +{(events.get(date)?.length ?? 0) - 2}
+              {events.get(day.date)?.slice(0, 2).map(event => <EventButton key={event.id} event={event} onEvent={onEvent} compact />)}
+              {(events.get(day.date)?.length ?? 0) > 2 && (
+                <button type="button" onClick={() => onSelect(day.date)} className={cn("rounded px-1 text-xs hover:underline", gridFocus)}
+                  aria-label={`Mostrar mais eventos em ${formatCalendarDate(day.date)}`}>
+                  +{(events.get(day.date)?.length ?? 0) - 2}
                 </button>
               )}
             </div>
@@ -201,17 +235,17 @@ export function CalendarWeek({ days, events, selected, today, onDate, onEvent, o
             <div aria-hidden>
               {hours.map(hour => <div key={hour} className="h-[34px] border-b border-[var(--color-border)] pt-1 text-center text-xs tabular-nums text-[var(--color-text-subtle)]">{hourLabel(hour)}</div>)}
             </div>
-            {days.map(({ date, effective, source }) => (
-              <div key={date} className="relative min-w-0 border-l border-[var(--color-border)] bg-[var(--color-bg-subtle)]/45">
-                {effective && (
-                  <div aria-hidden className={cn("pointer-events-none absolute inset-x-0", source === "special_hours" ? "bg-[var(--color-primary)]/20" : "bg-[var(--color-primary)]/8")}
+            {days.map(day => (
+              <div key={day.date} className="relative min-w-0 border-l border-[var(--color-border)] bg-[var(--color-bg-subtle)]/45">
+                {effectiveWindowsForDay(day).map(effective => (
+                  <div key={effective.opening} aria-hidden className={cn("pointer-events-none absolute inset-x-0", day.source === "special_hours" ? "bg-[var(--color-primary)]/20" : "bg-[var(--color-primary)]/8")}
                     style={{ top: effective.opening / 60 * hourHeight, height: (effective.closing - effective.opening) / 60 * hourHeight }}
                   />
-                )}
+                ))}
                 {hours.map(hour => (
                   <button
-                    type="button" key={hour} tabIndex={-1} aria-label={`${formatCalendarDate(date)}, ${hourLabel(hour)}`}
-                    onClick={e => onDate(date, e.currentTarget, hour)}
+                    type="button" key={hour} tabIndex={-1} aria-label={`${formatCalendarDate(day.date)}, ${hourLabel(hour)}`}
+                    onClick={e => onDate(day.date, e.currentTarget, hour)}
                     className="relative block h-[34px] w-full border-b border-[var(--color-border)] hover:bg-[var(--color-primary)]/15"
                   />
                 ))}

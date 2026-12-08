@@ -28,50 +28,54 @@ export async function listItems(
   next: NextFunction
 ): Promise<void> {
   try {
-    const { search, searchDescription, category, categoryId, availableOnly, page, limit, includeInactive } =
+    const { search, searchDescription, category, categoryId, categoryIds, availableOnly, sort, page, limit, includeInactive } =
       inventoryQuerySchema.parse(req.query);
 
-    const whereClause: Prisma.InventoryItemWhereInput = {};
-
+    const filters: Prisma.Sql[] = [];
     if (search) {
-      if (searchDescription === 'true') {
-        const literal = search.replace(/[\\%_]/g, '\\$&');
-        whereClause.OR = [
-          { name: { contains: literal, mode: 'insensitive' } },
-          { description: { contains: literal, mode: 'insensitive' } },
-        ];
-      } else {
-        whereClause.name = { contains: search, mode: 'insensitive' };
-      }
+      const literal = searchDescription === 'true' ? search.replace(/[\\%_]/g, '\\$&') : search;
+      const pattern = `%${literal}%`;
+      filters.push(searchDescription === 'true'
+        ? Prisma.sql`(i."name" ILIKE ${pattern} OR i."description" ILIKE ${pattern})`
+        : Prisma.sql`i."name" ILIKE ${pattern}`);
     }
+    if (categoryIds) filters.push(Prisma.sql`i."categoryId" = ANY(${categoryIds}::text[])`);
+    else if (categoryId) filters.push(Prisma.sql`i."categoryId" = ${categoryId}`);
+    if (category) filters.push(Prisma.sql`EXISTS (
+      SELECT 1 FROM "categories" c WHERE c."id" = i."categoryId" AND c."name" ILIKE ${category}
+    )`);
+    if (availableOnly === 'true') filters.push(Prisma.sql`i."availableQuantity" > 0`);
+    if (includeInactive !== 'true') filters.push(Prisma.sql`i."isActive" = true`);
 
-    if (categoryId) whereClause.categoryId = categoryId;
-    if (category) {
-      whereClause.category = {
-        name: { equals: category, mode: 'insensitive' },
-      };
-    }
-
-    if (availableOnly === 'true') whereClause.availableQuantity = { gt: 0 };
-    if (includeInactive !== 'true') {
-      whereClause.isActive = true;
-    }
-
+    const where = filters.length ? Prisma.sql`WHERE ${Prisma.join(filters, ' AND ')}` : Prisma.empty;
+    const byName = Prisma.sql`normalize(lower("name" COLLATE "pt-BR-x-icu")) COLLATE "pt-BR-x-icu"`;
+    const order = sort ? Prisma.sql`${byName} ${sort === 'name-desc' ? Prisma.sql`DESC` : Prisma.sql`ASC`}` : Prisma.sql`"name" ASC`;
     const canManageStock = req.user?.userPermissions.manipular_estoque === true;
-    const total = await prisma.inventoryItem.count({ where: whereClause });
-    const items = await prisma.inventoryItem.findMany({
-      where: whereClause,
-      include: {
-        category: true,
-        loanItems: canManageStock ? {
-          where: { loan: { status: { in: ['pending', 'in_review'] } } },
-          select: { quantity: true },
-        } : false,
-      },
-      skip: (page - 1) * limit,
-      take: limit,
-      orderBy: [{ name: 'asc' }, { id: 'asc' }],
-    });
+    const { items, total } = await prisma.$transaction(async tx => {
+      const [match] = await tx.$queryRaw<{ ids: string[]; total: number }[]>`
+        WITH matches AS (SELECT i."id", i."name" FROM "inventory_items" i ${where})
+        SELECT COUNT(*)::integer AS total,
+          ARRAY(SELECT "id" FROM matches ORDER BY ${order}, "id" ASC
+            LIMIT ${limit} OFFSET ${(page - 1) * limit}) AS ids
+        FROM matches
+      `;
+      const records = await tx.inventoryItem.findMany({
+        where: { id: { in: match.ids } },
+        include: {
+          category: true,
+          loanItems: canManageStock ? {
+            where: { loan: { status: { in: ['pending', 'in_review'] } } },
+            select: { quantity: true },
+          } : false,
+        },
+      });
+      const itemsById = new Map(records.map(item => [item.id, item]));
+      const items = match.ids.flatMap(id => {
+        const item = itemsById.get(id);
+        return item ? [item] : [];
+      });
+      return { items, total: match.total };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 
     // Mapeamos para o formato esperado pelo frontend (LabInventoryListItem)
     const formattedItems = items.map((item) => ({

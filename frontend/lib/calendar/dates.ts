@@ -13,14 +13,16 @@ export type CalendarEvent = {
   publicTitle: string | null;
   opening: number | null;
   closing: number | null;
+  windows?: CalendarWindow[] | null;
 };
 export type CalendarDay = {
   date: string;
   standard: CalendarWindow | null;
   effective: CalendarWindow | null;
+  effectiveWindows?: CalendarWindow[];
   source: Exclude<CalendarEventType, "notice"> | "weekly";
 };
-export type WeeklyRule = CalendarWindow & { revision: number; weekdays: number[] };
+export type WeeklyRule = CalendarWindow & { revision: number; weekdays: number[]; weeklyWindows?: CalendarWindow[][] };
 export type CalendarPeriod = { weekly: WeeklyRule; events: CalendarEvent[]; days: CalendarDay[] };
 
 export const eventTypes = {
@@ -56,6 +58,20 @@ export function shiftDay(date: string, days: number) {
   const value = utc(date);
   value.setUTCDate(value.getUTCDate() + days);
   return iso(value);
+}
+
+export const calendarSelectionLimit = 366;
+
+export function addCalendarRange(selection: ReadonlySet<string>, from: string, to: string) {
+  if (!validCalendarDate(from) || !validCalendarDate(to) || from > to || to > shiftDay(from, calendarSelectionLimit - 1)) {
+    return null;
+  }
+  const dates = new Set(selection);
+  for (let date = from; date <= to; date = shiftDay(date, 1)) {
+    dates.add(date);
+    if (dates.size > calendarSelectionLimit) return null;
+  }
+  return dates;
 }
 
 export function shiftPeriod(date: string, view: CalendarView, amount: number) {
@@ -110,4 +126,17 @@ export function minutesFromTime(value: string) {
 export function windowLabel(window: CalendarWindow | null) {
   if (!window) return "Sem solicitações";
   return `${hourLabel(window.opening)}–${hourLabel(window.closing)}`;
+}
+
+export function weeklyWindowsForDay(weekly: WeeklyRule, day: number) {
+  if (weekly.weeklyWindows) return weekly.weeklyWindows[day - 1] ?? [];
+  return weekly.weekdays.includes(day) ? [{ opening: weekly.opening, closing: weekly.closing }] : [];
+}
+
+export function effectiveWindowsForDay(day: Pick<CalendarDay, "effective" | "effectiveWindows">) {
+  return day.effectiveWindows ?? (day.effective ? [day.effective] : []);
+}
+
+export function windowsLabel(windows: CalendarWindow[]) {
+  return windows.length ? windows.map(windowLabel).join(" · ") : windowLabel(null);
 }

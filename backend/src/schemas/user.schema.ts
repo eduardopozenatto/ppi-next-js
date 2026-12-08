@@ -6,9 +6,14 @@ import { tagPermissionsSchema } from './tag.schema';
 export const searchUsersSchema = z.object({
   search: z.string().trim().max(254).default(''),
   tagId: z.string().trim().min(1).max(128).nullable().optional(),
+  tagIds: z.array(z.string().trim().min(1).max(128)).transform(ids => [...new Set(ids)]).optional(),
+  includeUntagged: z.boolean().optional(),
   origin: z.enum(['custom', 'default']).optional(),
+  sort: z.enum(['recent', 'name-asc', 'name-desc']).default('recent'),
   page: z.number().int().min(1).max(1_000_000).default(1),
-});
+}).refine(({ tagId, tagIds, includeUntagged }) =>
+  tagId === undefined || (tagIds === undefined && includeUntagged === undefined),
+);
 
 export const updateUserSchema = z.object({
   name: z.string().min(2, 'O nome deve ter no mínimo 2 caracteres').optional(),

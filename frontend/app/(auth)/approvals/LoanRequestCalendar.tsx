@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/Button/Button";
+import { Input } from "@/components/Input/Input";
 import { loanDateAfter } from "@/lib/validations/loan";
 import { cn } from "@/lib/utils";
 import { CalendarDaySummary, CalendarMonth, CalendarWeek, CalendarYear } from "./CalendarViews";
@@ -10,13 +11,14 @@ import {
   calendarAccessDenied, CalendarBulkEditor, CalendarDialog, CalendarEventEditor, CalendarWeeklyEditor, fetchCalendarPeriod,
 } from "./CalendarEditor";
 import {
-  periodDates, periodTitle, shiftPeriod, validCalendarDate, type CalendarEvent, type CalendarPeriod, type CalendarView, type WeeklyRule,
+  addCalendarRange, calendarSelectionLimit, periodDates, periodTitle, shiftPeriod, validCalendarDate, type CalendarEvent, type CalendarPeriod, type CalendarView, type WeeklyRule,
 } from "@/lib/calendar/dates";
 
-type EditorSelection = { kind: "weekly" } | { kind: "bulk"; date: string } | { kind: "event"; date: string; event?: CalendarEvent; opening?: number };
+type EditorSelection = { kind: "weekly" } | { kind: "bulk"; date: string; dates?: string[] } | { kind: "event"; date: string; event?: CalendarEvent; opening?: number };
 type Editor = EditorSelection & { weekly: WeeklyRule };
 type LoadResult = { key: string; data?: CalendarPeriod; error?: "forbidden" | "unavailable" };
 const button = "min-h-11 w-auto min-w-0 rounded-lg sm:min-w-0 px-3 py-2 text-sm";
+const selectionLimitMessage = `Selecione até ${calendarSelectionLimit} datas por lote.`;
 const views = { week: "Semana", month: "Mês", year: "Ano" } satisfies Record<CalendarView, string>;
 
 export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => void }) {
@@ -32,6 +34,11 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
   const [retry, setRetry] = useState(0);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [status, setStatus] = useState("");
+  const [selectedDates, setSelectedDates] = useState<Set<string> | null>(null);
+  const [range, setRange] = useState({ from: selected, to: selected });
+  const [selectionError, setSelectionError] = useState("");
+  const anchor = useRef<string | null>(null);
+  const calendar = useRef<HTMLElement>(null);
   const dialogTrigger = useRef<HTMLElement | null>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const summary = useRef<HTMLDivElement>(null);
@@ -66,6 +73,7 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
     }
     return byDate;
   }, [data]);
+  const selecting = view === "month" && selectedDates !== null;
   const activeDay = data?.days.find(day => day.date === selected);
   const previous = shiftPeriod(selected, view, -1);
   const following = shiftPeriod(selected, view, 1);
@@ -100,15 +108,76 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
     requestAnimationFrame(restoreFocus);
   }
 
+  function startSelection() {
+    anchor.current = null;
+    setSelectedDates(new Set());
+    setRange({ from: selected, to: selected });
+    setSelectionError("");
+    setStatus("");
+    requestAnimationFrame(() => calendar.current?.querySelector<HTMLElement>('input[data-calendar-date][tabindex="0"]')?.focus());
+  }
+
+  function clearSelection(exit = false) {
+    anchor.current = null;
+    setSelectedDates(exit ? null : new Set());
+    setSelectionError("");
+    if (exit) requestAnimationFrame(() => {
+      const trigger = toolbar.current?.querySelector<HTMLButtonElement>("button[data-calendar-selection-trigger]:not(:disabled)");
+      (trigger ?? toolbar.current?.querySelector<HTMLButtonElement>("button:not(:disabled)"))?.focus();
+    });
+  }
+
+  function toggleDate(date: string, extend: boolean, isolated: boolean) {
+    if (!selectedDates) return;
+    if (extend && anchor.current) {
+      const [from, to] = [anchor.current, date].sort();
+      const next = addCalendarRange(selectedDates, from, to);
+      if (!next) {
+        setSelectionError(selectionLimitMessage);
+        return;
+      }
+      setSelectedDates(next);
+    } else {
+      if (!selectedDates.has(date) && selectedDates.size >= calendarSelectionLimit) {
+        setSelectionError(selectionLimitMessage);
+        return;
+      }
+      const next = new Set(selectedDates);
+      if (!next.delete(date)) next.add(date);
+      if (!isolated && !extend) anchor.current = date;
+      setSelectedDates(next);
+    }
+    setSelectionError("");
+  }
+
+  function addRange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedDates) return;
+    if (!validCalendarDate(range.from) || !validCalendarDate(range.to) || range.from > range.to) {
+      setSelectionError("Informe um intervalo de datas válido.");
+      return;
+    }
+    const next = addCalendarRange(selectedDates, range.from, range.to);
+    if (next) setSelectedDates(next);
+    setSelectionError(next ? "" : selectionLimitMessage);
+  }
+
   function finish(message: string, date?: string) {
     if (date && date !== selected) navigate(date);
     setStatus(message);
     refresh();
     closeEditor();
+    if (selecting) clearSelection(true);
   }
 
   function openDate(date: string, trigger: HTMLElement, opening?: number) {
     if (!validCalendarDate(date)) return;
+    const existing = events.get(date)?.find(event => event.type !== "notice");
+    if (existing) openEvent(existing, trigger);
+    else openNewEvent(date, trigger, opening);
+  }
+
+  function openNewEvent(date: string, trigger: HTMLElement, opening?: number) {
     openEditor({ kind: "event", date, opening }, trigger);
     navigate(date);
   }
@@ -122,7 +191,9 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
   const editorActions = { onClose: closeEditor, onRefresh: refresh, onDenied: onAccessDenied };
 
   return (
-    <section aria-label="Calendário de solicitações" className="flex min-h-[max(26rem,calc(100dvh-12rem))] min-w-0 flex-col gap-3">
+    <section ref={calendar} aria-label="Calendário de solicitações" onKeyDown={event => {
+      if (event.key === "Escape" && selecting && !editor) clearSelection(true);
+    }} className="flex min-h-[max(26rem,calc(100dvh-12rem))] min-w-0 flex-col gap-3">
       <div ref={toolbar} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Button variant="secondary" className={button} onClick={() => navigate(today)}>Hoje</Button>
@@ -136,18 +207,54 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
           </div>
           <h2 className="font-semibold first-letter:uppercase text-[var(--color-text)] sm:text-lg">{periodTitle(selected, view)}</h2>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="Visão do calendário" className="inline-flex rounded-lg border border-[var(--color-border)] p-0.5">
-            {(Object.keys(views) as CalendarView[]).map(option => (
-              <Button variant="ghost" key={option} className={cn(button, "min-h-9 px-2.5 py-1.5", option === view && "bg-[var(--color-bg-subtle)] font-semibold")}
-                aria-pressed={option === view} onClick={() => navigate(selected, option)}>{views[option]}</Button>
-            ))}
+        {!selecting && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div role="group" aria-label="Visão do calendário" className="inline-flex rounded-lg border border-[var(--color-border)] p-0.5">
+              {(Object.keys(views) as CalendarView[]).map(option => (
+                <Button variant="ghost" key={option} className={cn(button, "min-h-9 px-2.5 py-1.5", option === view && "bg-[var(--color-bg-subtle)] font-semibold")}
+                  aria-pressed={option === view} onClick={() => navigate(selected, option)}>{views[option]}</Button>
+              ))}
+            </div>
+            {view === "month" && (
+              <Button data-calendar-selection-trigger="" variant="secondary" className={button} disabled={!data} onClick={startSelection}>
+                Selecionar datas
+              </Button>
+            )}
+            <Button variant="secondary" className={button} disabled={!data} onClick={e => openEditor({ kind: "weekly" }, e.currentTarget)}>Horário padrão</Button>
+            <Button variant="secondary" className={button} disabled={!data} onClick={e => openEditor({ kind: "bulk", date: selected }, e.currentTarget)}>Aplicar em vários dias</Button>
+            <Button className={button + " [.dark_&]:text-slate-950"} disabled={!data} onClick={e => openNewEvent(selected, e.currentTarget)}>Novo evento</Button>
           </div>
-          <Button variant="secondary" className={button} disabled={!data} onClick={e => openEditor({ kind: "weekly" }, e.currentTarget)}>Horário padrão</Button>
-          <Button variant="secondary" className={button} disabled={!data} onClick={e => openEditor({ kind: "bulk", date: selected }, e.currentTarget)}>Aplicar em vários dias</Button>
-          <Button className={button + " [.dark_&]:text-slate-950"} disabled={!data} onClick={e => openDate(selected, e.currentTarget)}>Novo evento</Button>
-        </div>
+        )}
       </div>
+
+      {selecting && (
+        <section aria-label="Seleção de datas" className="space-y-2 rounded-lg border border-[var(--color-border)] p-3">
+          <form onSubmit={addRange} className="flex flex-wrap items-end gap-2">
+            <div className="grid min-w-0 grid-cols-2 gap-2">
+              <Input type="date" label="De" value={range.from} required
+                onChange={event => setRange({ ...range, from: event.target.value })} />
+              <Input type="date" label="Até" value={range.to} required
+                onChange={event => setRange({ ...range, to: event.target.value })} />
+            </div>
+            <Button type="submit" variant="secondary" className={button}>Adicionar intervalo</Button>
+          </form>
+          <p className="text-xs text-[var(--color-text-subtle)]">Marque uma data com toque, Espaço ou Ctrl/Cmd + clique. Use Shift + clique para marcar um intervalo.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="status" className="mr-auto text-sm font-medium">
+              {selectedDates.size === 1 ? "1 data selecionada" : `${selectedDates.size} datas selecionadas`}
+            </p>
+            <Button variant="ghost" className={button} disabled={!selectedDates.size} onClick={() => clearSelection()}>
+              Limpar seleção
+            </Button>
+            <Button variant="secondary" className={button} onClick={() => clearSelection(true)}>Cancelar seleção</Button>
+            <Button className={button + " [.dark_&]:text-slate-950"} disabled={!data || !selectedDates.size} onClick={event => {
+              const dates = [...selectedDates].sort();
+              openEditor({ kind: "bulk", date: dates[0], dates }, event.currentTarget);
+            }}>Aplicar horários</Button>
+          </div>
+          {selectionError && <p role="alert" className="text-sm text-[var(--color-danger)]">{selectionError}</p>}
+        </section>
+      )}
 
       {status && <p role="status" className="text-sm text-[var(--color-text-subtle)]">{status}</p>}
       {!current && <p role="status" className="py-4 text-sm">Carregando calendário…</p>}
@@ -160,7 +267,7 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
       )}
 
       {data && view === "month" && (
-        <CalendarMonth {...selection} days={data.days} onSummary={date => {
+        <CalendarMonth {...selection} days={data.days} batch={selecting ? { dates: selectedDates, onToggle: toggleDate } : undefined} onSummary={date => {
           navigate(date);
           requestAnimationFrame(() => summary.current?.focus());
         }} />
@@ -171,9 +278,9 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
       {data && view === "year" && (
         <CalendarYear {...selection} onSelect={date => navigate(date, "month")} />
       )}
-      {activeDay && view !== "year" && (
+      {activeDay && view !== "year" && !selecting && (
         <div ref={summary} tabIndex={-1} className="focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
-          <CalendarDaySummary day={activeDay} events={events.get(selected) ?? []} onDate={openDate} onEvent={openEvent} />
+          <CalendarDaySummary day={activeDay} events={events.get(selected) ?? []} onDate={openNewEvent} onEvent={openEvent} />
         </div>
       )}
 
@@ -184,7 +291,7 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
           {editor.kind === "weekly"
             ? <CalendarWeeklyEditor initial={editor.weekly} {...editorActions} onSaved={finish} />
             : editor.kind === "bulk"
-              ? <CalendarBulkEditor date={editor.date} weekly={editor.weekly} onClose={closeEditor} onDenied={onAccessDenied}
+              ? <CalendarBulkEditor date={editor.date} weekly={editor.weekly} initialDates={editor.dates} onClose={closeEditor} onDenied={onAccessDenied}
                   onSaved={(count, date) => finish(count === 1 ? "Exceção cadastrada em 1 dia." : `Exceções cadastradas em ${count} dias.`, date)} />
               : <CalendarEventEditor
                 date={editor.date} initial={editor.event} opening={editor.opening} weekly={data?.weekly ?? editor.weekly}
