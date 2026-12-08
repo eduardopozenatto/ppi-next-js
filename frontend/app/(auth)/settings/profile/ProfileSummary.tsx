@@ -22,10 +22,15 @@ function formatPhone(value: string): string {
   return `(${digits.slice(0, 2)}) ${digits.slice(2, split)}-${digits.slice(split)}`;
 }
 
-function ContactStatus({ id, saved, verified, changed, pending }: {
+function ContactStatus({ id, saved, verified, changed, pending, verificationAvailable = true }: {
   id: string; saved: boolean; verified: boolean; changed: boolean; pending: boolean;
+  verificationAvailable?: boolean;
 }) {
-  const text = changed ? "Novo contato a verificar" : verified ? "Verificado" : saved ? "Aguardando verificação" : "Sem contato cadastrado";
+  const text = changed
+    ? (verificationAvailable ? "Novo contato a verificar" : "Alteração não salva")
+    : verified ? "Verificado"
+    : saved ? (verificationAvailable ? "Aguardando verificação" : "Não verificado")
+    : "Sem contato cadastrado";
   return (
     <span id={id} role="status" className={`ml-2 inline-flex rounded-md px-1.5 py-0.5 text-xs font-medium ${verified
       ? "bg-emerald-700/10 text-emerald-800 [.dark_&]:text-emerald-300"
@@ -63,7 +68,7 @@ export function ProfileSummary() {
   const [nameFeedback, setNameFeedback] = useState<{ text: string; error?: boolean } | null>(null);
   const [requestingEmail, setRequestingEmail] = useState(false);
   const [confirmingEmail, setConfirmingEmail] = useState(false);
-  const [requestingPhone, setRequestingPhone] = useState(false);
+  const [savingPhone, setSavingPhone] = useState(false);
   const [confirmingPhone, setConfirmingPhone] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
@@ -75,6 +80,7 @@ export function ProfileSummary() {
   const phoneChanged = phoneDigits(phone) !== phoneDigits(user.phone ?? "");
   const emailVerified = user.emailVerified === true && !emailChanged;
   const phoneVerified = user.phoneVerified === true && !phoneChanged;
+  const phoneVerificationAvailable = user.phoneVerificationAvailable === true;
 
   // Uma conta é considerada institucional se possuir matrícula ou e-mail institucional
   const isInstitutional = Boolean(user.matricula || user.email?.includes("@iffarroupilha.edu.br"));
@@ -148,26 +154,33 @@ export function ProfileSummary() {
     }
   }
 
-  /* ─── Solicitar Troca de Telefone ─────────────────── */
-  async function handleRequestPhoneChange() {
-    if (requestingPhone || phoneVerified) return;
-    if (!/^\d{10,11}$/.test(phoneDigits(phone))) {
+  async function handlePhoneAction() {
+    if (savingPhone || (phoneVerificationAvailable ? phoneVerified : !phoneChanged)) return;
+    const digits = phoneDigits(phone);
+    if (!/^\d{10,11}$/.test(digits) && (digits || phoneVerificationAvailable)) {
       addToast({ variant: "error", title: "Telefone inválido", message: "Informe um número de telefone com DDD válido." });
       return;
     }
 
-    setRequestingPhone(true);
+    setSavingPhone(true);
     try {
+      if (!phoneVerificationAvailable) {
+        await api.patch("/auth/me", { phone: digits });
+        await refreshUser();
+        addToast({ variant: "success", title: digits ? "Telefone de contato salvo" : "Telefone de contato removido" });
+        return;
+      }
+
       await api.post("/auth/request-phone-change", { newPhone: phone.trim() });
       setPendingPhone(phone.trim());
       setPhoneCode("");
       setPhoneModalOpen(true);
-
       addToast({ variant: "info", title: "Código SMS enviado", message: `Código enviado para ${phone.trim()}.` });
     } catch (err) {
-      addToast({ variant: "error", title: "Erro", message: err instanceof Error ? err.message : "Falha ao enviar SMS" });
+      const fallback = phoneVerificationAvailable ? "Falha ao enviar SMS" : "Não foi possível salvar o telefone.";
+      addToast({ variant: "error", title: "Erro", message: err instanceof Error ? err.message : fallback });
     } finally {
-      setRequestingPhone(false);
+      setSavingPhone(false);
     }
   }
 
@@ -317,11 +330,11 @@ export function ProfileSummary() {
             <label htmlFor="profile-phone" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
               Telefone
               <ContactStatus id="profile-phone-status" saved={Boolean(user.phone)} verified={phoneVerified}
-                changed={phoneChanged} pending={confirmingPhone} />
+                changed={phoneChanged} pending={confirmingPhone} verificationAvailable={phoneVerificationAvailable} />
             </label>
             <input
               id="profile-phone"
-              aria-describedby="profile-phone-status"
+              aria-describedby={phoneVerificationAvailable ? "profile-phone-status" : "profile-phone-status profile-phone-help"}
               type="tel"
               placeholder="(54) 99123-4567"
               value={phone}
@@ -329,10 +342,19 @@ export function ProfileSummary() {
               className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
             />
           </div>
-          <Button type="button" variant="secondary" onClick={handleRequestPhoneChange} disabled={requestingPhone || phoneVerified || !phone.trim()} className="sm:w-auto">
-            {requestingPhone ? "Enviando SMS..." : phoneVerified ? "Telefone verificado" : "Verificar telefone"}
+          <Button type="button" variant="secondary" onClick={handlePhoneAction}
+            disabled={savingPhone || (phoneVerificationAvailable ? phoneVerified || !phone.trim() : !phoneChanged)}
+            className="sm:w-auto">
+            {phoneVerificationAvailable
+              ? savingPhone ? "Enviando SMS..." : phoneVerified ? "Telefone verificado" : "Verificar telefone"
+              : savingPhone ? "Salvando..." : "Salvar telefone"}
           </Button>
         </div>
+        {!phoneVerificationAvailable && (
+          <p id="profile-phone-help" className="text-sm text-[var(--color-text-subtle)]">
+            A verificação por SMS está indisponível. Para recuperar a senha, use seu e-mail verificado.
+          </p>
+        )}
       </div>
 
       <div className="min-w-0 space-y-4">

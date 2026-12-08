@@ -4,6 +4,12 @@ import { env } from '../config/env';
 import { AppError } from '../middlewares/errorHandler';
 import { sendSmsCode } from '../utils/sms';
 
+export function canSendPhoneVerification() {
+  const localMode = 'PHONE_VERIFICATION_LOG_CODE' in env && env.PHONE_VERIFICATION_LOG_CODE === true;
+  return localMode || [env.TWILIO_ACCOUNT_SID, env.TWILIO_AUTH_TOKEN, env.TWILIO_PHONE_NUMBER]
+    .every(value => Boolean(value?.trim()));
+}
+
 export function normalizePhone(input: string) {
   const digits = input.replace(/\D/g, '');
   return /^55\d{10,11}$/.test(digits) ? digits.slice(2) : digits;
@@ -15,6 +21,10 @@ function digest(userId: string, phone: string, code: string) {
 }
 
 export async function requestPhoneCode(userId: string, phone: string) {
+  if (!canSendPhoneVerification()) {
+    throw new AppError('A verificação por SMS está indisponível. Para recuperar a senha, use seu e-mail verificado.', 503);
+  }
+
   const challenge = await prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
     const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { phone: true, phoneVerifiedAt: true } });

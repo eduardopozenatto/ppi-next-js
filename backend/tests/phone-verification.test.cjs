@@ -8,6 +8,7 @@ test('vincula o SMS à conta e ao telefone e impede reenvio para contato verific
 }, async t => {
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
   process.env.JWT_SECRET = 'segredo-local-de-telefone';
+  process.env.PHONE_VERIFICATION_LOG_CODE = '0';
   process.env.TWILIO_ACCOUNT_SID = 'ACfixture';
   process.env.TWILIO_AUTH_TOKEN = 'fixture';
   process.env.TWILIO_PHONE_NUMBER = '+15555550123';
@@ -51,6 +52,7 @@ test('vincula o SMS à conta e ao telefone e impede reenvio para contato verific
 
   assert.equal((await profile()).emailVerified, true);
   assert.equal((await profile()).phoneVerified, false);
+  assert.equal((await profile()).phoneVerificationAvailable, true);
   assert.equal((await send()).status, 503);
   assert.equal((await confirm('54991234567')).status, 400);
 

@@ -20,7 +20,7 @@ import {
   confirmPhoneChangeSchema,
 } from '../schemas/auth.schema';
 import { confirmPasswordRecovery, requestPasswordRecovery } from '../services/password-recovery';
-import { confirmPhoneCode, normalizePhone, requestPhoneCode } from '../services/phone-verification';
+import { canSendPhoneVerification, confirmPhoneCode, normalizePhone, requestPhoneCode } from '../services/phone-verification';
 import { z } from 'zod';
 import { confirmContactEmail, requestContactCode } from '../services/email-verification';
 import { storageService } from '../services/storage.service';
@@ -280,6 +280,7 @@ export async function getMe(
       phone: req.user.phone,
       emailVerified: req.user.emailVerified,
       phoneVerified: req.user.phoneVerified,
+      phoneVerificationAvailable: canSendPhoneVerification(),
       matricula: req.user.matricula,
       avatarUrl: req.user.avatarUrl,
       tag: req.user.tag,
