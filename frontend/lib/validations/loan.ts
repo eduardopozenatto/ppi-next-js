@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parsePickup } from "../loan-pickup";
 
 const campusDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" });
 
@@ -61,6 +62,7 @@ export const newLoanSchema = z.object({
   itemId: z.string().min(1, "Selecione um item"),
   quantity: z.number().int().min(1).max(99),
   dueDate: loanReturnDateSchema,
+  pickup: z.string().refine(value => parsePickup(value) !== null, "Informe a data e hora da retirada."),
   notes: z.string().optional(),
 });
 

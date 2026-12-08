@@ -23,7 +23,13 @@ export type CalendarDay = {
   source: Exclude<CalendarEventType, "notice"> | "weekly";
 };
 export type WeeklyRule = CalendarWindow & { revision: number; weekdays: number[]; weeklyWindows?: CalendarWindow[][] };
-export type CalendarPeriod = { weekly: WeeklyRule; events: CalendarEvent[]; days: CalendarDay[] };
+export type CalendarPeriod = {
+  weekly: WeeklyRule;
+  events: CalendarEvent[];
+  days: CalendarDay[];
+  pickups?: { id: string; at: string; borrowerName: string; conflict: boolean }[];
+  pickupConflicts?: string[];
+};
 
 export const eventTypes = {
   holiday: { name: "Feriado", style: "bg-[var(--color-danger)]/10 text-[var(--color-danger)]" },

@@ -19,6 +19,8 @@ export interface Loan {
   status: LoanStatus;
   loanDate: string;
   dueDate: string;
+  proposedPickupAt?: string;
+  confirmedPickupAt?: string;
   returnedDate?: string;
   notes?: string;
   labObservation?: string;

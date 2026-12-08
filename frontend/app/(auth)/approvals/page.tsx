@@ -12,6 +12,7 @@ import { PageHeader } from "@/components/shared/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/Button/Button";
 import { approvalDateError, displayReturnDay, loanDateAfter, parseReturnDay, requestedReturnDay } from "@/lib/validations/loan";
+import { formatPickup, parsePickup, pickupInputValue } from "@/lib/loan-pickup";
 import { formatDate } from "@/lib/utils";
 import { api, ApiRequestError } from "@/lib/api/client";
 import { useSearchParams } from "next/navigation";
@@ -76,6 +77,7 @@ function ApprovalsQueue() {
   const detailModal = action === "review" ? selected : null;
   const awaitingDecision = detailModal?.status === "pending" || detailModal?.status === "in_review";
   const inProgress = detailModal?.status === "active" || detailModal?.status === "overdue";
+  const detailPickup = detailModal?.confirmedPickupAt ?? detailModal?.proposedPickupAt;
   const dialogOpen = Boolean(selected);
 
   useEffect(() => {
@@ -104,6 +106,8 @@ function ApprovalsQueue() {
   }, [action, selectedId, selected?.updatedAt]);
 
   const [dueDate, setDueDate] = useState("");
+  const [pickupInput, setPickupInput] = useState("");
+  const [pickupError, setPickupError] = useState("");
   const [returnCondition, setReturnCondition] = useState<LoanReturnCondition>("normal");
   const [damagedQuantities, setDamagedQuantities] = useState<Record<string, string>>({});
   const [returnObservation, setReturnObservation] = useState("");
@@ -281,11 +285,22 @@ function ApprovalsQueue() {
   const requestedDay = approveModal ? requestedReturnDay(approveModal.dueDate) : "";
   const requestedError = approveModal ? approvalDateError(requestedDay, approveModal.loanDate) : "";
 
+  function openApproval(loan: Loan) {
+    setPickupInput(loan.proposedPickupAt ? pickupInputValue(loan.proposedPickupAt) : "");
+    setPickupError("");
+    setAction("approve");
+  }
+
   async function handleApprove() {
     if (!approveModal || saving || changedLoan) return;
     const day = parseReturnDay(dueDate);
     const error = dueDate && !day ? "Informe uma data válida no formato DD/MM/AAAA." : approvalDateError(day, approveModal.loanDate);
     if (error) { setDueDateError(error); return; }
+    const confirmedPickupAt = parsePickup(pickupInput);
+    if ((pickupInput || approveModal.proposedPickupAt) && !confirmedPickupAt) {
+      setPickupError("Informe a data e hora da retirada.");
+      return;
+    }
     setActionError("");
     setSaving(true);
     try {
@@ -293,6 +308,7 @@ function ApprovalsQueue() {
         status: "active",
         expectedUpdatedAt: approveModal.updatedAt,
         dueDate: day === requestedDay ? undefined : new Date(day + "T12:00:00Z").toISOString(),
+        confirmedPickupAt: confirmedPickupAt ?? undefined,
         labObservation: observation || undefined,
       });
       if (loanPopupsEnabled(currentUser?.id)) addToast({ title: "Aprovado", message: "Empréstimo aprovado com sucesso", variant: "success" });
@@ -481,6 +497,12 @@ function ApprovalsQueue() {
                     <dd className="font-medium">{displayReturnDay(loanDateAfter(0, new Date(detailModal.returnedDate)))}</dd>
                   </div>
                 )}
+                <div>
+                  <dt className="text-[var(--color-text-subtle)]">
+                    {detailModal.confirmedPickupAt ? "Retirada confirmada" : detailModal.proposedPickupAt ? "Retirada sugerida" : "Retirada"}
+                  </dt>
+                  <dd className="font-medium">{detailPickup ? formatPickup(detailPickup) : "Sem horário registrado"}</dd>
+                </div>
                 {detailModal.notes && <div><dt className="text-[var(--color-text-subtle)]">Mensagem do aluno</dt><dd className="mt-1 rounded-lg border-l-4 border-l-[var(--color-primary)] bg-[var(--color-bg-subtle)] p-3 text-[var(--color-text)]">{detailModal.notes}</dd></div>}
               </dl>
               <LoanReturnDetails loan={detailModal} />
@@ -496,7 +518,7 @@ function ApprovalsQueue() {
                 {awaitingDecision && (
                   <ApprovalsActions isOwn={String(currentUser?.id) === String(detailModal.borrowerId)}
                     disabled={saving || Boolean(changedLoan)}
-                    onApprove={() => setAction("approve")} onReject={() => setAction("reject")} />
+                    onApprove={() => openApproval(detailModal)} onReject={() => setAction("reject")} />
                 )}
                 {inProgress && (
                   <Button disabled={saving || Boolean(changedLoan)} onClick={() => setAction("return")}>Registrar devolução</Button>
@@ -531,6 +553,14 @@ function ApprovalsQueue() {
                   {requestedError && <p className="mb-2 text-sm text-[var(--color-text-subtle)]">{requestedError}</p>}
                   <ReturnDateInput id="approve-date" weekdaysOnly label="Data de devolução *" value={dueDate} error={dueDateError}
                     onChange={value => { setDueDate(value); setDueDateError(""); }} />
+                </div>
+                <div>
+                  {approveModal.proposedPickupAt && <p className="mb-1 text-sm">Retirada sugerida: {formatPickup(approveModal.proposedPickupAt)}</p>}
+                  <Input id="approve-pickup" type="datetime-local" label="Confirmar retirada (horário de Brasília)"
+                    value={pickupInput} required={Boolean(approveModal.proposedPickupAt)} aria-invalid={Boolean(pickupError)}
+                    aria-describedby={pickupError ? "approve-pickup-error" : undefined}
+                    onChange={event => { setPickupInput(event.target.value); setPickupError(""); }} />
+                  {pickupError && <p id="approve-pickup-error" role="alert" className="mt-1 text-sm text-[var(--color-danger)]">{pickupError}</p>}
                 </div>
                 <div>
                   <label htmlFor="approve-obs" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Observação (opcional)</label>

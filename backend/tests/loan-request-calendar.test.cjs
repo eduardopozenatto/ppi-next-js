@@ -397,6 +397,52 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   assert.equal(accepted.status, 201);
   assert.equal((await accepted.json()).data.count, 366);
 
+  const calendarApprover = await account('Cronograma e pedidos', { gerenciar_calendario: true, aprovar_emprestimos: true });
+  t.mock.timers.setTime(Date.parse('2027-01-04T11:00:00Z'));
+  const pickupOrder = { ...loanBody, dueDate: '2027-01-29T12:00:00Z' };
+  for (const proposedPickupAt of ['2027-01-24T14:00:00Z', '2027-01-25T15:30:00Z', '2027-01-25T20:00:00Z']) {
+    const invalid = await request(student, '/loans', 'POST', { ...pickupOrder, proposedPickupAt });
+    assert.equal(invalid.status, 409);
+    assert.match((await invalid.json()).message, /fora do funcionamento/);
+  }
+  for (const proposedPickupAt of ['2027-01-04T10:30:00Z', '2027-01-29T12:00:00Z', '2027-01-30T12:00:00Z']) {
+    assert.equal((await request(student, '/loans', 'POST', { ...pickupOrder, proposedPickupAt })).status, 400);
+  }
+  const proposedPickupAt = '2027-01-25T13:00:00.000Z';
+  const pickupResponse = await request(student, '/loans', 'POST', { ...pickupOrder, proposedPickupAt });
+  assert.equal(pickupResponse.status, 201);
+  const { data: pickupLoan } = await pickupResponse.json();
+  assert.equal(pickupLoan.proposedPickupAt, proposedPickupAt);
+  assert.equal(pickupLoan.confirmedPickupAt, null);
+  const pickupPath = '/loans/' + pickupLoan.id;
+  const decisionPath = pickupPath + '/status';
+  const approvedPickupAt = '2027-01-26T16:30:00.000Z';
+  t.mock.timers.setTime(Date.parse('2027-01-04T11:01:00Z'));
+  function approve(confirmedPickupAt, expectedUpdatedAt = pickupLoan.updatedAt) {
+    return request(calendarApprover, decisionPath, 'PUT', { status: 'active', confirmedPickupAt, expectedUpdatedAt });
+  }
+  assert.equal((await approve('2027-01-25T15:30:00Z')).status, 409);
+  assert.equal((await approve(approvedPickupAt, '2026-01-01T00:00:00.000Z')).status, 409);
+  assert.equal((await approve('2027-01-29T13:30:00Z')).status, 400);
+  const concurrentApprovals = await Promise.all([approve(approvedPickupAt), approve(approvedPickupAt)]);
+  assert.deepEqual(concurrentApprovals.map(response => response.status).sort(), [200, 409]);
+
+  const selectedPickupDay = '?from=2027-01-26&to=2027-01-26';
+  const beforeClosure = (await (await request(calendarApprover, events + selectedPickupDay)).json()).data;
+  assert.deepEqual(beforeClosure.pickups, [{ id: pickupLoan.id, at: approvedPickupAt, borrowerName: student.name, conflict: false }]);
+  const closure = await request(operator, events, 'POST', { date: '2027-01-26', type: 'closure', title: 'Fechamento após aprovação' });
+  assert.equal(closure.status, 201);
+  const afterClosure = (await (await request(calendarApprover, events + selectedPickupDay)).json()).data;
+  assert.equal(afterClosure.pickups[0].conflict, true);
+  const scheduleOnly = (await (await request(operator, events + selectedPickupDay)).json()).data;
+  assert.deepEqual(scheduleOnly.pickups, []);
+  assert.deepEqual(scheduleOnly.pickupConflicts, ['2027-01-26']);
+  const publicPickupDay = (await (await request(student, '/loans/calendar' + selectedPickupDay)).json()).data;
+  assert.equal(publicPickupDay.pickups, undefined);
+  const pickupDetail = (await (await request(student, pickupPath)).json()).data;
+  assert.equal(pickupDetail.proposedPickupAt, proposedPickupAt);
+  assert.equal(pickupDetail.confirmedPickupAt, approvedPickupAt);
+
   const allClosed = Array.from({ length: 7 }, () => []);
   assert.equal((await request(operator, path, 'PUT', { revision: 2, weeklyWindows: allClosed })).status, 200);
   await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-01-04T16:30:00Z')), /dia da semana/);

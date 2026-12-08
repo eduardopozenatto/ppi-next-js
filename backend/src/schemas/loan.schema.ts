@@ -46,6 +46,7 @@ export const createLoanSchema = z.object({
       if (days > 30) ctx.addIssue({ code: 'custom', message: 'O período de empréstimo não pode exceder 30 dias úteis' });
     }),
   notes: z.string().optional(),
+  proposedPickupAt: z.iso.datetime({ error: 'Informe a data e hora propostas para retirada.' }).optional(),
   borrowerEmail: z.string().email('E-mail do solicitante inválido').optional(),
 });
 
@@ -54,6 +55,7 @@ export const updateLoanStatusSchema = z.object({
   labObservation: z.string().optional(),
   expectedUpdatedAt: z.iso.datetime().optional(),
   dueDate: z.string().datetime({ message: 'Data de devolução inválida' }).optional(),
+  confirmedPickupAt: z.iso.datetime({ error: 'Informe a data e hora confirmadas para retirada.' }).optional(),
   returnCondition: z.enum(LoanReturnCondition).optional(),
   returnObservation: z.string().trim().max(500, 'A observação deve ter até 500 caracteres.').optional(),
   damagedItems: z.array(z.object({
@@ -61,6 +63,9 @@ export const updateLoanStatusSchema = z.object({
     quantity: z.number().int().min(1).max(2_147_483_647),
   })).min(1).optional(),
 }).superRefine((data, context) => {
+  if (data.confirmedPickupAt && data.status !== LoanStatus.active) {
+    context.addIssue({ code: 'custom', path: ['confirmedPickupAt'], message: 'Confirme a retirada ao aprovar o pedido.' });
+  }
   if (data.status !== LoanStatus.returned && (data.returnCondition || data.returnObservation !== undefined || data.damagedItems)) {
     context.addIssue({ code: 'custom', path: ['returnCondition'], message: 'Registre a condição, a observação e os danos somente na devolução.' });
   }

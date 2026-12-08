@@ -48,7 +48,7 @@ calendar.put('/', async (req, res) => {
 });
 calendar.get('/events', async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  sendSuccess(res, await listLoanRequestCalendarEvents(req.query));
+  sendSuccess(res, await listLoanRequestCalendarEvents(req.query, req.user?.userPermissions.aprovar_emprestimos === true));
 });
 calendar.post('/events', async (req, res) => {
   sendSuccess(res, await createLoanRequestCalendarEvent(req.body), 'Evento cadastrado.', 201);

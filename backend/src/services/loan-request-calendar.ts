@@ -2,9 +2,17 @@ import { z } from 'zod';
 import { prisma } from '../config/database';
 import { Prisma } from '../generated/prisma/client';
 import { AppError } from '../middlewares/errorHandler';
-import { LOAN_CAMPUS_TIME_ZONE } from '../schemas/loan.schema';
+import { LOAN_CAMPUS_TIME_ZONE, loanCalendarDay } from '../schemas/loan.schema';
 
 const calendarId = 1;
+const calendarLockNamespace = 5065731;
+
+function writeCalendar<T>(write: (tx: Prisma.TransactionClient) => Promise<T>) {
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(${calendarLockNamespace}::int, ${calendarId}::int)::text`;
+    return write(tx);
+  });
+}
 const legacyDefaults = { revision: 0, weekdays: [1, 2, 3, 4, 5, 6, 7], opening: 0, closing: 1440 };
 const select = { revision: true, weekdays: true, opening: true, closing: true, weeklyWindows: true } as const;
 const fullDayTypes = ['holiday', 'closure'] as const;
@@ -147,9 +155,9 @@ export async function updateLoanRequestCalendar(input: unknown) {
   }
 
   const data = { revision: revision + 1, ...legacyProjection(weeklyWindows), weeklyWindows };
-  const result = revision === 0
-    ? await prisma.loanRequestCalendar.createMany({ data: { id: calendarId, blockedDates: [], ...data }, skipDuplicates: true })
-    : await prisma.loanRequestCalendar.updateMany({ where: { id: calendarId, revision }, data });
+  const result = await writeCalendar(tx => revision === 0
+    ? tx.loanRequestCalendar.createMany({ data: { id: calendarId, blockedDates: [], ...data }, skipDuplicates: true })
+    : tx.loanRequestCalendar.updateMany({ where: { id: calendarId, revision }, data }));
 
   if (result.count === 0) {
     throw new AppError('O calendário foi alterado em outra sessão. Recarregue antes de salvar.', 409);
@@ -164,16 +172,40 @@ function calendarRange(query: unknown) {
   return range.data;
 }
 
-export async function listLoanRequestCalendarEvents(query: unknown) {
+export async function listLoanRequestCalendarEvents(query: unknown, showPickupDetails: boolean) {
   const { from, to } = calendarRange(query);
-  const [weekly, events] = await Promise.all([
-    getWeeklyRule(prisma),
-    prisma.loanRequestCalendarEvent.findMany({
-      where: { date: { gte: from, lte: to } },
-      orderBy: [{ date: 'asc' }, { type: 'asc' }, { title: 'asc' }, { id: 'asc' }],
-    }),
-  ]);
-  return { weekly, events, days: resolvePeriod(from, to, weekly, events) };
+  const dayStart = Date.parse(from);
+  const dayEnd = Date.parse(to);
+  return prisma.$transaction(async tx => {
+    const [weekly, events, scheduled] = await Promise.all([
+      getWeeklyRule(tx),
+      tx.loanRequestCalendarEvent.findMany({
+        where: { date: { gte: from, lte: to } },
+        orderBy: [{ date: 'asc' }, { type: 'asc' }, { title: 'asc' }, { id: 'asc' }],
+      }),
+      tx.loan.findMany({
+        where: { status: { in: ['active', 'overdue'] },
+          confirmedPickupAt: { gte: new Date(dayStart - dayMs), lt: new Date(dayEnd + 2 * dayMs) } },
+        select: { id: true, confirmedPickupAt: true, ...(showPickupDetails && { borrower: { select: { name: true } } }) },
+        orderBy: [{ confirmedPickupAt: 'asc' }, { id: 'asc' }],
+      }),
+    ]);
+    const days = resolvePeriod(from, to, weekly, events);
+    const hours = new Map(days.map(day => [day.date, day.effectiveWindows]));
+    const pickupConflicts = new Set<string>();
+    const now = new Date();
+    const pickups = scheduled.flatMap(loan => {
+      const at = loan.confirmedPickupAt;
+      if (!at) return [];
+      const { date, minutes } = campusSlot(at);
+      const windows = hours.get(date);
+      if (!windows) return [];
+      const conflict = at >= now && !withinWindows(windows, minutes);
+      if (conflict) pickupConflicts.add(date);
+      return showPickupDetails ? [{ id: loan.id, at: at.toISOString(), borrowerName: loan.borrower?.name, conflict }] : [];
+    });
+    return { weekly, events, days, pickups, pickupConflicts: [...pickupConflicts] };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
 
 function resolvePeriod(
@@ -251,7 +283,7 @@ export async function createLoanRequestCalendarEvent(input: unknown) {
   if (!parsed.success) throw new AppError('Confira a data, o tipo e o título do evento e informe intervalos válidos e sem sobreposição.', 400);
   const { date, ...fields } = parsed.data;
   try {
-    return await prisma.loanRequestCalendarEvent.create({ data: { date, ...eventData(fields) } });
+    return await writeCalendar(tx => tx.loanRequestCalendarEvent.create({ data: { date, ...eventData(fields) } }));
   } catch (error) {
     handleEventWriteError(error);
   }
@@ -290,7 +322,7 @@ export async function createLoanRequestCalendarEvents(input: unknown) {
   await checkBulkCalendarConflicts(selected);
 
   try {
-    return await prisma.loanRequestCalendarEvent.createMany({ data: selected.map(date => ({ date, ...data })) });
+    return await writeCalendar(tx => tx.loanRequestCalendarEvent.createMany({ data: selected.map(date => ({ date, ...data })) }));
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       await checkBulkCalendarConflicts(selected);
@@ -314,10 +346,10 @@ export async function updateLoanRequestCalendarEvent(id: string, input: unknown)
     }
   }
   try {
-    return await prisma.loanRequestCalendarEvent.update({
+    return await writeCalendar(tx => tx.loanRequestCalendarEvent.update({
       where: { id, revision },
       data: { ...data, revision: { increment: 1 } },
-    });
+    }));
   } catch (error) {
     handleEventWriteError(error);
   }
@@ -327,23 +359,50 @@ export async function deleteLoanRequestCalendarEvent(id: string, input: unknown)
   const parsed = z.strictObject({ revision: revisionSchema }).safeParse(input);
   if (!parsed.success) throw new AppError('Informe a versão do evento a excluir.', 400);
   try {
-    await prisma.loanRequestCalendarEvent.delete({ where: { id, revision: parsed.data.revision } });
+    await writeCalendar(tx => tx.loanRequestCalendarEvent.delete({ where: { id, revision: parsed.data.revision } }));
   } catch (error) {
     handleEventWriteError(error);
   }
 }
 
-export async function ensureLoanRequestsOpen(db: Prisma.TransactionClient, now = new Date()) {
-  const parts = new Map(campusClock.formatToParts(now).map(part => [part.type, part.value]));
+function campusSlot(instant: Date) {
+  const parts = new Map(campusClock.formatToParts(instant).map(part => [part.type, part.value]));
   const date = `${parts.get('year')}-${parts.get('month')}-${parts.get('day')}`;
   const minutes = Number(parts.get('hour')) * 60 + Number(parts.get('minute'));
+  return { date, minutes };
+}
+
+function withinWindows(windows: { opening: number; closing: number }[], minutes: number) {
+  return windows.some(({ opening, closing }) => minutes >= opening && minutes < closing);
+}
+
+async function effectiveCalendarDay(db: Prisma.TransactionClient, date: string) {
   const [weekly, exception] = await Promise.all([
     getWeeklyRule(db),
     db.loanRequestCalendarEvent.findFirst({
       where: { date, type: { not: 'notice' } }, select: { type: true, opening: true, closing: true, windows: true },
     }),
   ]);
-  const { effectiveWindows, source } = resolveDay(date, weekly, exception ?? undefined);
+  return resolveDay(date, weekly, exception ?? undefined);
+}
+
+export async function ensurePickupAvailable(db: Prisma.TransactionClient, pickup: Date, dueDate: Date) {
+  // A confirmação e as alterações do Cronograma observam uma ordem comum.
+  await db.$queryRaw`SELECT pg_advisory_xact_lock_shared(${calendarLockNamespace}::int, ${calendarId}::int)::text`;
+  const { date, minutes } = campusSlot(pickup);
+  if (pickup <= new Date()) throw new AppError('Escolha uma data e hora futuras para a retirada.', 400);
+  if (date >= loanCalendarDay(dueDate)) {
+    throw new AppError('A retirada deve ocorrer antes do dia previsto para a devolução.', 400);
+  }
+  const { effectiveWindows } = await effectiveCalendarDay(db, date);
+  if (!withinWindows(effectiveWindows, minutes)) {
+    throw new AppError('O horário de retirada está fora do funcionamento do Cronograma. Escolha outro horário.', 409);
+  }
+}
+
+export async function ensureLoanRequestsOpen(db: Prisma.TransactionClient, now = new Date()) {
+  const { date, minutes } = campusSlot(now);
+  const { effectiveWindows, source } = await effectiveCalendarDay(db, date);
 
   if (!effectiveWindows.length) {
     const message = source === 'weekly'
@@ -351,7 +410,7 @@ export async function ensureLoanRequestsOpen(db: Prisma.TransactionClient, now =
       : 'O laboratório suspendeu novas solicitações nesta data.';
     throw new AppError(message, 409);
   }
-  if (!effectiveWindows.some(({ opening, closing }) => minutes >= opening && minutes < closing)) {
+  if (!withinWindows(effectiveWindows, minutes)) {
     const labels = effectiveWindows.map(({ opening, closing }) => `${hourLabel(opening)} às ${hourLabel(closing)}`);
     throw new AppError(`Novas solicitações são recebidas das ${labels.join(' e das ')} (horário de Brasília).`, 409);
   }

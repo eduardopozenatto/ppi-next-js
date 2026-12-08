@@ -22,7 +22,7 @@ import { LoanStatus } from '../generated/prisma/enums';
 import { returnScheduleWindow } from '../utils/loan-calendar-sql';
 import { awaitingDecision } from '../utils/loan-status';
 import { businessDaysBetween } from '../utils/business-days';
-import { ensureLoanRequestsOpen } from '../services/loan-request-calendar';
+import { ensureLoanRequestsOpen, ensurePickupAvailable } from '../services/loan-request-calendar';
 import { isQuarantineBalanceConflict, restoreReturnedStock } from '../services/inventory-quarantine';
 
 const campusDay = new Intl.DateTimeFormat('en-CA', { timeZone: LOAN_CAMPUS_TIME_ZONE });
@@ -60,6 +60,8 @@ export function formatLoan(l: Prisma.LoanGetPayload<{ include: typeof loanDetail
     status: l.status,
     loanDate: l.loanDate.toISOString(),
     dueDate: l.dueDate.toISOString(),
+    proposedPickupAt: l.proposedPickupAt?.toISOString(),
+    confirmedPickupAt: l.confirmedPickupAt?.toISOString(),
     returnedDate: l.returnedDate?.toISOString(),
     notes: l.notes,
     labObservation: l.labObservation,
@@ -253,9 +255,13 @@ export async function createLoan(
       borrowerId = targetUser.id;
     }
 
+    const dueDate = scheduledLoanDueDate(data.dueDate);
+    const proposedPickupAt = data.proposedPickupAt ? new Date(data.proposedPickupAt) : undefined;
+
     // Cria a transação pois os dados devem ser decrementados da availableQuantity de cada Item
     const result = await prisma.$transaction(async (tx) => {
       await ensureLoanRequestsOpen(tx);
+      if (proposedPickupAt) await ensurePickupAvailable(tx, proposedPickupAt, dueDate);
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${borrowerId} FOR KEY SHARE`;
       const borrower = await tx.user.findUnique({ where: { id: borrowerId, deletedAt: null }, select: { id: true } });
       if (!borrower) throw new AppError('A conta do solicitante foi excluída.', 409);
@@ -311,7 +317,8 @@ export async function createLoan(
           borrowerId: borrowerId,
           status: LoanStatus.pending,
           loanDate: new Date(),
-          dueDate: scheduledLoanDueDate(data.dueDate),
+          dueDate,
+          proposedPickupAt,
           notes: data.notes,
           items: {
             create: itensComDetalhes.map((i) => ({
@@ -483,7 +490,7 @@ export async function updateLoanStatus(
 ): Promise<void> {
   try {
     const id = getParam(req.params.id);
-    const { status, labObservation, dueDate, returnCondition, returnObservation, damagedItems, expectedUpdatedAt } =
+    const { status, labObservation, dueDate, confirmedPickupAt, returnCondition, returnObservation, damagedItems, expectedUpdatedAt } =
       updateLoanStatusSchema.parse(req.body);
 
     const newDueDate = status === LoanStatus.active && dueDate ? scheduledLoanDueDate(dueDate) : undefined;
@@ -523,6 +530,7 @@ export async function updateLoanStatus(
         throw new AppError('Ainda não passou um dia útil após o vencimento.', 409);
       }
 
+      const updatePayload: Prisma.LoanUpdateManyMutationInput = { status };
       if (status === LoanStatus.active) {
         const effectiveDate = newDueDate ?? loan.dueDate;
         if (!isWeekdayDueDate(effectiveDate)) {
@@ -536,11 +544,15 @@ export async function updateLoanStatus(
         if (daysFromRequest < 7) {
           throw new AppError('A devolução deve ser pelo menos 7 dias úteis após o pedido.', 400);
         }
+        const pickup = confirmedPickupAt ? new Date(confirmedPickupAt) : loan.proposedPickupAt;
+        if (pickup) {
+          await ensurePickupAvailable(tx, pickup, effectiveDate);
+          updatePayload.confirmedPickupAt = pickup;
+        }
       }
 
       const wasAwaitingDecision = awaitingDecision.includes(loan.status);
       const isDecision = status === LoanStatus.active || status === LoanStatus.cancelled;
-      const updatePayload: Prisma.LoanUpdateManyMutationInput = { status };
       if (isDecision) updatePayload.labObservation = labObservation;
 
       // Se aprovando e dueDate fornecida pelo admin, atualizar a data de devolução

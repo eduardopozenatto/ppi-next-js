@@ -12,6 +12,7 @@ import { useToast } from "@/components/shared/Toast";
 import type { ApiResponse } from "@/types/api";
 import type { LabInventoryListItem } from "@/types/lab-inventory";
 import { displayReturnDay, loanDateAfter, newLoanSchema, type NewLoanFormValues } from "@/lib/validations/loan";
+import { parsePickup } from "@/lib/loan-pickup";
 import { cn } from "@/lib/utils";
 import { loanPopupsEnabled } from "@/lib/loan-popups";
 import { useAuth } from "@/hooks/useAuth";
@@ -48,6 +49,7 @@ export function NewLoanForm() {
       borrowerEmail: user?.email ?? "",
       itemId: "",
       quantity: 1,
+      pickup: "",
       dueDate: displayReturnDay(loanDateAfter(7)),
       notes: "",
     },
@@ -100,6 +102,7 @@ export function NewLoanForm() {
       await api.post("/loans", {
         items: [{ inventoryItemId: data.itemId, quantity: data.quantity }],
         notes: data.notes,
+        proposedPickupAt: parsePickup(data.pickup),
         dueDate: new Date(data.dueDate + "T12:00:00Z").toISOString(),
         borrowerEmail: isAdmin ? data.borrowerEmail : undefined,
       });
@@ -193,6 +196,12 @@ export function NewLoanForm() {
               <p id="loan-email-error" className="mt-1 text-sm text-[var(--color-danger)]">{errors.borrowerEmail.message}</p>
             ) : null}
           </div>
+        </div>
+        <div>
+          <Input type="datetime-local" label="Retirada sugerida (horário de Brasília)" required
+            aria-invalid={Boolean(errors.pickup)} aria-describedby={errors.pickup ? "loan-pickup-error" : undefined}
+            {...register("pickup")} />
+          {errors.pickup && <p id="loan-pickup-error" role="alert" className="mt-1 text-sm text-[var(--color-danger)]">{errors.pickup.message}</p>}
         </div>
         <Controller name="dueDate" control={control} render={({ field }) => (
           <ReturnDateInput {...field} id="loan-date" weekdaysOnly label="Devolução prevista (7 a 30 dias úteis após o pedido)"

@@ -13,6 +13,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { api, ApiRequestError } from "@/lib/api/client";
 import { loanPopupsEnabled } from "@/lib/loan-popups";
 import { formatDate } from "@/lib/utils";
+import { formatPickup } from "@/lib/loan-pickup";
 import { displayReturnDay, requestedReturnDay } from "@/lib/validations/loan";
 import { personalLoansHref, personalLoansPage } from "@/lib/personal-loans";
 import type { ApiResponse } from "@/types/api";
@@ -149,6 +150,7 @@ function LoanDetail({ id, backHref, requestedAction }: { id: string; backHref: s
   }
 
   const status = loan.pastDue ? "overdue" : loan.status;
+  const pickup = loan.confirmedPickupAt ?? loan.proposedPickupAt;
 
   return (
     <div className="max-w-4xl">
@@ -172,6 +174,12 @@ function LoanDetail({ id, backHref, requestedAction }: { id: string; backHref: s
         <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm tabular-nums">
           <div><dt className="text-[var(--color-text-subtle)]">Solicitado em</dt><dd>{formatDate(loan.loanDate)}</dd></div>
           <div><dt className="text-[var(--color-text-subtle)]">Devolução prevista</dt><dd>{displayReturnDay(requestedReturnDay(loan.dueDate))}</dd></div>
+          <div>
+            <dt className="text-[var(--color-text-subtle)]">
+              {loan.confirmedPickupAt ? "Retirada confirmada" : loan.proposedPickupAt ? "Retirada sugerida" : "Retirada"}
+            </dt>
+            <dd>{pickup ? formatPickup(pickup) : "Sem horário registrado"}</dd>
+          </div>
           {loan.returnedDate && <div><dt className="text-[var(--color-text-subtle)]">Devolvido em</dt><dd>{formatDate(loan.returnedDate)}</dd></div>}
         </dl>
       </section>

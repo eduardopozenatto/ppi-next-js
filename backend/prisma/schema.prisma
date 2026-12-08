@@ -151,6 +151,8 @@ model Loan {
   status         LoanStatus @default(pending)
   loanDate       DateTime
   dueDate        DateTime
+  proposedPickupAt  DateTime?
+  confirmedPickupAt DateTime?
   returnedDate   DateTime?
   notes          String?
   labObservation String?
@@ -165,6 +167,7 @@ model Loan {
 
   items LoanItem[]
 
+  @@index([confirmedPickupAt])
   @@map("loans")
 }
 
