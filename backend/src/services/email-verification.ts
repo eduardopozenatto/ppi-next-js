@@ -11,6 +11,10 @@ function digest(userId: string, email: string, code: string) {
 export async function requestContactCode(userId: string, email: string) {
   const { code, hash } = await prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+    const current = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, emailVerifiedAt: true } });
+    if (current.emailVerifiedAt && current.email.toLowerCase() === email) {
+      throw new AppError('Este e-mail já está verificado.', 409);
+    }
     const taken = await tx.user.findFirst({
       where: { email: { equals: email, mode: 'insensitive' }, id: { not: userId } }, select: { id: true },
     });
@@ -51,7 +55,7 @@ export async function confirmContactEmail(userId: string, email: string, code: s
       }
       return tx.user.update({
         where: { id: userId },
-        data: { email, emailVerifiedAt: new Date(), ...(profile && { ...profile, mustCompleteProfile: false }) },
+        data: { email, emailVerifiedAt: new Date(), ...(profile && { ...profile, mustCompleteProfile: false, ...(profile.phone !== undefined && { phoneVerifiedAt: null }) }) },
         select: { id: true, email: true, name: true, phone: true, avatarUrl: true, mustCompleteProfile: true },
       });
     });

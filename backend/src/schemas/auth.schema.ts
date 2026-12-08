@@ -73,7 +73,7 @@ export const requestPhoneChangeSchema = z.object({
 
 export const confirmPhoneChangeSchema = z.object({
   newPhone: z.string().min(8, 'Número de telefone inválido'),
-  code: z.string().length(6, 'O código deve ter 6 dígitos'),
+  code: verificationCode,
 });
 
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;

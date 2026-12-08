@@ -23,7 +23,7 @@ router.get('/', async (_req, res) => {
   let component = 'users';
   try {
     await prisma.user.findFirst({
-      select: { mustChangePassword: true, mustCompleteProfile: true },
+      select: { mustChangePassword: true, mustCompleteProfile: true, phoneVerifiedAt: true },
     });
     component = 'loans';
     await prisma.loan.findFirst({

@@ -74,6 +74,7 @@ test('confirma o endereço e consome seu código uma única vez', { skip: !proce
   assert.equal(updated.mustCompleteProfile, false);
   assert.equal(updated.email, email);
   assert.ok(updated.emailVerifiedAt);
+  assert.equal((await request()).status, 409);
   const replacement = 'novo-' + email;
   assert.equal((await post('request-email-change', { newEmail: replacement })).status, 200);
   assert.equal((await profile()).email, email);

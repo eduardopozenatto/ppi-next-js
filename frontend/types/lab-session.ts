@@ -13,7 +13,9 @@ export interface LabSessionUser {
   id: number;
   name: string;
   email: string;
-  phone?: string;
+  phone?: string | null;
+  emailVerified?: boolean;
+  phoneVerified?: boolean;
   matricula?: string;
   avatarUrl?: string | null;
   tag: LabUserTag;
