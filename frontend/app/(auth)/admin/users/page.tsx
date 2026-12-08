@@ -8,17 +8,20 @@ import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/Button/Button";
 import { UserAccessDialog } from "@/components/admin/settings/UserAccessDialog";
 import { formatDate } from "@/lib/utils";
-import { api } from "@/lib/api/client";
+import { api, ApiRequestError } from "@/lib/api/client";
 import { useToast } from "@/components/shared/Toast";
 import type { ApiResponse } from "@/types/api";
-import type { User } from "@/types/user";
+import type { User, UserAccessType } from "@/types/user";
 import { useUserDirectory } from "@/hooks/useUserDirectory";
 import { Pagination } from "@/components/shared/Pagination";
+import { validCpf } from "@/lib/validations/cpf";
 import { getStaticUrl } from "@/lib/static-url";
 
 const EMPTY_USER: Omit<User, "id" | "createdAt"> = {
   name: "", email: "", role: "user", matricula: "", tagId: "", isActive: true,
 };
+
+const ACCESS_LABELS: Record<UserAccessType, string> = { local: "Conta local", sigaa: "SIGAA", ldap: "LDAP" };
 
 function UserAvatarCell({ name, avatarUrl }: { name: string; avatarUrl?: string | null }) {
   const [imgError, setImgError] = useState(false);
@@ -59,6 +62,9 @@ function AdminUsersContent() {
   const [formModal, setFormModal] = useState<{ mode: "create" | "edit"; user: Omit<User, "id" | "createdAt"> & { id?: string } } | null>(null);
   const [deleteModal, setDeleteModal] = useState<User | null>(null);
   const [createdTempPasswordModal, setCreatedTempPasswordModal] = useState<{ name: string; email: string; tempPassword: string } | null>(null);
+  const [accessType, setAccessType] = useState<UserAccessType>("local");
+  const [cpf, setCpf] = useState("");
+  const institutional = formModal?.mode === "create" && accessType !== "local";
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { addToast } = useToast();
 
@@ -113,15 +119,23 @@ function AdminUsersContent() {
 
   function validateForm() {
     const newErrors: Record<string, string> = {};
-    if (!formModal?.user.name.trim()) newErrors.name = "Nome é obrigatório";
-    if (!formModal?.user.email.trim()) newErrors.email = "E-mail é obrigatório";
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formModal.user.email)) newErrors.email = "E-mail inválido";
-    if (!formModal?.user.tagId) newErrors.tagId = "Selecione uma tag."
-    setErrors(newErrors);
-    if (newErrors.name) document.getElementById("user-name")?.focus();
-    else if (newErrors.email) document.getElementById("user-email")?.focus();
-    else if (newErrors.tagId) document.getElementById("user-tag")?.focus();
+    if (!formModal) return false;
+    if (formModal.user.name.trim().length < 2) newErrors.name = "Informe um nome com pelo menos 2 caracteres.";
+    if (institutional && !validCpf(cpf)) newErrors.cpf = "Informe um CPF válido.";
+    const email = formModal.user.email.trim();
+    if (!institutional && !email) newErrors.email = "E-mail é obrigatório.";
+    else if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) newErrors.email = "E-mail inválido.";
+    if (!formModal.user.tagId) newErrors.tagId = "Selecione uma tag.";
+    showFieldErrors(newErrors);
     return Object.keys(newErrors).length === 0;
+  }
+
+  function showFieldErrors(fields: Record<string, string>) {
+    setErrors(fields);
+    const firstInvalid = Object.keys(fields)[0];
+    if (firstInvalid) requestAnimationFrame(() => {
+      document.getElementById(firstInvalid === "tagId" ? "user-tag" : `user-${firstInvalid}`)?.focus();
+    });
   }
 
   async function handleSave() {
@@ -132,9 +146,10 @@ function AdminUsersContent() {
     try {
       if (formModal.mode === "create") {
         const res = await api.post<ApiResponse<User & { tempPassword?: string }>>("/users", {
-          name: formModal.user.name,
-          email: formModal.user.email,
-          matricula: formModal.user.matricula,
+          accessType,
+          name: formModal.user.name.trim(),
+          email: formModal.user.email.trim() || undefined,
+          ...(institutional && { cpf }),
           tagId: formModal.user.tagId,
           role: formModal.user.role,
           isActive: formModal.user.isActive,
@@ -147,7 +162,7 @@ function AdminUsersContent() {
             tempPassword: res.data.tempPassword,
           });
         } else {
-          addToast({ title: "Criado", message: "Usuário cadastrado com sucesso", variant: "success" });
+          addToast({ title: "Usuário cadastrado", message: `O primeiro acesso será pelo ${ACCESS_LABELS[accessType]}.`, variant: "success" });
         }
       } else if (formModal.user.id) {
         await api.put(`/users/${formModal.user.id}`, {
@@ -162,7 +177,11 @@ function AdminUsersContent() {
       refresh();
       closeForm();
     } catch (error) {
-      setDialogError(error instanceof Error ? error.message : "Falha ao salvar usuário.");
+      if (error instanceof ApiRequestError && error.errors && Object.keys(error.errors).length) {
+        showFieldErrors(Object.fromEntries(Object.entries(error.errors).map(([field, messages]) => [field, messages[0]])));
+      } else {
+        setDialogError(error instanceof Error ? error.message : "Falha ao salvar usuário.");
+      }
     } finally {
       writing.current = false;
       setSaving(false);
@@ -218,6 +237,8 @@ function AdminUsersContent() {
         <Button className="w-auto py-2.5 text-sm sm:min-w-0 [.dark_&]:text-slate-950"
           aria-haspopup="dialog" onClick={event => {
             editorTrigger.current = event.currentTarget;
+            setAccessType("local");
+            setCpf("");
             setFormModal({ mode: "create", user: { ...EMPTY_USER } });
           }}>Novo usuário</Button>
       </div>
@@ -300,26 +321,60 @@ function AdminUsersContent() {
         <UserAccessDialog title={formModal.mode === "create" ? "Novo usuário" : "Editar usuário"} busy={saving} onClose={closeForm}>
           {formModal.mode === "edit" && (
             <div className="mt-2 break-words border-b border-[var(--color-border)] pb-3 text-sm text-[var(--color-text-subtle)]">
-              Conta {users.find(user => user.id === formModal.user.id)?.email}
+              {formModal.user.sigaaIdentity
+                ? (formModal.user.sigaaIdentity.provider ? ACCESS_LABELS[formModal.user.sigaaIdentity.provider] : "Conta institucional")
+                : "Conta local"}
             </div>
           )}
           <form noValidate onSubmit={event => { event.preventDefault(); void handleSave(); }}>
             <fieldset disabled={saving} className="mt-4 min-w-0 space-y-4">
+              {formModal.mode === "create" && (
+                <fieldset>
+                  <legend className="mb-2 text-sm font-medium">Tipo de acesso</legend>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(Object.keys(ACCESS_LABELS) as UserAccessType[]).map(type => (
+                      <label key={type} className="flex min-h-11 cursor-pointer items-center justify-center gap-1 rounded-lg border border-[var(--color-border)] px-1 text-center text-xs font-medium has-checked:border-[var(--color-primary)] has-checked:bg-[var(--color-bg-subtle)] sm:text-sm">
+                        <input type="radio" name="user-access-type" value={type} checked={accessType === type}
+                          aria-describedby="user-access-help" onChange={() => {
+                            setAccessType(type);
+                            setErrors({});
+                            setDialogError("");
+                          }} />
+                        {ACCESS_LABELS[type]}
+                      </label>
+                    ))}
+                  </div>
+                  <p id="user-access-help" className="mt-2 text-xs text-[var(--color-text-subtle)]">
+                    {institutional ? "O usuário entra com CPF e senha institucional e confirma o e-mail no primeiro acesso."
+                      : "O usuário entra com o e-mail e troca a senha provisória no primeiro acesso."}
+                  </p>
+                </fieldset>
+              )}
               <div>
                 <label htmlFor="user-name" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Nome Completo *</label>
                 <input id="user-name" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? "user-name-error" : undefined} type="text" value={formModal.user.name} onChange={(e) => setFormModal({ ...formModal, user: { ...formModal.user, name: e.target.value } })} className={inputClass("name")} />
                 {errors.name && <p id="user-name-error" className="mt-1 text-xs text-[var(--color-danger)]">{errors.name}</p>}
               </div>
               <div>
-                <label htmlFor="user-email" className="mb-1 block text-sm font-medium text-[var(--color-text)]">E-mail *</label>
+                <label htmlFor="user-email" className="mb-1 block text-sm font-medium text-[var(--color-text)]">{institutional ? "E-mail de contato (opcional)" : "E-mail *"}</label>
                 <input id="user-email" aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? "user-email-error" : undefined} type="email" value={formModal.user.email} onChange={(e) => setFormModal({ ...formModal, user: { ...formModal.user, email: e.target.value } })} className={inputClass("email")} />
                 {errors.email && <p id="user-email-error" className="mt-1 text-xs text-[var(--color-danger)]">{errors.email}</p>}
               </div>
-              <div>
-                <label htmlFor="user-matricula" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Matrícula *</label>
-                <input id="user-matricula" type="text" value={formModal.user.matricula ?? ""} onChange={(e) => setFormModal({ ...formModal, user: { ...formModal.user, matricula: e.target.value } })} className={inputClass("matricula")} />
-                {errors.matricula && <p className="mt-1 text-xs text-[var(--color-danger)]">{errors.matricula}</p>}
-              </div>
+              {institutional && (
+                <div>
+                  <label htmlFor="user-cpf" className="mb-1 block text-sm font-medium">CPF *</label>
+                  <input id="user-cpf" type="text" inputMode="numeric" maxLength={14} value={cpf}
+                    aria-invalid={Boolean(errors.cpf)} aria-describedby={errors.cpf ? "user-cpf-error" : undefined}
+                    onChange={event => setCpf(event.target.value)} className={inputClass("cpf")} />
+                  {errors.cpf && <p id="user-cpf-error" className="mt-1 text-xs text-[var(--color-danger)]">{errors.cpf}</p>}
+                </div>
+              )}
+              {formModal.mode === "edit" && (
+                <div>
+                  <label htmlFor="user-matricula" className="mb-1 block text-sm font-medium">Matrícula (opcional)</label>
+                  <input id="user-matricula" type="text" value={formModal.user.matricula ?? ""} onChange={event => setFormModal({ ...formModal, user: { ...formModal.user, matricula: event.target.value } })} className={inputClass("matricula")} />
+                </div>
+              )}
               <div>
                 <label htmlFor="user-tag" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Tag *</label>
                 <select id="user-tag" aria-invalid={Boolean(errors.tagId)} aria-describedby={errors.tagId ? "user-tag-error" : undefined} value={formModal.user.tagId ?? ""} onChange={(e) => setFormModal({ ...formModal, user: { ...formModal.user, tagId: e.target.value } })}

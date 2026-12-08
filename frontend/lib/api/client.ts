@@ -13,7 +13,7 @@ export const BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
 
 export class ApiRequestError extends Error {
-  constructor(message: string, readonly statusCode: number) {
+  constructor(message: string, readonly statusCode: number, readonly errors?: Record<string, string[]>) {
     super(message);
     this.name = "ApiRequestError";
   }
@@ -48,7 +48,7 @@ async function request<T>(
   const data = await res.json();
 
   if (!res.ok) {
-    throw new ApiRequestError(data.message || "Erro na requisição", res.status);
+    throw new ApiRequestError(data.message || "Erro na requisição", res.status, data.errors);
   }
 
   return data as T;
