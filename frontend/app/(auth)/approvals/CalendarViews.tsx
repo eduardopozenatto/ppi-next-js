@@ -2,7 +2,7 @@ import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from "react";
 import { Button } from "@/components/Button/Button";
 import { cn } from "@/lib/utils";
 import {
-  dayNames, eventTypes, formatCalendarDate, formatMonthName, hourLabel, periodDates, shiftDay, windowLabel,
+  dayNames, effectiveWindowsForDay, eventTypes, formatCalendarDate, formatMonthName, hourLabel, periodDates, shiftDay, windowsLabel,
   type CalendarDay, type CalendarEvent,
 } from "@/lib/calendar/dates";
 
@@ -93,7 +93,7 @@ export function CalendarDaySummary({ day, events, onDate, onEvent }: {
         <div>
           <h3 className="text-sm font-semibold first-letter:uppercase">{formatCalendarDate(day.date)}</h3>
           <p className="text-xs text-[var(--color-text-subtle)]">
-            {day.source === "weekly" ? "Envio de pedidos" : eventTypes[day.source].name} · {windowLabel(day.effective)}
+            {day.source === "weekly" ? "Envio de pedidos" : eventTypes[day.source].name} · {windowsLabel(effectiveWindowsForDay(day))}
           </p>
         </div>
         <Button variant="secondary" className="min-h-10 w-auto min-w-0 rounded-lg sm:min-w-0 px-3 py-1.5 text-sm" onClick={e => onDate(day.date, e.currentTarget)}>Adicionar evento</Button>
@@ -154,7 +154,7 @@ export function CalendarWeek({ days, events, selected, today, onDate, onEvent, o
   onSelect: (date: string) => void;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
-  const earliest = Math.min(...days.map(day => day.effective?.opening ?? 1440));
+  const earliest = Math.min(...days.map(day => effectiveWindowsForDay(day)[0]?.opening ?? 1440));
   const startHour = Math.min(7, earliest === 0 ? 0 : Math.floor(earliest / 60));
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = startHour * hourHeight;
@@ -177,21 +177,21 @@ export function CalendarWeek({ days, events, selected, today, onDate, onEvent, o
         tabIndex={0} aria-label="Grade horária da semana">
         <div className="sticky top-0 z-20 grid grid-cols-[3.25rem_repeat(7,minmax(0,1fr))] border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)]" onKeyDown={onDateKey}>
           <div className="self-center text-center text-xs text-[var(--color-text-subtle)]">BRT</div>
-          {days.map(({ date, source, effective }, i) => (
-            <div key={date} className="min-w-0 space-y-1 border-l border-[var(--color-border)] px-1 py-1.5 lg:px-2">
+          {days.map((day, i) => (
+            <div key={day.date} className="min-w-0 space-y-1 border-l border-[var(--color-border)] px-1 py-1.5 lg:px-2">
               <div className="flex flex-wrap items-center gap-x-1">
                 <span aria-hidden className="text-xs text-[var(--color-text-subtle)]">{dayNames[i].slice(0, 3)}</span>
-                <DateButton date={date} selected={selected} today={today} focusDate={selected} onClick={e => onDate(date, e.currentTarget)} className="size-7" />
+                <DateButton date={day.date} selected={selected} today={today} focusDate={selected} onClick={e => onDate(day.date, e.currentTarget)} className="size-7" />
               </div>
               <p className="break-words text-xs font-medium">
-                {source !== "weekly" && <span className="block">{eventTypes[source].name}</span>}
-                {windowLabel(effective)}
+                {day.source !== "weekly" && <span className="block">{eventTypes[day.source].name}</span>}
+                {windowsLabel(effectiveWindowsForDay(day))}
               </p>
-              {events.get(date)?.slice(0, 2).map(event => <EventButton key={event.id} event={event} onEvent={onEvent} compact />)}
-              {(events.get(date)?.length ?? 0) > 2 && (
-                <button type="button" onClick={() => onSelect(date)} className={cn("rounded px-1 text-xs hover:underline", gridFocus)}
-                  aria-label={`Mostrar mais eventos em ${formatCalendarDate(date)}`}>
-                  +{(events.get(date)?.length ?? 0) - 2}
+              {events.get(day.date)?.slice(0, 2).map(event => <EventButton key={event.id} event={event} onEvent={onEvent} compact />)}
+              {(events.get(day.date)?.length ?? 0) > 2 && (
+                <button type="button" onClick={() => onSelect(day.date)} className={cn("rounded px-1 text-xs hover:underline", gridFocus)}
+                  aria-label={`Mostrar mais eventos em ${formatCalendarDate(day.date)}`}>
+                  +{(events.get(day.date)?.length ?? 0) - 2}
                 </button>
               )}
             </div>
@@ -201,17 +201,17 @@ export function CalendarWeek({ days, events, selected, today, onDate, onEvent, o
             <div aria-hidden>
               {hours.map(hour => <div key={hour} className="h-[34px] border-b border-[var(--color-border)] pt-1 text-center text-xs tabular-nums text-[var(--color-text-subtle)]">{hourLabel(hour)}</div>)}
             </div>
-            {days.map(({ date, effective, source }) => (
-              <div key={date} className="relative min-w-0 border-l border-[var(--color-border)] bg-[var(--color-bg-subtle)]/45">
-                {effective && (
-                  <div aria-hidden className={cn("pointer-events-none absolute inset-x-0", source === "special_hours" ? "bg-[var(--color-primary)]/20" : "bg-[var(--color-primary)]/8")}
+            {days.map(day => (
+              <div key={day.date} className="relative min-w-0 border-l border-[var(--color-border)] bg-[var(--color-bg-subtle)]/45">
+                {effectiveWindowsForDay(day).map(effective => (
+                  <div key={effective.opening} aria-hidden className={cn("pointer-events-none absolute inset-x-0", day.source === "special_hours" ? "bg-[var(--color-primary)]/20" : "bg-[var(--color-primary)]/8")}
                     style={{ top: effective.opening / 60 * hourHeight, height: (effective.closing - effective.opening) / 60 * hourHeight }}
                   />
-                )}
+                ))}
                 {hours.map(hour => (
                   <button
-                    type="button" key={hour} tabIndex={-1} aria-label={`${formatCalendarDate(date)}, ${hourLabel(hour)}`}
-                    onClick={e => onDate(date, e.currentTarget, hour)}
+                    type="button" key={hour} tabIndex={-1} aria-label={`${formatCalendarDate(day.date)}, ${hourLabel(hour)}`}
+                    onClick={e => onDate(day.date, e.currentTarget, hour)}
                     className="relative block h-[34px] w-full border-b border-[var(--color-border)] hover:bg-[var(--color-primary)]/15"
                   />
                 ))}

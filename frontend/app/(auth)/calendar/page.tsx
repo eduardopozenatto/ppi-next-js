@@ -9,12 +9,12 @@ import { loanDateAfter } from "@/lib/validations/loan";
 import { cn } from "@/lib/utils";
 import {
   dayNames, eventTypes, formatCalendarDate, formatMonthName, periodDates, periodTitle, shiftDay, shiftPeriod,
-  validCalendarDate, windowLabel, type CalendarEventType, type CalendarView, type CalendarWindow,
+  validCalendarDate, effectiveWindowsForDay, windowsLabel, type CalendarEventType, type CalendarView, type CalendarWindow,
 } from "@/lib/calendar/dates";
 import type { ApiResponse } from "@/types/api";
 
 type View = CalendarView | "day";
-type Day = { date: string; effective: CalendarWindow | null; source: "weekly" | "unpublished" | Exclude<CalendarEventType, "notice"> };
+type Day = { date: string; effective: CalendarWindow | null; effectiveWindows?: CalendarWindow[]; source: "weekly" | "unpublished" | Exclude<CalendarEventType, "notice"> };
 type CalendarEvent = { id: string; date: string; type: CalendarEventType; title: string };
 type Period = { days: Day[]; events: CalendarEvent[] };
 
@@ -23,7 +23,8 @@ const button = "min-h-11 w-auto min-w-0 rounded-lg px-3 py-1.5 text-sm sm:min-w-
 
 function hours(day: Day) {
   if (day.source === "unpublished") return "Horário não publicado";
-  return day.effective ? windowLabel(day.effective) : "Fechado";
+  const windows = effectiveWindowsForDay(day);
+  return windows.length ? windowsLabel(windows) : "Fechado";
 }
 
 function Events({ entries }: { entries: CalendarEvent[] }) {
@@ -189,7 +190,7 @@ function LibraryCalendar() {
           {Array.from({ length: 12 }, (_, i) => {
             const month = `${selected.slice(0, 4)}-${String(i + 1).padStart(2, "0")}`;
             const monthDays = data.days.filter(day => day.date.startsWith(month));
-            const openDays = monthDays.filter(day => day.effective).length;
+            const openDays = monthDays.filter(day => effectiveWindowsForDay(day).length > 0).length;
             const unknownDays = monthDays.filter(day => day.source === "unpublished").length;
             const monthEvents = monthDays.reduce((count, day) => count + (eventsByDate.get(day.date)?.length ?? 0), 0);
             return (

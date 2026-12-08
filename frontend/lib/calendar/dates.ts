@@ -18,9 +18,10 @@ export type CalendarDay = {
   date: string;
   standard: CalendarWindow | null;
   effective: CalendarWindow | null;
+  effectiveWindows?: CalendarWindow[];
   source: Exclude<CalendarEventType, "notice"> | "weekly";
 };
-export type WeeklyRule = CalendarWindow & { revision: number; weekdays: number[] };
+export type WeeklyRule = CalendarWindow & { revision: number; weekdays: number[]; weeklyWindows?: CalendarWindow[][] };
 export type CalendarPeriod = { weekly: WeeklyRule; events: CalendarEvent[]; days: CalendarDay[] };
 
 export const eventTypes = {
@@ -110,4 +111,17 @@ export function minutesFromTime(value: string) {
 export function windowLabel(window: CalendarWindow | null) {
   if (!window) return "Sem solicitações";
   return `${hourLabel(window.opening)}–${hourLabel(window.closing)}`;
+}
+
+export function weeklyWindowsForDay(weekly: WeeklyRule, day: number) {
+  if (weekly.weeklyWindows) return weekly.weeklyWindows[day - 1] ?? [];
+  return weekly.weekdays.includes(day) ? [{ opening: weekly.opening, closing: weekly.closing }] : [];
+}
+
+export function effectiveWindowsForDay(day: Pick<CalendarDay, "effective" | "effectiveWindows">) {
+  return day.effectiveWindows ?? (day.effective ? [day.effective] : []);
+}
+
+export function windowsLabel(windows: CalendarWindow[]) {
+  return windows.length ? windows.map(windowLabel).join(" · ") : windowLabel(null);
 }

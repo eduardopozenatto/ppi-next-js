@@ -5,8 +5,8 @@ import { AppError } from '../middlewares/errorHandler';
 import { LOAN_CAMPUS_TIME_ZONE } from '../schemas/loan.schema';
 
 const calendarId = 1;
-const defaults = { revision: 0, weekdays: [1, 2, 3, 4, 5, 6, 7], opening: 0, closing: 1440 };
-const select = { revision: true, weekdays: true, opening: true, closing: true } as const;
+const legacyDefaults = { revision: 0, weekdays: [1, 2, 3, 4, 5, 6, 7], opening: 0, closing: 1440 };
+const select = { revision: true, weekdays: true, opening: true, closing: true, weeklyWindows: true } as const;
 const fullDayTypes = ['holiday', 'closure'] as const;
 const dayMs = 86_400_000;
 const dateSchema = z.iso.date();
@@ -14,13 +14,46 @@ const openingSchema = z.number().int().min(0).max(1439);
 const closingSchema = z.number().int().min(1).max(1440);
 const revisionSchema = z.number().int().positive();
 
-const weeklySchema = z.strictObject({
+const legacyWeeklySchema = z.strictObject({
   revision: z.number().int().nonnegative(),
   weekdays: z.array(z.number().int().min(1).max(7)).min(1).max(7),
   opening: openingSchema,
   closing: closingSchema,
   blockedDates: z.array(dateSchema).optional(),
 }).refine(value => value.opening < value.closing);
+
+const windowSchema = z.strictObject({ opening: openingSchema, closing: closingSchema })
+  .refine(({ opening, closing }) => opening < closing);
+const dailyWindowsSchema = z.array(windowSchema).max(1440)
+  .transform(windows => [...windows].sort((a, b) => a.opening - b.opening))
+  .refine(windows => windows.every((window, index) => index === 0 || windows[index - 1].closing <= window.opening));
+const weeklyWindowsSchema = z.array(dailyWindowsSchema).length(7);
+const weeklySchema = z.strictObject({
+  revision: z.number().int().nonnegative(),
+  weeklyWindows: weeklyWindowsSchema,
+});
+
+type WeeklyWindows = z.infer<typeof weeklyWindowsSchema>;
+type WeeklyRule = typeof legacyDefaults & { weeklyWindows: WeeklyWindows };
+
+function fromLegacy({ weekdays, opening, closing }: typeof legacyDefaults): WeeklyWindows {
+  return Array.from({ length: 7 }, (_, index) => weekdays.includes(index + 1) ? [{ opening, closing }] : []);
+}
+
+function legacyProjection(weeklyWindows: WeeklyWindows) {
+  const first = weeklyWindows.find(day => day.length > 0)?.[0] ?? { opening: 0, closing: 1440 };
+  const weekdays = weeklyWindows.flatMap((day, index) =>
+    day[0]?.opening === first.opening && day[0]?.closing === first.closing ? [index + 1] : [],
+  );
+  return { weekdays, ...first };
+}
+
+function canEditWithLegacy({ weeklyWindows, weekdays, opening, closing }: WeeklyRule) {
+  return weekdays.length > 0 && weeklyWindows.every((day, index) =>
+    day.length === 0 || (day.length === 1 && weekdays.includes(index + 1) &&
+      day[0].opening === opening && day[0].closing === closing),
+  );
+}
 
 const eventSchema = z.strictObject({
   date: dateSchema,
@@ -46,25 +79,31 @@ function hourLabel(minutes: number) {
   return String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
 }
 
-async function getWeeklyRule(db: Prisma.TransactionClient) {
-  return await db.loanRequestCalendar.findUnique({ where: { id: calendarId }, select }) ?? defaults;
+async function getWeeklyRule(db: Prisma.TransactionClient): Promise<WeeklyRule> {
+  const stored = await db.loanRequestCalendar.findUnique({ where: { id: calendarId }, select });
+  if (!stored) return { ...legacyDefaults, weeklyWindows: fromLegacy(legacyDefaults) };
+  const { weeklyWindows, ...legacy } = stored;
+  return { ...legacy, weeklyWindows: weeklyWindows === null ? fromLegacy(legacy) : weeklyWindowsSchema.parse(weeklyWindows) };
 }
 
-function resolveDay(date: string, weekly: typeof defaults, event?: {
+function resolveDay(date: string, weekly: WeeklyRule, event?: {
   type: z.infer<typeof eventSchema>['type']; opening: number | null; closing: number | null;
 }) {
   const weekday = new Date(date).getUTCDay() || 7;
-  const standard = weekly.weekdays.includes(weekday)
-    ? { opening: weekly.opening, closing: weekly.closing }
-    : null;
+  const standardWindows = weekly.weeklyWindows[weekday - 1];
 
+  let effectiveWindows = standardWindows;
+  let source: 'weekly' | 'holiday' | 'closure' | 'special_hours' = 'weekly';
   if (event?.type === 'holiday' || event?.type === 'closure') {
-    return { date, standard, effective: null, source: event.type } as const;
+    effectiveWindows = [];
+    source = event.type;
   }
   if (event?.type === 'special_hours' && event.opening !== null && event.closing !== null) {
-    return { date, standard, effective: { opening: event.opening, closing: event.closing }, source: event.type } as const;
+    effectiveWindows = [{ opening: event.opening, closing: event.closing }];
+    source = event.type;
   }
-  return { date, standard, effective: standard, source: 'weekly' } as const;
+  return { date, standard: standardWindows[0] ?? null, effective: effectiveWindows[0] ?? null,
+    standardWindows, effectiveWindows, source };
 }
 
 export async function getLoanRequestCalendar() {
@@ -78,19 +117,32 @@ export async function getLoanRequestCalendar() {
 }
 
 export async function updateLoanRequestCalendar(input: unknown) {
-  const parsed = weeklySchema.safeParse(input);
-  if (!parsed.success) throw new AppError('Selecione dias válidos e informe um horário de término posterior ao início.', 400);
+  const parsed = z.union([weeklySchema, legacyWeeklySchema]).safeParse(input);
+  if (!parsed.success) throw new AppError('Informe sete dias com intervalos válidos e sem sobreposição.', 400);
 
-  const { revision, opening, closing, weekdays, blockedDates } = parsed.data;
-  if (blockedDates) {
+  const { revision } = parsed.data;
+  let weeklyWindows: WeeklyWindows;
+  if ('weeklyWindows' in parsed.data) {
+    weeklyWindows = parsed.data.weeklyWindows;
+  } else {
     const current = await getLoanRequestCalendar();
-    const submitted = [...new Set(blockedDates)].sort();
-    if (submitted.length !== current.blockedDates.length || submitted.some((day, i) => current.blockedDates[i] !== day)) {
-      throw new AppError('Recarregue a aplicação e edite os bloqueios pela nova agenda.', 409);
+    if (current.revision !== revision) {
+      throw new AppError('O calendário foi alterado em outra sessão. Recarregue antes de salvar.', 409);
     }
+    if (!canEditWithLegacy(current)) {
+      throw new AppError('Atualize a página para editar os horários por dia sem perder intervalos.', 409);
+    }
+    const { blockedDates } = parsed.data;
+    if (blockedDates) {
+      const submitted = [...new Set(blockedDates)].sort();
+      if (submitted.length !== current.blockedDates.length || submitted.some((day, i) => current.blockedDates[i] !== day)) {
+        throw new AppError('Recarregue a aplicação e edite os bloqueios pela nova agenda.', 409);
+      }
+    }
+    weeklyWindows = fromLegacy(parsed.data);
   }
 
-  const data = { revision: revision + 1, opening, closing, weekdays: [...new Set(weekdays)].sort((a, b) => a - b) };
+  const data = { revision: revision + 1, ...legacyProjection(weeklyWindows), weeklyWindows };
   const result = revision === 0
     ? await prisma.loanRequestCalendar.createMany({ data: { id: calendarId, blockedDates: [], ...data }, skipDuplicates: true })
     : await prisma.loanRequestCalendar.updateMany({ where: { id: calendarId, revision }, data });
@@ -121,7 +173,7 @@ export async function listLoanRequestCalendarEvents(query: unknown) {
 }
 
 function resolvePeriod(
-  from: string, to: string, weekly: typeof defaults,
+  from: string, to: string, weekly: WeeklyRule,
   events: (NonNullable<Parameters<typeof resolveDay>[2]> & { date: string })[],
 ) {
   const operational = new Map(events.filter(event => event.type !== 'notice').map(event => [event.date, event]));
@@ -150,10 +202,10 @@ export async function listPublishedLoanCalendar(query: unknown) {
     }),
   ]);
   return {
-    days: resolvePeriod(from, to, weekly, events).map(({ date, effective, source }) =>
+    days: resolvePeriod(from, to, weekly, events).map(({ date, effective, effectiveWindows, source }) =>
       source === 'weekly' && weekly.revision === 0
-        ? { date, effective: null, source: 'unpublished' as const }
-        : { date, effective, source },
+        ? { date, effective: null, effectiveWindows: [], source: 'unpublished' as const }
+        : { date, effective, effectiveWindows, source },
     ),
     events: events.flatMap(({ id, date, type, publicTitle }) => {
       const title = publicTitle || (type === 'notice' ? null : publicEventNames[type]);
@@ -258,15 +310,16 @@ export async function ensureLoanRequestsOpen(db: Prisma.TransactionClient, now =
       where: { date, type: { not: 'notice' } }, select: { type: true, opening: true, closing: true },
     }),
   ]);
-  const { effective, source } = resolveDay(date, weekly, exception ?? undefined);
+  const { effectiveWindows, source } = resolveDay(date, weekly, exception ?? undefined);
 
-  if (!effective) {
+  if (!effectiveWindows.length) {
     const message = source === 'weekly'
       ? 'O laboratório não recebe novas solicitações neste dia da semana.'
       : 'O laboratório suspendeu novas solicitações nesta data.';
     throw new AppError(message, 409);
   }
-  if (minutes < effective.opening || minutes >= effective.closing) {
-    throw new AppError(`Novas solicitações são recebidas das ${hourLabel(effective.opening)} às ${hourLabel(effective.closing)} (horário de Brasília).`, 409);
+  if (!effectiveWindows.some(({ opening, closing }) => minutes >= opening && minutes < closing)) {
+    const labels = effectiveWindows.map(({ opening, closing }) => `${hourLabel(opening)} às ${hourLabel(closing)}`);
+    throw new AppError(`Novas solicitações são recebidas das ${labels.join(' e das ')} (horário de Brasília).`, 409);
   }
 }

@@ -283,6 +283,7 @@ model LoanRequestCalendar {
   opening      Int
   closing      Int
   blockedDates String[]
+  weeklyWindows Json?
 
   @@map("loan_request_calendar")
 }

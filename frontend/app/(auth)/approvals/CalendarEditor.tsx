@@ -4,7 +4,7 @@ import { Input } from "@/components/Input/Input";
 import { api, ApiRequestError } from "@/lib/api/client";
 import type { ApiResponse } from "@/types/api";
 import {
-  dayNames, eventTypes, formatCalendarDate, hourLabel, minutesFromTime, shiftDay, validCalendarDate, weekday, windowLabel,
+  dayNames, eventTypes, formatCalendarDate, hourLabel, minutesFromTime, shiftDay, validCalendarDate, weekday, weeklyWindowsForDay, windowLabel, windowsLabel,
   type CalendarEvent, type CalendarEventType, type CalendarPeriod, type CalendarWindow, type WeeklyRule,
 } from "@/lib/calendar/dates";
 
@@ -82,13 +82,30 @@ function toWindow(fields: { start: string; end: string }) {
   return Number.isFinite(opening) && Number.isFinite(closing) && opening < closing ? { opening, closing } : null;
 }
 
+function weeklyTimeFields(weekly: WeeklyRule) {
+  return dayNames.map((_, index) => weeklyWindowsForDay(weekly, index + 1).map(timeFields));
+}
+
+function parseDailyWindows(fields: ReturnType<typeof timeFields>[]) {
+  const windows: CalendarWindow[] = [];
+  for (const field of fields) {
+    const window = toWindow(field);
+    if (!window) return null;
+    windows.push(window);
+  }
+  windows.sort((a, b) => a.opening - b.opening);
+  return windows.every((window, index) => index === 0 || windows[index - 1].closing <= window.opening) ? windows : null;
+}
+
 export function CalendarWeeklyEditor({ initial, onClose, onDenied, onRefresh, onSaved }: EditorActions & {
   initial: WeeklyRule;
   onSaved: (message: string) => void;
 }) {
   const [revision, setRevision] = useState(initial.revision);
-  const [days, setDays] = useState(initial.weekdays);
-  const [fields, setFields] = useState(timeFields(initial));
+  const [day, setDay] = useState(1);
+  const [schedule, setSchedule] = useState(() => weeklyTimeFields(initial));
+  const [targets, setTargets] = useState<number[]>([]);
+  const fields = schedule[day - 1];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
@@ -110,18 +127,38 @@ export function CalendarWeeklyEditor({ initial, onClose, onDenied, onRefresh, on
     }
   }
 
+  function setFields(next: typeof fields) {
+    setSchedule(current => current.map((dayFields, index) => index === day - 1 ? next : dayFields));
+  }
+
+  function copyHours() {
+    if (!parseDailyWindows(fields)) {
+      setError("Confira o início, o término e a sobreposição dos intervalos antes de copiar.");
+      return;
+    }
+    setSchedule(current => current.map((dayFields, index) => targets.includes(index + 1) ? fields : dayFields));
+    setTargets([]);
+    setError("");
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const window = toWindow(fields);
     if (busy || conflict || latest) return;
-    if (!days.length || !window) {
-      setError("Selecione ao menos um dia e informe um término posterior ao início.");
-      return;
+    const weeklyWindows: CalendarWindow[][] = [];
+    for (const [index, dayFields] of schedule.entries()) {
+      const windows = parseDailyWindows(dayFields);
+      if (!windows) {
+        setDay(index + 1);
+        setTargets([]);
+        setError(`Confira os intervalos de ${dayNames[index]}. O início deve vir antes do término e os intervalos não podem se sobrepor.`);
+        return;
+      }
+      weeklyWindows.push(windows);
     }
     setBusy(true);
     setError("");
     try {
-      await api.put(calendarPath, { revision, weekdays: days, ...window });
+      await api.put(calendarPath, { revision, weeklyWindows });
       onSaved("Horário padrão salvo.");
     } catch (failure) {
       if (calendarAccessDenied(failure)) onDenied();
@@ -134,26 +171,65 @@ export function CalendarWeeklyEditor({ initial, onClose, onDenied, onRefresh, on
 
   return (
     <form onSubmit={save} aria-busy={busy} className="space-y-4">
-      <fieldset disabled={busy} className="space-y-2">
-        <legend className="mb-1 text-sm font-medium">Dias com envio de pedidos</legend>
+      <fieldset disabled={busy} className="space-y-3">
+        <label className="block space-y-1 text-sm font-medium">
+          <span>Dia da semana</span>
+          <select className={fieldClass} value={day} data-calendar-focus="" onChange={event => {
+            setDay(Number(event.target.value));
+            setTargets([]);
+          }}>
+            {dayNames.map((name, index) => (
+              <option key={name} value={index + 1}>{name}{schedule[index].length === 0 ? " · Fechado" : ""}</option>
+            ))}
+          </select>
+        </label>
+        {fields.length === 0 && <p className="text-sm text-[var(--color-text-subtle)]">Fechado para novas solicitações.</p>}
+        {fields.map((field, index) => (
+          <fieldset key={index} className="space-y-1 border-b border-[var(--color-border)] pb-2">
+            <legend className="text-sm font-medium">Intervalo {index + 1}</legend>
+            <TimeWindowFields window={field} onChange={value => setFields(fields.map((entry, i) => i === index ? value : entry))} />
+            <Button type="button" variant="ghost" className={actionStyle} aria-label={`Remover intervalo ${index + 1}`}
+              onClick={() => setFields(fields.filter((_, i) => i !== index))}>Remover intervalo</Button>
+          </fieldset>
+        ))}
+        <Button type="button" variant="secondary" className={actionStyle}
+          onClick={() => setFields([...fields, fields.length ? { start: "", end: "" } : timeFields()])}>Adicionar intervalo</Button>
+      </fieldset>
+      <fieldset disabled={busy} className="space-y-2 border-t border-[var(--color-border)] pt-2">
+        <legend className="text-sm font-medium">Copiar para outros dias</legend>
         <div className="grid grid-cols-2 gap-1">
-          {dayNames.map((name, i) => (
-            <label key={name} className="flex min-h-11 items-center gap-2 rounded-lg border border-[var(--color-border)] px-2 text-sm has-checked:bg-[var(--color-bg-subtle)]">
-              <input type="checkbox" checked={days.includes(i + 1)} className="accent-[var(--color-primary)]"
-                data-calendar-focus={i === 0 ? "" : undefined}
-                onChange={event => setDays(event.target.checked ? [...days, i + 1] : days.filter(day => day !== i + 1))} />
-              {name}
-            </label>
-          ))}
+          {dayNames.map((name, index) => {
+            const number = index + 1;
+            return (
+              <label key={name} className="flex min-h-11 items-center gap-2 rounded-lg border border-[var(--color-border)] px-2 text-sm">
+                <input type="checkbox" checked={targets.includes(number)} disabled={day === number}
+                  className="accent-[var(--color-primary)]"
+                  onChange={event => setTargets(event.target.checked ? [...targets, number] : targets.filter(target => target !== number))} />
+                {name}
+              </label>
+            );
+          })}
         </div>
-        <Button variant="ghost" className={actionStyle} onClick={() => setDays([1, 2, 3, 4, 5])}>Selecionar segunda a sexta</Button>
-        <TimeWindowFields window={fields} onChange={setFields} />
+        <div className="flex flex-wrap gap-1">
+          <Button type="button" variant="ghost" className={actionStyle}
+            onClick={() => setTargets([1, 2, 3, 4, 5].filter(number => number !== day))}>Selecionar segunda a sexta</Button>
+          <Button type="button" variant="secondary" className={actionStyle} disabled={!targets.length}
+            onClick={copyHours}>Substituir horários nos dias marcados</Button>
+        </div>
       </fieldset>
       {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
       {conflict && <Button variant="secondary" className={actionStyle} onClick={reload} disabled={busy}>Carregar horário atualizado</Button>}
       {latest && (
         <div className="space-y-2 rounded-lg border border-[var(--color-border)] p-3 text-sm">
-          <p>Horário salvo por outra sessão: {latest.weekdays.map(day => dayNames[day - 1]).join(", ")} · {windowLabel(latest)}</p>
+          <p>Outra sessão salvou este horário:</p>
+          <ul className="space-y-1">{dayNames.map((name, index) => (
+            <li key={name}>{name} · {windowsLabel(weeklyWindowsForDay(latest, index + 1))}</li>
+          ))}</ul>
+          <Button type="button" variant="secondary" className={actionStyle} onClick={() => {
+            setSchedule(weeklyTimeFields(latest));
+            setRevision(latest.revision);
+            setLatest(null);
+          }}>Usar horário atualizado</Button>
           <Button variant="secondary" className={actionStyle} onClick={() => { setRevision(latest.revision); setLatest(null); }}>Manter minha edição</Button>
         </div>
       )}
@@ -181,7 +257,7 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
   const [publicTitle, setPublicTitle] = useState(initial?.publicTitle ?? "");
   const [fields, setFields] = useState(timeFields(
     initial?.opening != null && initial.closing != null ? { opening: initial.opening, closing: initial.closing }
-      : opening === undefined ? weekly : { opening, closing: Math.min(opening + 60, 1440) },
+      : opening === undefined ? weeklyWindowsForDay(weekly, weekday(date))[0] : { opening, closing: Math.min(opening + 60, 1440) },
   ));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -189,7 +265,7 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
   const [latest, setLatest] = useState<CalendarEvent | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const conflicting = type === "notice" ? undefined : periodEvents.find(event => event.date === selectedDate && event.type !== "notice" && event.id !== record?.id);
-  const standard = validCalendarDate(selectedDate) && weekly.weekdays.includes(weekday(selectedDate)) ? weekly : null;
+  const standard = validCalendarDate(selectedDate) ? weeklyWindowsForDay(weekly, weekday(selectedDate)) : [];
   const window = toWindow(fields);
   const preview = type === "notice" ? "O horário de solicitações será mantido."
     : type === "special_hours" ? window ? `Envio de pedidos · ${windowLabel(window)}` : "Informe um intervalo válido."
@@ -202,7 +278,7 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
     setTitle(event.title);
     setObservation(event.observation ?? "");
     setPublicTitle(event.publicTitle ?? "");
-    setFields(timeFields(event.opening !== null && event.closing !== null ? { opening: event.opening, closing: event.closing } : weekly));
+    setFields(timeFields(event.opening !== null && event.closing !== null ? { opening: event.opening, closing: event.closing } : weeklyWindowsForDay(weekly, weekday(event.date))[0]));
     setError("");
     setConflict(false);
     setLatest(null);
@@ -278,7 +354,7 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
         <Input type="date" label="Data" value={selectedDate} required min="0001-01-01" max="9998-12-31"
           onChange={event => { setSelectedDate(event.target.value); setConfirmDelete(false); }} />
         {validCalendarDate(selectedDate) && (
-          <p className="text-sm text-[var(--color-text-subtle)]">Horário padrão em {formatCalendarDate(selectedDate)}: {windowLabel(standard)}</p>
+          <p className="text-sm text-[var(--color-text-subtle)]">Horário padrão em {formatCalendarDate(selectedDate)}: {windowsLabel(standard)}</p>
         )}
         <label className="block space-y-1.5 text-sm font-medium">
           <span>Tipo de evento</span>
@@ -352,7 +428,7 @@ export function CalendarBulkEditor({ date, weekly, onClose, onDenied, onSaved }:
   const [kind, setKind] = useState<"closure" | "special_hours">("closure");
   const [title, setTitle] = useState("");
   const [publicTitle, setPublicTitle] = useState("");
-  const [fields, setFields] = useState(timeFields(weekly));
+  const [fields, setFields] = useState(timeFields(weeklyWindowsForDay(weekly, weekday(date))[0]));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
