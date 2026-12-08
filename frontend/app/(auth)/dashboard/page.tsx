@@ -86,7 +86,7 @@ export default function DashboardPage() {
               </p>
             )}
           </div>
-          <Link href="/loans" className={linkStyle}>Ver meus empréstimos</Link>
+          <Link href="/loans" className={linkStyle}>Ver Meus Empréstimos</Link>
         </div>
         {error && (
           <div className="flex flex-wrap items-center gap-2 text-sm">

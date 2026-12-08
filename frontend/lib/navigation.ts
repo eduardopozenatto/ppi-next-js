@@ -37,7 +37,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
   {
     id: "loans",
     href: "/loans",
-    label: "Empréstimos",
+    label: "Meus Empréstimos",
     iconSrc: "/buttonIcons/calendar.svg",
     permission: "pedir_emprestimos",
     section: "main",

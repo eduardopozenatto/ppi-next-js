@@ -101,13 +101,13 @@ export default function CartPage() {
         <PageHeader title="Carrinho" />
         <EmptyState
           title={submitted ? "Pedido enviado" : "Seu carrinho está vazio"}
-          description={submitted ? "Você pode acompanhar a análise em Empréstimos." : "Adicione equipamentos do catálogo para solicitar um empréstimo."}
+          description={submitted ? "Você pode acompanhar a análise em Meus Empréstimos." : "Adicione equipamentos do catálogo para solicitar um empréstimo."}
           action={
             <Link
               href={submitted ? "/loans" : "/items"}
               className="inline-flex rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] [.dark_&]:text-slate-950"
             >
-              {submitted ? "Acompanhar empréstimos" : "Ir para o catálogo"}
+              {submitted ? "Abrir Meus Empréstimos" : "Ir para o catálogo"}
             </Link>
           }
         />

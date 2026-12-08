@@ -133,7 +133,7 @@ function LoanDetail({ id, backHref, requestedAction }: { id: string; backHref: s
   const back = (
     <Link ref={backLink} href={backHref}
       className="mb-3 inline-flex min-h-10 items-center gap-1.5 rounded-sm text-sm font-medium underline-offset-4 hover:underline">
-      <span aria-hidden="true">←</span> Voltar à lista
+      <span aria-hidden="true">←</span> Voltar para Meus Empréstimos
     </Link>
   );
 

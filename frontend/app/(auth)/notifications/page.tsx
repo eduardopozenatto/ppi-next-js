@@ -102,7 +102,7 @@ export default function NotificationsPage() {
     if (type === "new_item") {
       return permissions?.ver_itens ? { href: "/items", label: "Ver catálogo" } : null;
     }
-    return permissions?.pedir_emprestimos ? { href: "/loans", label: "Ver empréstimos" } : null;
+    return permissions?.pedir_emprestimos ? { href: "/loans", label: "Ver Meus Empréstimos" } : null;
   }
 
   async function runAction(next: NotificationAction, source: HTMLButtonElement) {
