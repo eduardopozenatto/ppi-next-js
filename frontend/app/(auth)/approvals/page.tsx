@@ -41,6 +41,7 @@ function ApprovalsView() {
 function ApprovalsQueue() {
   const { user: currentUser, refreshUser } = useAuth();
   const params = useSearchParams();
+  const requestedLoan = params.get("pedido");
   const activeView = params.get("view");
   const view = activeView === "returns" ? "returns" : "queue";
 
@@ -125,6 +126,7 @@ function ApprovalsQueue() {
   const [statusFilter, setStatusFilter] = useState(params.get("status") === "awaiting_decision" ? "awaiting_decision" : "");
   const [total, setTotal] = useState(0);
   const [loadError, setLoadError] = useState(false);
+  const [unavailableLoan, setUnavailableLoan] = useState<string | null>(null);
   const hasFilters = Boolean(search || borrower || statusFilter);
   const [revision, setRevision] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
@@ -212,7 +214,7 @@ function ApprovalsQueue() {
     setSelected(null);
   }
 
-  function openLoan(loan: Loan, button: HTMLButtonElement, initialAction: "review" | "return" = "review") {
+  const openLoan = useCallback((loan: Loan, button: HTMLButtonElement | null, initialAction: "review" | "return" = "review") => {
     trigger.current = button;
     closingFocus.current = null;
     setLatest(null);
@@ -227,7 +229,25 @@ function ApprovalsQueue() {
     setRejectReason("");
     setReasonError(false);
     setSelected(loan);
-  }
+  }, []);
+
+  useEffect(() => {
+    if (!requestedLoan) return;
+    let active = true;
+    api.get<ApiResponse<Loan>>(`/loans/queue/${encodeURIComponent(requestedLoan)}`, { cache: "no-store" })
+      .then(({ data }) => {
+        if (active) openLoan(data, null);
+      })
+      .catch(error => {
+        if (!active) return;
+        if (error instanceof ApiRequestError && (error.statusCode === 401 || error.statusCode === 403)) {
+          handleAccessDenied();
+        } else {
+          setUnavailableLoan(requestedLoan);
+        }
+      });
+    return () => { active = false; };
+  }, [requestedLoan, handleAccessDenied, openLoan]);
 
   function finishAction() {
     const row = trigger.current?.closest("li");
@@ -375,12 +395,19 @@ function ApprovalsQueue() {
           className={`min-h-11 border-b-2 px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] ${view === "returns" ? "border-[var(--color-primary)]" : "border-transparent text-[var(--color-text-subtle)]"}`}>
           Devoluções
         </button>
+        <Link href="/calendar?agenda=operacional" className="inline-flex min-h-11 items-center px-4 py-2 text-sm font-semibold text-[var(--color-text-subtle)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+          Agenda de empréstimos
+        </Link>
         {currentUser?.userPermissions.gerenciar_calendario && (
           <Link href="/admin/calendar" className="inline-flex min-h-11 items-center px-4 py-2 text-sm font-semibold text-[var(--color-text-subtle)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
             Cronograma
           </Link>
         )}
       </div>
+
+      {requestedLoan && unavailableLoan === requestedLoan && (
+        <p role="alert" className="mb-4 text-sm text-[var(--color-danger)]">Não foi possível abrir o empréstimo.</p>
+      )}
 
       {view === "returns" ? (
         <ReturnSchedule position={schedule} onNavigate={setSchedule} queueUpdate={queueUpdate}

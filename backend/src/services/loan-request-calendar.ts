@@ -228,13 +228,13 @@ function resolvePeriod(
   return days;
 }
 
-export async function listPersonalLoanAppointments(borrowerId: string, query: unknown) {
+export async function listLoanAppointments(query: unknown, scope: { borrowerId: string } | 'all') {
   const { from, to } = calendarRange(query);
   // O recorte SQL inclui as bordas UTC. O filtro final usa o dia civil do campus.
   const range = { gte: new Date(Date.parse(from) - dayMs), lt: new Date(Date.parse(to) + 2 * dayMs) };
   const loans = await prisma.loan.findMany({
     where: {
-      borrowerId,
+      ...(scope !== 'all' && scope),
       status: { in: ['active', 'overdue'] },
       returnedDate: null,
       OR: [
@@ -248,13 +248,19 @@ export async function listPersonalLoanAppointments(borrowerId: string, query: un
       dueDate: true,
       confirmedPickupAt: true,
       confirmedReturnAt: true,
+      ...(scope === 'all' && { borrower: { select: { name: true } } }),
       items: { select: { inventoryItemName: true, quantity: true }, orderBy: { id: 'asc' }, take: 2 },
       _count: { select: { items: true } },
     },
   });
 
   return loans.flatMap(loan => {
-    const detail = { loanId: loan.id, items: loan.items, extraItems: loan._count.items - loan.items.length };
+    const detail = {
+      loanId: loan.id,
+      items: loan.items,
+      extraItems: loan._count.items - loan.items.length,
+      ...(scope === 'all' && { borrowerName: loan.borrower?.name }),
+    };
     const returnAt = loan.confirmedReturnAt;
     const appointments = [{
       ...detail, type: 'return' as const,

@@ -30,6 +30,7 @@ export type LoanCalendarAppointment = {
   at: string | null;
   items: { inventoryItemName: string; quantity: number }[];
   extraItems: number;
+  borrowerName?: string;
 };
 
 export type CalendarPeriod = {

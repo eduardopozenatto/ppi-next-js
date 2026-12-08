@@ -21,7 +21,7 @@ import {
   getLoanRequestCalendar,
   listLoanRequestCalendarEvents,
   listPublishedLoanCalendar,
-  listPersonalLoanAppointments,
+  listLoanAppointments,
   updateLoanRequestCalendar,
   updateLoanRequestCalendarEvent,
 } from '../services/loan-request-calendar';
@@ -33,6 +33,10 @@ router.use(requireAuth);
 
 router.get('/', listOwnLoans);
 router.get('/queue', requirePermission('aprovar_emprestimos'), listAdministrativeLoans);
+router.get('/queue/appointments', requirePermission('aprovar_emprestimos'), async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  sendSuccess(res, await listLoanAppointments(req.query, 'all'));
+});
 router.get('/queue/returns', requirePermission('aprovar_emprestimos'), listReturnSchedule);
 router.get('/queue/:id', requirePermission('aprovar_emprestimos'), getQueueLoan);
 router.get('/calendar', async (req, res) => {
@@ -42,7 +46,7 @@ router.get('/calendar', async (req, res) => {
 router.get('/calendar/appointments', async (req, res) => {
   if (!req.user) throw new AppError('Usuário não autenticado', 401);
   res.set('Cache-Control', 'no-store');
-  sendSuccess(res, await listPersonalLoanAppointments(req.user.id, req.query));
+  sendSuccess(res, await listLoanAppointments(req.query, { borrowerId: req.user.id }));
 });
 const calendar: RouterType = Router();
 calendar.use(requirePermission('gerenciar_calendario'));

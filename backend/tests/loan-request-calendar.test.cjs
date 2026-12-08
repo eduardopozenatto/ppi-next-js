@@ -503,6 +503,7 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   assert.deepEqual((await (await request(operator, events + returnRange)).json()).data.returnConflicts, []);
 
   const calendarMine = '/loans/calendar/appointments';
+  const calendarQueue = '/loans/queue/appointments';
   const ownItem = await prisma.inventoryItem.create({ data: {
     name: prefix + ' · Lente', categoryId: category.id, quantity: 1, availableQuantity: 0, loanedQuantity: 1,
   } });
@@ -539,6 +540,28 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   ]);
   assert.equal(mine[1].items.length, 2);
   assert.equal(mine[1].extraItems, 1);
+  assert.ok(mine.every(entry => !Object.hasOwn(entry, 'borrowerName')));
+
+  const queueAnonymous = await fetch('http://127.0.0.1:' + server.address().port + '/api' + calendarQueue + oneDay);
+  assert.equal(queueAnonymous.status, 401);
+  assert.equal((await request(student, calendarQueue + oneDay)).status, 403);
+  assert.equal((await request(operator, calendarQueue + oneDay)).status, 403);
+  assert.equal((await request(approver, calendarQueue + oneDay + '&borrowerId=' + student.id)).status, 400);
+  const teamCalendar = await request(approver, calendarQueue + oneDay);
+  assert.equal(teamCalendar.status, 200);
+  assert.equal(teamCalendar.headers.get('cache-control'), 'no-store');
+  const teamEntries = (await teamCalendar.json()).data;
+  assert.deepEqual(teamEntries.map(({ loanId, type, at, borrowerName }) => [loanId, type, at, borrowerName]), [
+    ...[legacyAppointment, otherAppointment].sort((a, b) => a.id.localeCompare(b.id))
+      .map(loan => [loan.id, 'return', null, loan.borrowerId === student.id ? student.name : secondStudent.name]),
+    [sameDay.id, 'pickup', '2027-02-12T12:00:00.000Z', student.name],
+    [otherAppointment.id, 'pickup', '2027-02-12T15:00:00.000Z', secondStudent.name],
+    [sameDay.id, 'return', '2027-02-12T19:00:00.000Z', student.name],
+  ]);
+  assert.deepEqual(Object.keys(teamEntries[0]).sort(), ['at', 'borrowerName', 'date', 'extraItems', 'items', 'loanId', 'type']);
+  assert.equal((await request(approver, '/loans/queue/' + otherAppointment.id)).status, 200);
+  assert.equal((await request(operator, '/loans/queue/' + otherAppointment.id)).status, 403);
+  assert.equal((await request(student, '/loans/queue/' + otherAppointment.id)).status, 403);
 
   const otherCalendar = (await (await request(secondStudent, calendarMine + oneDay)).json()).data;
   assert.equal(otherCalendar.length, 2);
@@ -548,6 +571,11 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
     assert.deepEqual(entries.map(entry => [entry.loanId, entry.type, entry.date]), [[crossMonth.id, type, date]]);
   }
 
+  const february = (await (await request(approver, calendarQueue + '?from=2027-02-01&to=2027-02-28')).json()).data;
+  const march = (await (await request(approver, calendarQueue + '?from=2027-03-01&to=2027-03-31')).json()).data;
+  assert.deepEqual(february.filter(entry => entry.loanId === crossMonth.id).map(({ date, type }) => [date, type]), [['2027-02-28', 'pickup']]);
+  assert.deepEqual(march.map(({ loanId, date, type }) => [loanId, date, type]), [[crossMonth.id, '2027-03-01', 'return']]);
+
   // Registra uma baixa real e confere o desaparecimento no mesmo período.
   const returnedAppointment = await prisma.loan.create({ data: {
     ...baseLoan, status: 'active', items: { create: loanItem }, confirmedReturnAt: new Date('2027-02-15T18:00:00Z'),
@@ -555,11 +583,15 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   const returnedRange = '?from=2027-02-15&to=2027-02-15';
   const { data: beforeReturn } = await (await request(student, calendarMine + returnedRange)).json();
   assert.equal(beforeReturn[0]?.loanId, returnedAppointment.id);
+  const { data: beforeQueueReturn } = await (await request(approver, calendarQueue + returnedRange)).json();
+  assert.equal(beforeQueueReturn[0]?.loanId, returnedAppointment.id);
   assert.equal((await request(approver, '/loans/' + returnedAppointment.id + '/status', 'PUT', {
     status: 'returned', returnCondition: 'normal',
   })).status, 200);
   const { data: afterReturn } = await (await request(student, calendarMine + returnedRange)).json();
   assert.deepEqual(afterReturn, []);
+  const { data: afterQueueReturn } = await (await request(approver, calendarQueue + returnedRange)).json();
+  assert.deepEqual(afterQueueReturn, []);
 
   const allClosed = Array.from({ length: 7 }, () => []);
   assert.equal((await request(operator, path, 'PUT', { revision: 2, weeklyWindows: allClosed })).status, 200);
