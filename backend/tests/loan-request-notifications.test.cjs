@@ -14,6 +14,7 @@ test('pedido com dois itens notifica uma vez por aprovador efetivo', async t => 
     };
   }
   const tx = {
+    $queryRaw: async () => [],
     loanRequestCalendar: { findUnique: async () => null },
     loanRequestCalendarEvent: { findFirst: async () => null },
     inventoryItem: {
@@ -21,7 +22,7 @@ test('pedido com dois itens notifica uma vez por aprovador efetivo', async t => 
       updateMany: async () => ({ count: 1 }),
     },
     loan: { create: async () => ({ id: 'pedido' }) },
-    user: { findMany: async ({ where }) => {
+    user: { findUnique: async () => ({ id: "titular" }), findMany: async ({ where }) => {
       assert.equal(where.isActive, true);
       assert.equal(where.id.not, 'titular');
       return [

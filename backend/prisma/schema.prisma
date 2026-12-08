@@ -52,6 +52,7 @@ model User {
   phone     String?
   avatarUrl String?
   isActive  Boolean  @default(true)
+  deletedAt DateTime?
   mustChangePassword Boolean @default(false)
   mustCompleteProfile Boolean @default(false)
   createdAt DateTime @default(now())

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 
-test('protege o histórico na exclusão e permite devolução após desativar a conta', {
+test('exclui contas inativas com histórico encerrado e preserva empréstimos e estoque', {
   skip: !process.env.TEST_DATABASE_URL,
 }, async t => {
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -23,13 +23,20 @@ test('protege o histórico na exclusão e permite devolução após desativar a 
   const student = await createUser('Aluno');
   const unlinked = await createUser('Semvinculo');
   const concurrent = await createUser('Concorrente');
+  const closed = await createUser('Historico');
+  await prisma.user.update({ where: { id: closed.id }, data: {
+    phone: '54999999999', matricula: prefix, emailVerifiedAt: new Date(), phoneVerifiedAt: new Date(),
+    sigaaIdentity: { create: { cpf: '10499827021' } },
+  } });
+  await prisma.emailVerification.create({ data: { userId: closed.id, email: closed.email,
+    digest: 'fixture', issuedAt: new Date(), expiresAt: new Date(), attempts: 1 } });
   const category = await prisma.category.create({ data: { name: prefix } });
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
 
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
-    const ids = [student.id, admin.id, unlinked.id, concurrent.id];
+    const ids = [student.id, admin.id, unlinked.id, concurrent.id, closed.id];
     await prisma.loan.deleteMany({ where: { borrowerId: { in: ids } } });
     await prisma.inventoryItem.deleteMany({ where: { categoryId: category.id } });
     await prisma.category.delete({ where: { id: category.id } });
@@ -50,7 +57,7 @@ test('protege o histórico na exclusão e permite devolução após desativar a 
 
   const dueDate = new Date(Date.now() + 14 * 86_400_000);
   const loanData = (borrowerId, status) => ({ borrowerId, status, loanDate: new Date(), dueDate });
-  for (const status of ['pending', 'in_review', 'active', 'overdue', 'returned']) {
+  for (const status of ['pending', 'in_review', 'active', 'overdue']) {
     const item = await prisma.inventoryItem.create({
       data: { name: randomUUID(), categoryId: category.id, quantity: 1,
         availableQuantity: status === 'returned' ? 1 : 0,
@@ -75,6 +82,27 @@ test('protege o histórico na exclusão e permite devolução após desativar a 
     }
     await prisma.loan.delete({ where: { id: loan.id } });
   }
+
+  const history = await prisma.loan.create({ data: loanData(closed.id, 'returned') });
+  await prisma.loan.create({ data: loanData(closed.id, 'cancelled') });
+  assert.equal((await remove(closed)).status, 409);
+  assert.equal((await request('/users/' + closed.id, 'PUT', { isActive: false })).status, 200);
+  assert.equal((await remove(closed)).status, 200);
+  assert.equal((await remove(closed)).status, 404);
+  assert.equal((await request('/users/' + closed.id, 'GET')).status, 404);
+  assert.equal((await request('/users/' + closed.id, 'PUT', { isActive: true })).status, 404);
+  assert.equal((await request('/users/' + closed.id + '/permissions/' + tag.id, 'PUT', { customOverrides: {} })).status, 404);
+  const search = await request('/users/search', 'POST', { search: 'Conta excluída' });
+  assert.equal((await search.json()).total, 0);
+  assert.equal((await request('/auth/me', 'GET', undefined, closed)).status, 401);
+  assert.equal(await prisma.user.count({ where: { email: closed.email } }), 0);
+  assert.equal(await prisma.sigaaIdentity.count({ where: { userId: closed.id } }), 0);
+  assert.equal(await prisma.emailVerification.count({ where: { userId: closed.id } }), 0);
+  const retained = await prisma.loan.findUniqueOrThrow({ where: { id: history.id }, include: { borrower: true } });
+  assert.equal(retained.status, 'returned');
+  assert.equal(retained.borrower.name, 'Conta excluída');
+  assert.equal(retained.borrower.phone, null);
+  assert.equal(retained.borrower.matricula, null);
 
   const [deleted, created] = await Promise.allSettled([
     remove(concurrent),
