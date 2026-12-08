@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 
-test('recupera somente contas locais verificadas e consome o código uma vez', {
+test('recupera contas locais e institucionais com e-mail verificado e consome o código uma vez', {
   skip: !process.env.TEST_DATABASE_URL,
 }, async t => {
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -27,11 +27,17 @@ test('recupera somente contas locais verificadas e consome o código uma vez', {
   });
   const local = await user('-local', true);
   const unverified = await user('-pendente', false);
+  const institutional = await user('-institucional', true);
+  const institutionalUnverified = await user('-institucional-pendente', false);
+  await prisma.sigaaIdentity.createMany({ data: [
+    { userId: institutional.id, cpf: '83104742019' },
+    { userId: institutionalUnverified.id, cpf: '16899525073' },
+  ] });
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
-    await prisma.user.deleteMany({ where: { id: { in: [local.id, unverified.id] } } });
+    await prisma.user.deleteMany({ where: { id: { in: [local.id, unverified.id, institutional.id, institutionalUnverified.id] } } });
     await prisma.$disconnect();
   });
 
@@ -51,6 +57,8 @@ test('recupera somente contas locais verificadas e consome o código uma vez', {
   assert.equal(absent.status, 200);
   const reply = await absent.json();
   assert.deepEqual(await (await request(unverified.email)).json(), reply);
+  assert.deepEqual(await (await request(institutionalUnverified.email)).json(), reply);
+  assert.equal((await post('reset-password', { email: institutionalUnverified.email, code: '000000', newPassword: 'senha-nova-teste' })).status, 400);
   assert.equal(deliveries.length, 0);
 
   await prisma.passwordResetCode.create({
@@ -86,4 +94,9 @@ test('recupera somente contas locais verificadas e consome o código uma vez', {
   const results = await Promise.all([reset(code), reset(code)]);
   assert.deepEqual(results.map(response => response.status).sort(), [200, 400]);
   assert.equal((await post('login', { user: local.email, pass: 'senha-nova-teste', tipo: 'local' })).status, 200);
+  const sentBefore = deliveries.length;
+  assert.deepEqual(await (await request(institutional.email)).json(), reply);
+  assert.equal(deliveries.length, sentBefore + 1);
+  assert.equal((await post('reset-password', { email: institutional.email, code: deliveries.at(-1), newPassword: 'senha-nova-teste' })).status, 200);
+  assert.equal((await post('login', { user: institutional.email, pass: 'senha-nova-teste', tipo: 'local' })).status, 200);
 });
