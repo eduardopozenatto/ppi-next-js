@@ -25,16 +25,23 @@ export const updateInventorySchema = z.object({
   image: z.string().optional().nullable(),
 });
 
+const categoryId = z.string().min(1).max(128);
+
 export const inventoryQuerySchema = z.object({
   search: z.string().max(200).optional(),
   searchDescription: z.enum(['true', 'false']).optional(),
   category: z.string().optional(),
-  categoryId: z.string().min(1).max(128).optional(),
+  categoryId: categoryId.optional(),
+  categoryIds: z.union([categoryId, z.array(categoryId).min(1)])
+    .transform(ids => [...new Set(Array.isArray(ids) ? ids : [ids])]).optional(),
   availableOnly: z.enum(['true', 'false']).optional(),
   sort: z.enum(['name-asc', 'name-desc']).optional(),
   page: z.coerce.number().int().min(1).max(100_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(10),
   includeInactive: z.string().optional(),
+}).refine(({ categoryId, categoryIds }) => categoryId === undefined || categoryIds === undefined, {
+  path: ['categoryIds'],
+  message: 'Informe categoria única ou várias categorias.',
 });
 
 export const quarantineReleaseSchema = z.object({

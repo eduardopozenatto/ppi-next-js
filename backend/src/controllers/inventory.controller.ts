@@ -28,7 +28,7 @@ export async function listItems(
   next: NextFunction
 ): Promise<void> {
   try {
-    const { search, searchDescription, category, categoryId, availableOnly, sort, page, limit, includeInactive } =
+    const { search, searchDescription, category, categoryId, categoryIds, availableOnly, sort, page, limit, includeInactive } =
       inventoryQuerySchema.parse(req.query);
 
     const filters: Prisma.Sql[] = [];
@@ -39,7 +39,8 @@ export async function listItems(
         ? Prisma.sql`(i."name" ILIKE ${pattern} OR i."description" ILIKE ${pattern})`
         : Prisma.sql`i."name" ILIKE ${pattern}`);
     }
-    if (categoryId) filters.push(Prisma.sql`i."categoryId" = ${categoryId}`);
+    if (categoryIds) filters.push(Prisma.sql`i."categoryId" = ANY(${categoryIds}::text[])`);
+    else if (categoryId) filters.push(Prisma.sql`i."categoryId" = ${categoryId}`);
     if (category) filters.push(Prisma.sql`EXISTS (
       SELECT 1 FROM "categories" c WHERE c."id" = i."categoryId" AND c."name" ILIKE ${category}
     )`);

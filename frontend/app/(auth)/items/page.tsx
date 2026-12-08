@@ -12,12 +12,12 @@ import { api } from "@/lib/api/client";
 import type { PaginatedResponse } from "@/types/api";
 import type { LabInventoryListItem } from "@/types/lab-inventory";
 
-const emptyFilters: CatalogFilters = { search: "", category: "", availableOnly: false, sort: "name-asc" };
+const emptyFilters: CatalogFilters = { search: "", categories: [], availableOnly: false, sort: "name-asc" };
 
 function catalogQuery(filters: typeof emptyFilters, page: number) {
   const params = new URLSearchParams();
   if (filters.search) params.set("q", filters.search);
-  if (filters.category) params.set("categoria", filters.category);
+  for (const id of filters.categories) params.append("categoria", id);
   if (filters.availableOnly) params.set("disponiveis", "1");
   if (filters.sort === "name-desc") params.set("ordem", filters.sort);
   if (page > 1) params.set("pagina", String(page));
@@ -43,7 +43,7 @@ function CatalogResults() {
   const params = useSearchParams();
   const filters: CatalogFilters = {
     search: (params.get("q") ?? "").trim().slice(0, 200),
-    category: (params.get("categoria") ?? "").slice(0, 128),
+    categories: [...new Set(params.getAll("categoria").filter(id => id && id.length <= 128))].sort(),
     availableOnly: params.get("disponiveis") === "1",
     sort: params.get("ordem") === "name-desc" ? "name-desc" : "name-asc",
   };
@@ -55,7 +55,7 @@ function CatalogResults() {
     requestParams.set("search", filters.search);
     requestParams.set("searchDescription", "true");
   }
-  if (filters.category) requestParams.set("categoryId", filters.category);
+  for (const id of filters.categories) requestParams.append("categoryIds", id);
   if (filters.availableOnly) requestParams.set("availableOnly", "true");
   const endpoint = `/inventory?${requestParams}`;
 
@@ -85,7 +85,7 @@ function CatalogResults() {
   }, [endpoint, key]);
 
   function navigate(nextFilters: typeof filters, nextPage: number) {
-    const nextQuery = catalogQuery(nextFilters, nextPage);
+    const nextQuery = catalogQuery({ ...nextFilters, categories: [...new Set(nextFilters.categories)].sort() }, nextPage);
     if (params.toString() === nextQuery) return;
     window.history.pushState(null, "", nextQuery ? `/items?${nextQuery}` : "/items");
   }
@@ -99,10 +99,10 @@ function CatalogResults() {
   }
   const activeFilters = [
     filters.search ? { key: "search", label: filters.search, clear: { ...filters, search: "" } } : null,
-    filters.category ? {
-      key: "category", label: options.find(category => category.id === filters.category)?.name ?? "Categoria selecionada",
-      clear: { ...filters, category: "" },
-    } : null,
+    ...filters.categories.map(id => ({
+      key: `category-${id}`, label: options.find(category => category.id === id)?.name ?? "Categoria indisponível",
+      clear: { ...filters, categories: filters.categories.filter(categoryId => categoryId !== id) },
+    })),
     filters.availableOnly ? { key: "availability", label: "Só disponíveis", clear: { ...filters, availableOnly: false } } : null,
   ].filter(entry => entry !== null);
   const hasFilters = activeFilters.length > 0;
@@ -115,10 +115,10 @@ function CatalogResults() {
   return (
     <>
       <CatalogSearchBar filters={filters} input={searchInput} onSearch={next => navigate(next, 1)}
-        showImages={showImages} onToggleImages={() => setShowImages(value => !value)} categories={options} />
+        showImages={showImages} onToggleImages={() => setShowImages(value => !value)} categories={categories} />
       <div className="mt-1.5 grid min-w-0 gap-2 @min-[58rem]/catalog:mt-4 @min-[58rem]/catalog:grid-cols-[10.5rem_minmax(0,1fr)] @min-[58rem]/catalog:gap-4 @min-[76rem]/catalog:grid-cols-[12rem_minmax(0,1fr)]">
-        <CatalogCategories categories={categories} value={filters.category}
-          onChange={category => navigate({ ...filters, category, search: searchInput.current?.value.trim() ?? filters.search }, 1)} />
+        <CatalogCategories categories={categories} selected={filters.categories}
+          onChange={selection => navigate({ ...filters, categories: selection, search: searchInput.current?.value.trim() ?? filters.search }, 1)} />
         <section ref={resultsRegion} tabIndex={-1} aria-label="Resultados da busca" className="@container min-w-0 scroll-mt-20 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--color-primary)]">
           {hasFilters && (
             <div aria-label="Filtros aplicados" className="mb-2 flex flex-wrap items-center gap-1.5">

@@ -91,4 +91,26 @@ test('filtra o catálogo completo antes de paginar e preserva a busca legada', {
     assert.deepEqual(second.data.map(item => item.id), expected.slice(3));
   }
   assert.equal((await request({ sort: 'inválida' })).status, 400);
+
+  const combined = new URLSearchParams({
+    search: prefix, searchDescription: 'true', availableOnly: 'true', sort: 'name-desc', limit: '12',
+  });
+  combined.append('categoryIds', category.id);
+  combined.append('categoryIds', otherCategory.id);
+  combined.append('categoryIds', category.id);
+  const combinedFirst = await list(combined);
+  combined.set('page', '2');
+  const combinedSecond = await list(combined);
+  assert.equal(combinedFirst.total, 23);
+  assert.equal(combinedSecond.totalPages, 2);
+  assert.equal(combinedSecond.data.length, 11);
+  const combinedRows = [...combinedFirst.data, ...combinedSecond.data];
+  assert.equal(new Set(combinedRows.map(item => item.id)).size, 23);
+  assert.equal(new Set(combinedRows.map(item => item.category)).size, 2);
+  assert.ok(combinedRows.every(item => item.isActive && item.availableQuantity > 0));
+
+  assert.equal((await list({ categoryIds: category.id })).total, 27);
+  assert.equal((await list({ categoryIds: 'categoria-removida' })).total, 0);
+  assert.equal((await request({ categoryIds: '' })).status, 400);
+  assert.equal((await request({ categoryId: category.id, categoryIds: otherCategory.id })).status, 400);
 });

@@ -4,17 +4,17 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api/client";
 import type { ApiResponse } from "@/types/api";
 
-interface Category {
+export interface CatalogCategory {
   id: string;
   name: string;
 }
 
 export function useCatalogCategories() {
-  const [categories, setCategories] = useState<Category[] | "error" | null>(null);
+  const [categories, setCategories] = useState<CatalogCategory[] | "error" | null>(null);
 
   useEffect(() => {
     let current = true;
-    api.get<ApiResponse<Category[]>>("/categories")
+    api.get<ApiResponse<CatalogCategory[]>>("/categories")
       .then(response => { if (current) setCategories(response.data); })
       .catch(() => { if (current) setCategories("error"); });
     return () => { current = false; };
@@ -23,27 +23,51 @@ export function useCatalogCategories() {
   return categories;
 }
 
-export function CatalogCategories({ categories, value, onChange }: {
-  categories: Category[] | "error" | null;
-  value: string;
-  onChange: (id: string) => void;
-}) {
-  const options = Array.isArray(categories) ? categories : [];
-  const entries = [{ id: "", name: "Todas as categorias" }, ...options];
+type CategoryChoicesProps = {
+  categories: CatalogCategory[] | "error" | null;
+  selected: string[];
+  onChange: (selection: string[]) => void;
+};
+
+export function CatalogCategoryChoices({ categories, selected, onChange }: CategoryChoicesProps) {
+  function toggle(id: string, checked: boolean) {
+    if (!Array.isArray(categories)) return;
+    const next = checked ? [...selected, id] : selected.filter(value => value !== id);
+    const all = checked && categories.length > 0 && categories.every(category => next.includes(category.id));
+    onChange(all ? [] : next);
+  }
 
   return (
-    <nav aria-label="Categorias de equipamentos" className="min-w-0 @min-[58rem]/catalog:self-start @min-[58rem]/catalog:rounded-xl @min-[58rem]/catalog:border @min-[58rem]/catalog:border-[var(--color-border)] @min-[58rem]/catalog:p-2">
-      <h2 className="hidden px-2 pb-1 pt-2 text-sm font-semibold @min-[58rem]/catalog:block">Categorias</h2>
-      <div className="flex gap-1.5 overflow-x-auto px-1 py-1 [scrollbar-width:thin] @min-[58rem]/catalog:flex-col @min-[58rem]/catalog:overflow-visible">
-        {entries.map(category => (
-          <button key={category.id} type="button" aria-pressed={category.id === value}
-            onClick={() => onChange(category.id)}
-            className="min-h-11 max-w-56 shrink-0 truncate rounded-lg border border-[var(--color-border)] px-3 text-left text-sm font-medium focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-primary)] aria-pressed:border-[var(--color-primary)] aria-pressed:bg-[var(--color-bg-subtle)] @min-[58rem]/catalog:max-w-none @min-[58rem]/catalog:shrink @min-[58rem]/catalog:whitespace-normal @min-[58rem]/catalog:break-words @min-[58rem]/catalog:border-transparent @min-[58rem]/catalog:hover:bg-[var(--color-bg-subtle)]">
-            {category.name}
-          </button>
-        ))}
-      </div>
-      {categories === "error" && <p role="status" className="px-2 text-xs text-[var(--color-text-subtle)]">Não foi possível carregar as categorias.</p>}
-    </nav>
+    <fieldset className="min-w-0 space-y-1">
+      <legend className="px-2 pb-1 pt-2 text-sm font-semibold">Categorias</legend>
+      <button type="button" aria-pressed={selected.length === 0} onClick={() => onChange([])}
+        className="min-h-11 w-full rounded-lg px-2 text-left text-sm font-medium hover:bg-[var(--color-bg-subtle)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] aria-pressed:bg-[var(--color-bg-subtle)] aria-pressed:text-[var(--color-primary)]">
+        Todas as categorias
+      </button>
+      {Array.isArray(categories) ? (
+        <div className="max-h-64 space-y-1 overflow-y-auto">
+          {categories.map(({ id, name }) => (
+            <label key={id} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm hover:bg-[var(--color-bg-subtle)]">
+              <input type="checkbox" checked={selected.includes(id)}
+                onChange={event => toggle(id, event.target.checked)}
+                className="size-4 shrink-0 accent-[var(--color-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]" />
+              <span className="min-w-0 break-words">{name}</span>
+            </label>
+          ))}
+        </div>
+      ) : (
+        <p role="status" className="px-2 text-xs text-[var(--color-text-subtle)]">
+          {categories === "error" ? "Não foi possível carregar as categorias." : "Carregando categorias…"}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+export function CatalogCategories(props: CategoryChoicesProps) {
+  return (
+    <aside aria-label="Categorias de equipamentos" className="hidden min-w-0 self-start rounded-xl border border-[var(--color-border)] p-2 @min-[58rem]/catalog:block">
+      <CatalogCategoryChoices {...props} />
+    </aside>
   );
 }
