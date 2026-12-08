@@ -124,7 +124,7 @@ export function AppShell({ children }: AppShellProps) {
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <main ref={content} tabIndex={-1} className="mx-auto w-full max-w-[96rem] min-w-0 flex-1 scroll-mt-16 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">{children}</main>
+          <main ref={content} tabIndex={-1} className="mx-auto w-full max-w-[96rem] min-w-0 flex-1 scroll-mt-16 has-[>[data-wide-approval-calendar]]:max-w-none px-4 py-5 sm:px-6 lg:px-8 lg:py-7">{children}</main>
         </div>
       </div>
     </div>
