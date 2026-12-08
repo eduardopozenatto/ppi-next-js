@@ -9,6 +9,7 @@ export interface User {
   role: UserRole;
   matricula?: string;
   tagId?: string;
+  tag?: { id: string; name: string; color: string } | null;
   avatarUrl?: string;
   phone?: string;
   sigaaIdentity?: { provider: Exclude<UserAccessType, "local"> | null } | null;

@@ -3,6 +3,7 @@ import { requireAuth } from '../middlewares/auth';
 import { requirePermission } from '../middlewares/auth';
 import {
   getUsers,
+  getDirectoryTagOptions,
   searchUsers,
   getUserById,
   updateUser,
@@ -20,6 +21,7 @@ router.use(requirePermission('gerenciar_usuarios'));
 router.get('/', getUsers);
 router.post('/', createUser);
 router.post('/search', searchUsers);
+router.get('/tag-options', getDirectoryTagOptions);
 router.get('/:id', getUserById);
 router.put('/:id', updateUser);
 router.delete('/:id', deleteUser);
