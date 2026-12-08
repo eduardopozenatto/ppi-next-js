@@ -49,7 +49,7 @@ export default function CartPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (requestInFlight.current || lines.length === 0) return;
+    if (user?.userPermissions.pedir_emprestimos !== true || requestInFlight.current || lines.length === 0) return;
 
     const date = loanReturnDateSchema.safeParse(returnDate);
     const missingMessage = !message.trim();
@@ -84,6 +84,15 @@ export default function CartPage() {
       requestInFlight.current = false;
       setSending(false);
     }
+  }
+
+  if (user?.userPermissions.pedir_emprestimos !== true) {
+    return (
+      <div>
+        <PageHeader title="Carrinho" />
+        <EmptyState title="O carrinho está disponível para quem pode solicitar empréstimos." />
+      </div>
+    );
   }
 
   if (submitted || lines.length === 0) {

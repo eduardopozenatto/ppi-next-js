@@ -8,24 +8,6 @@ import { Button } from "@/components/Button/Button";
 import { UserAccessDialog } from "./UserAccessDialog";
 import type { ApiResponse } from "@/types/api";
 
-export const PERMISSION_LABELS: Record<string, string> = {
-  ver_itens: "Visualizar itens",
-  pedir_emprestimos: "Solicitar empréstimos",
-  ver_notificacoes: "Ver notificações",
-  manipular_estoque: "Manipular estoque",
-  gerar_relatorios: "Gerar relatórios",
-  consultar_dashboard_operacional: "Consultar painel operacional",
-  consultar_atrasos: "Consultar valores estimados por atraso",
-  aprovar_emprestimos: "Aprovar empréstimos",
-  gerenciar_itens: "Gerenciar itens",
-  gerenciar_usuarios: "Gerenciar usuários",
-  gerenciar_roles: "Gerenciar tags",
-  gerenciar_categorias: "Gerenciar categorias",
-  gerenciar_permissoes: "Gerenciar permissões",
-};
-
-export { PERMISSION_LABELS as PERMISSION_LABELS_MAP };
-
 type Editor =
   | { kind: "save"; name: string; id?: string }
   | { kind: "delete"; category: Category };

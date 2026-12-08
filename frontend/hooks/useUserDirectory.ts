@@ -3,17 +3,16 @@ import { api } from "@/lib/api/client";
 import type { ApiResponse, PaginatedResponse } from "@/types/api";
 import { useAuth } from "@/hooks/useAuth";
 import type { Tag } from "@/types/settings";
-import type { User } from "@/types/user";
 
 type TagOption = Pick<Tag, "id" | "name" | "color"> & { assignable: boolean };
 
 type PermissionOrigin = "all" | "custom" | "default";
 
-export function useUserDirectory<T extends User>(search: string, tag: string, origin: PermissionOrigin = "all") {
+export function useUserDirectory<T>(search: string, tag: string, origin: PermissionOrigin = "all") {
   const { user } = useAuth();
   const userId = user?.id;
   const canManageUsers = user?.userPermissions.gerenciar_usuarios === true;
-  const canManageRoles = user?.userPermissions.gerenciar_roles === true;
+  const canManageAccess = user?.userPermissions.gerenciar_acessos === true;
   const term = search.trim();
   const filterKey = JSON.stringify([term, tag, origin]);
   const [position, setPosition] = useState({ filterKey, page: 1 });
@@ -30,7 +29,7 @@ export function useUserDirectory<T extends User>(search: string, tag: string, or
 
   useEffect(() => {
     let current = true;
-    if (!canManageUsers) return;
+    if (!canManageUsers && !canManageAccess) return;
     api.get<ApiResponse<TagOption[]>>("/users/tag-options", { cache: "no-store" })
       .then(response => {
         if (!current) return;
@@ -39,11 +38,11 @@ export function useUserDirectory<T extends User>(search: string, tag: string, or
       })
       .catch(() => { if (current) setTagError(true); });
     return () => { current = false; };
-  }, [tagRevision, userId, canManageUsers, canManageRoles]);
+  }, [tagRevision, userId, canManageUsers, canManageAccess]);
 
   useEffect(() => {
     let current = true;
-    if (!canManageUsers) return;
+    if (!canManageUsers && !canManageAccess) return;
     const timer = window.setTimeout(() => {
       api.post<PaginatedResponse<T>>("/users/search", {
         search: term,
@@ -62,7 +61,7 @@ export function useUserDirectory<T extends User>(search: string, tag: string, or
       current = false;
       window.clearTimeout(timer);
     };
-  }, [filterKey, origin, page, requestKey, revision, tag, term, userId, canManageUsers, canManageRoles]);
+  }, [filterKey, origin, page, requestKey, revision, tag, term, userId, canManageUsers, canManageAccess]);
 
   const result = snapshot?.key === requestKey ? snapshot.result : undefined;
   const loadError = failedKey === requestKey;

@@ -9,15 +9,21 @@ import { api } from "@/lib/api/client";
 import { useUserDirectory } from "@/hooks/useUserDirectory";
 import { Pagination } from "@/components/shared/Pagination";
 import type { Tag, TagPermissions, UserPermissionOverride } from "@/types/settings";
-import type { User } from "@/types/user";
-import { PERMISSION_LABELS } from "./CategoriesList";
+import { PERMISSION_GROUPS } from "@/lib/permission-groups";
 import { UserAccessDialog } from "./UserAccessDialog";
 
-type UserWithOverrides = User & { tag?: Tag | null; permissionOverrides?: UserPermissionOverride[] };
+type UserWithOverrides = {
+  id: string;
+  name: string;
+  email: string;
+  tagId: string | null;
+  tag?: Tag | null;
+  permissionOverrides?: UserPermissionOverride[];
+};
 
 type Editor =
   | { kind: "permissions"; user: UserWithOverrides; tag: Tag; overrides: Partial<TagPermissions> }
-  | { kind: "tag"; user: UserWithOverrides; tagId: string };
+  | { kind: "tag"; user: UserWithOverrides; tagId: string | null };
 
 function currentOverrides(user: UserWithOverrides): Partial<TagPermissions> {
   return user.permissionOverrides?.find(item => item.tagId === user.tagId)?.customOverrides ?? {};
@@ -65,24 +71,22 @@ export function PermissionsList() {
   }
 
   function isProtectedPermission(key: keyof TagPermissions, user: UserWithOverrides) {
-    return isCurrentUser(user) && (key === "gerenciar_roles" || key === "gerenciar_usuarios")
+    return isCurrentUser(user) && key === "gerenciar_acessos"
       && sessionUser?.userPermissions[key] === true;
   }
 
   function restoreTagDefaults() {
     if (editor?.kind !== "permissions" || writing.current) return;
     const overrides: Partial<TagPermissions> = {};
-    for (const permission of ["gerenciar_roles", "gerenciar_usuarios"] as const) {
-      if (isProtectedPermission(permission, editor.user) && !editor.tag.permissions[permission]) {
-        overrides[permission] = true;
-      }
+    if (isProtectedPermission("gerenciar_acessos", editor.user) && !editor.tag.permissions.gerenciar_acessos) {
+      overrides.gerenciar_acessos = true;
     }
     setEditor({ ...editor, overrides });
   }
 
   async function save() {
     if (!editor || writing.current) return;
-    if (editor.kind === "tag" && (!editor.tagId || editor.tagId === editor.user.tagId)) return;
+    if (editor.kind === "tag" && editor.tagId === editor.user.tagId) return;
     if (editor.kind === "permissions") {
       const original = currentOverrides(editor.user);
       const entries = Object.entries(editor.overrides) as [keyof TagPermissions, boolean][];
@@ -98,7 +102,7 @@ export function PermissionsList() {
     try {
       const userPath = `/users/${encodeURIComponent(editor.user.id)}`;
       if (editor.kind === "tag") {
-        await api.put(userPath, { tagId: editor.tagId });
+        await api.put(`${userPath}/tag`, { tagId: editor.tagId });
       } else {
         await api.put(`${userPath}/permissions/${encodeURIComponent(editor.tag.id)}`, { customOverrides: editor.overrides });
       }
@@ -190,7 +194,7 @@ export function PermissionsList() {
                         aria-label={`Alterar tag de ${user.name} (${user.email})`}
                         onClick={event => {
                           editorTrigger.current = event.currentTarget;
-                          setEditor({ kind: "tag", user, tagId: user.tagId ?? "" });
+                          setEditor({ kind: "tag", user, tagId: user.tagId });
                         }}>Alterar tag</Button>
                       {tag && (
                         <Button variant="secondary" className={rowButton} aria-haspopup="dialog"
@@ -221,40 +225,47 @@ export function PermissionsList() {
           {editor.kind === "tag" ? (
             <label className="flex flex-col gap-1.5 text-sm font-medium">
               Nova tag
-              <select className={filterClass} value={editor.tagId} disabled={saving}
-                onChange={event => setEditor({ ...editor, tagId: event.target.value })}>
-                <option value="" disabled>Selecione uma tag</option>
+              <select className={filterClass} value={editor.tagId ?? ""} disabled={saving}
+                onChange={event => setEditor({ ...editor, tagId: event.target.value || null })}>
+                <option value="">Sem tag</option>
                 {tags.map(tag => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
               </select>
             </label>
           ) : (
             <>
               <p className="mb-2 text-sm">Tag atual <strong className="break-words">{editor.tag.name}</strong></p>
-              <ul className="divide-y divide-[var(--color-border)]">
-                {Object.entries(PERMISSION_LABELS).map(([key, label]) => {
-                  const permission = key as keyof TagPermissions;
-                  const custom = editor.overrides[permission];
-                  const enabled = custom ?? Boolean(editor.tag.permissions[permission]);
-                  const selfProtected = isProtectedPermission(permission, editor.user);
-                  return (
-                    <li key={key} className="flex items-center justify-between gap-3 py-2.5">
-                      <div className="min-w-0 break-words">
-                        <p className="text-sm font-medium">{label}</p>
-                        <p className="text-xs text-[var(--color-text-subtle)]" id={`permission-source-${key}`}>
-                          {custom === undefined ? "Herdada da tag" : "Ajuste individual"} · {enabled ? "Permitida" : "Bloqueada"}
-                          {selfProtected && " · Protegida nesta conta"}
-                        </p>
-                      </div>
-                      <button type="button" role="switch" aria-checked={enabled} aria-label={label}
-                        aria-describedby={`permission-source-${key}`} disabled={saving || selfProtected}
-                        onClick={() => toggleOverride(permission)}
-                        className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-transparent disabled:opacity-50 ${enabled ? "bg-[var(--color-primary)]" : "bg-[var(--color-border-strong)]"}`}>
-                        <span className={`size-5 rounded-full bg-white ${enabled ? "translate-x-5" : "translate-x-0"}`} />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+              {PERMISSION_GROUPS.map(({ title, permissions }) => (
+                <fieldset key={title} className="mt-4">
+                  <legend className="border-b border-[var(--color-border)] pb-1 text-sm font-semibold">{title}</legend>
+                  <ul className="divide-y divide-[var(--color-border)]">
+                    {permissions.map(([permission, label, description]) => {
+                      const custom = editor.overrides[permission];
+                      const enabled = custom ?? Boolean(editor.tag.permissions[permission]);
+                      const selfProtected = isProtectedPermission(permission, editor.user);
+                      const includesCatalog = permission === "ver_itens" && !enabled &&
+                        (editor.overrides.pedir_emprestimos ?? editor.tag.permissions.pedir_emprestimos);
+                      return (
+                        <li key={permission} className="flex items-center justify-between gap-3 py-2.5">
+                          <div className="min-w-0 break-words">
+                            <p className="text-sm font-medium">{label}</p>
+                            <div className="text-xs text-[var(--color-text-subtle)]" id={`permission-source-${permission}`}>
+                              <p>{description}</p>
+                              <p>{custom === undefined ? "Herdada da tag" : "Ajuste individual"} · {enabled ? "Permitida" : includesCatalog ? "Permitida pela solicitação de empréstimos" : "Bloqueada"}
+                                {selfProtected && " · Protegida nesta conta"}</p>
+                            </div>
+                          </div>
+                          <button type="button" role="switch" aria-checked={enabled} aria-label={label}
+                            aria-describedby={`permission-source-${permission}`} disabled={saving || selfProtected}
+                            onClick={() => toggleOverride(permission)}
+                            className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-transparent disabled:opacity-50 ${enabled ? "bg-[var(--color-primary)]" : "bg-[var(--color-border-strong)]"}`}>
+                            <span className={`size-5 rounded-full bg-white ${enabled ? "translate-x-5" : "translate-x-0"}`} />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </fieldset>
+              ))}
             </>
           )}
 
@@ -266,7 +277,7 @@ export function PermissionsList() {
             )}
             <Button variant="secondary" className={rowButton} disabled={saving} onClick={closeEditor}>Cancelar</Button>
             <Button className={`${rowButton} [.dark_&]:text-slate-950`}
-              disabled={saving || (editor.kind === "tag" && (!editor.tagId || editor.tagId === editor.user.tagId))}
+              disabled={saving || (editor.kind === "tag" && editor.tagId === editor.user.tagId)}
               onClick={() => void save()}>
               {saving ? "Salvando…" : editor.kind === "tag" ? "Confirmar alteração" : "Salvar permissões"}
             </Button>

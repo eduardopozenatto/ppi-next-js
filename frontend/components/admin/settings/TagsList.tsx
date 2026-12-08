@@ -9,16 +9,8 @@ import { Button } from "@/components/Button/Button";
 import { UserAccessDialog } from "./UserAccessDialog";
 import { canOpenAdminPage } from "@/lib/navigation";
 import { useAuth } from "@/hooks/useAuth";
-import { PERMISSION_LABELS } from "./CategoriesList";
+import { DEFAULT_PERMISSIONS, PERMISSION_GROUPS } from "@/lib/permission-groups";
 import type { ApiResponse } from "@/types/api";
-
-const DEFAULT_PERMISSIONS: TagPermissions = {
-  ver_itens: false, pedir_emprestimos: false, ver_notificacoes: false,
-  consultar_atrasos: false, consultar_dashboard_operacional: false,
-  manipular_estoque: false, gerar_relatorios: false, aprovar_emprestimos: false,
-  gerenciar_itens: false, gerenciar_usuarios: false,
-  gerenciar_roles: false, gerenciar_categorias: false, gerenciar_permissoes: false,
-};
 
 const PRESET_COLORS = [
   "#0f62fe", "#24a148", "#f1c21b", "#da1e28", "#8a3ffc",
@@ -95,7 +87,7 @@ export function TagsList() {
 
   function openEdit(tag: Tag, button: HTMLButtonElement) {
     resetFeedback(button);
-    setFormModal({ mode: "edit", tag: { id: tag.id, name: tag.name, color: tag.color, description: tag.description ?? "", permissions: { ...tag.permissions } } });
+    setFormModal({ mode: "edit", tag: { id: tag.id, name: tag.name, color: tag.color, description: tag.description ?? "", permissions: { ...DEFAULT_PERMISSIONS, ...tag.permissions } } });
     setHexInput(tag.color);
     setErrors({});
   }
@@ -193,9 +185,9 @@ export function TagsList() {
       {filtered.length > 0 && (
         <ul aria-label="Tags cadastradas" className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
           {filtered.map(tag => {
-            const activePermissions = Object.entries(tag.permissions)
-              .filter(([, enabled]) => enabled)
-              .map(([key]) => PERMISSION_LABELS[key] || key);
+            const activePermissions = PERMISSION_GROUPS.flatMap(({ permissions }) => permissions
+              .filter(([key]) => tag.permissions[key] || (key === "ver_itens" && tag.permissions.pedir_emprestimos))
+              .map(([, label]) => label));
             const count = tag.userCount ?? 0;
             const members = `${count} ${count === 1 ? "usuário" : "usuários"}`;
             return (
@@ -287,26 +279,24 @@ export function TagsList() {
                 </div>
               </div>
 
-              {/* Permissions */}
-              <div>
-                <label className="mb-2 block text-sm font-medium text-[var(--color-text)]">Permissões</label>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {Object.entries(PERMISSION_LABELS).map(([key, label]) => (
-                    <label key={key} className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-[var(--color-border)] px-3 py-2 transition-colors hover:bg-[var(--color-bg-subtle)]">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(formModal.tag.permissions[key as keyof TagPermissions])}
-                        onChange={() => togglePermission(key as keyof TagPermissions)}
-                        className="h-4 w-4 rounded border-[var(--color-border)] text-[var(--color-primary)] focus:ring-[var(--color-primary)]"
-                      />
-                      <span className="text-sm text-[var(--color-text)]">{label}</span>
-                    </label>
-                  ))}
-                </div>
-                <p className="mt-2 text-xs text-[var(--color-text-subtle)]">
-                  É permitido salvar uma tag sem permissões ativas (ex.: tag de acesso bloqueado temporário).
-                </p>
-              </div>
+              {PERMISSION_GROUPS.map(({ title, permissions }) => (
+                <fieldset key={title} className="space-y-2">
+                  <legend className="mb-2 text-sm font-semibold">{title}</legend>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {permissions.map(([key, label, description]) => (
+                      <label key={key} className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--color-border)] px-3 py-2 hover:bg-[var(--color-bg-subtle)]">
+                        <input type="checkbox" checked={formModal.tag.permissions[key] === true}
+                          onChange={() => togglePermission(key)}
+                          className="mt-0.5 size-4 shrink-0 rounded border-[var(--color-border)] text-[var(--color-primary)] focus:ring-[var(--color-primary)]" />
+                        <span className="text-sm">
+                          {label}
+                          <span className="block text-xs text-[var(--color-text-subtle)]">{description}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              ))}
             </fieldset>
             {actionError && <p role="alert" className="mt-3 text-sm text-[var(--color-danger)]">{actionError}</p>}
             <div className="mt-4 flex flex-wrap justify-end gap-2">
