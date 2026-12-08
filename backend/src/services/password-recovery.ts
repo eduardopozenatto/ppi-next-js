@@ -9,7 +9,6 @@ const recipient = (email: string) => ({
   email,
   isActive: true,
   emailVerifiedAt: { not: null },
-  sigaaIdentity: { is: null },
 });
 
 function digest(userId: string, email: string, verifiedAt: Date, code: string) {

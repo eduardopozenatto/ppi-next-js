@@ -88,7 +88,7 @@ export function RecoveryForm() {
     setError(null);
     try {
       await api.post("/auth/reset-password", { email: email.trim(), code, newPassword });
-      addToast({ variant: "success", title: "Senha redefinida", message: "Entre com a nova senha da conta local." });
+      addToast({ variant: "success", title: "Senha redefinida", message: "Entre pela opção Conta local com a nova senha." });
       router.replace("/login");
     } catch (err) {
       const invalidCode = err instanceof ApiRequestError && err.statusCode === 400;
@@ -127,7 +127,7 @@ export function RecoveryForm() {
         <form aria-labelledby="recovery-title" className="flex flex-col gap-4"
           onSubmit={event => { event.preventDefault(); void requestCode(); }}>
           <p className="text-sm text-[var(--color-text-subtle)]">
-            Informe o e-mail da sua conta local. Para recuperar a senha do SIGAA ou LDAP, use o portal institucional.
+            Informe o e-mail verificado no LabControl. A nova senha será usada na opção Conta local. Para alterar sua senha institucional, use o portal do campus.
           </p>
           <Input ref={stepInput} type="email" name="email" label="E-mail da conta" autoComplete="email"
             required value={email} disabled={pending} onChange={event => { setEmail(event.target.value); setError(null); }} />
@@ -140,7 +140,7 @@ export function RecoveryForm() {
         <form aria-labelledby="recovery-title" className="flex flex-col gap-4" onSubmit={continueWithCode}>
           <p role="status" className="break-words text-sm text-[var(--color-text-subtle)]">
             {resent && "Você solicitou outro código. "}
-            Se o endereço estiver verificado em uma conta local, o código será enviado para <strong>{email.trim()}</strong>. O código vale por 15 minutos.
+            Se o endereço estiver verificado no LabControl, o código será enviado para <strong>{email.trim()}</strong>. O código vale por 15 minutos.
           </p>
           <div className="space-y-1">
             <Input ref={stepInput} label="Código de 6 dígitos" name="code" inputMode="numeric" autoComplete="one-time-code"
