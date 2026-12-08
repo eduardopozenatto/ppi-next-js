@@ -8,13 +8,31 @@ import { useToast } from "@/components/shared/Toast";
 import { CollapsibleNotice } from "@/components/shared/CollapsibleNotice";
 import { api, BASE_URL } from "@/lib/api/client";
 import { getStaticUrl } from "@/lib/static-url";
-import type { ApiResponse } from "@/types/api";
+
+function phoneDigits(value: string) {
+  const digits = value.replace(/\D/g, "");
+  return /^55\d{10,11}$/.test(digits) ? digits.slice(2) : digits;
+}
 
 function formatPhone(value: string): string {
-  const digits = value.replace(/\D/g, "").slice(0, 11);
+  const digits = phoneDigits(value).slice(0, 11);
   if (digits.length <= 2) return digits.length ? `(${digits}` : "";
   if (digits.length <= 7) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
-  return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+  const split = digits.length === 11 ? 7 : 6;
+  return `(${digits.slice(0, 2)}) ${digits.slice(2, split)}-${digits.slice(split)}`;
+}
+
+function ContactStatus({ id, saved, verified, changed, pending }: {
+  id: string; saved: boolean; verified: boolean; changed: boolean; pending: boolean;
+}) {
+  const text = changed ? "Novo contato a verificar" : verified ? "Verificado" : saved ? "Aguardando verificação" : "Sem contato cadastrado";
+  return (
+    <span id={id} role="status" className={`ml-2 inline-flex rounded-md px-1.5 py-0.5 text-xs font-medium ${verified
+      ? "bg-emerald-700/10 text-emerald-800 [.dark_&]:text-emerald-300"
+      : "bg-[var(--color-bg-subtle)] text-[var(--color-text-subtle)]"}`}>
+      {pending ? "Verificando..." : text}
+    </span>
+  );
 }
 
 export function ProfileSummary() {
@@ -24,7 +42,7 @@ export function ProfileSummary() {
 
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
-  const [phone, setPhone] = useState(user?.phone ?? "");
+  const [phone, setPhone] = useState(formatPhone(user?.phone ?? ""));
   
   // Modais de verificação por código de 6 dígitos
   const [emailModalOpen, setEmailModalOpen] = useState(false);
@@ -53,6 +71,11 @@ export function ProfileSummary() {
 
   if (!user) return null;
 
+  const emailChanged = email.trim().toLowerCase() !== user.email.toLowerCase();
+  const phoneChanged = phoneDigits(phone) !== phoneDigits(user.phone ?? "");
+  const emailVerified = user.emailVerified === true && !emailChanged;
+  const phoneVerified = user.phoneVerified === true && !phoneChanged;
+
   // Uma conta é considerada institucional se possuir matrícula ou e-mail institucional
   const isInstitutional = Boolean(user.matricula || user.email?.includes("@iffarroupilha.edu.br"));
 
@@ -80,6 +103,7 @@ export function ProfileSummary() {
 
   /* ─── Solicitar Troca de E-mail ───────────────────── */
   async function handleRequestEmailChange() {
+    if (requestingEmail || emailVerified) return;
     if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       addToast({ variant: "error", title: "E-mail inválido", message: "Informe um endereço de e-mail válido." });
       return;
@@ -126,29 +150,20 @@ export function ProfileSummary() {
 
   /* ─── Solicitar Troca de Telefone ─────────────────── */
   async function handleRequestPhoneChange() {
-    if (!phone.trim() || phone.replace(/\D/g, "").length < 8) {
+    if (requestingPhone || phoneVerified) return;
+    if (!/^\d{10,11}$/.test(phoneDigits(phone))) {
       addToast({ variant: "error", title: "Telefone inválido", message: "Informe um número de telefone com DDD válido." });
-      return;
-    }
-
-    if (phone.trim() === user?.phone) {
-      addToast({ variant: "info", title: "Sem alterações", message: "O número de telefone informado é o mesmo número atual." });
       return;
     }
 
     setRequestingPhone(true);
     try {
-      const res = await api.post<ApiResponse<{ devCode?: string }>>("/auth/request-phone-change", { newPhone: phone.trim() });
+      await api.post("/auth/request-phone-change", { newPhone: phone.trim() });
       setPendingPhone(phone.trim());
       setPhoneCode("");
       setPhoneModalOpen(true);
 
-      const devCodeMessage = res.data?.devCode ? ` [Código SMS DEV: ${res.data.devCode}]` : "";
-      addToast({
-        variant: "info",
-        title: "Código SMS enviado",
-        message: `Código de verificação enviado para o número ${phone.trim()}.${devCodeMessage}`,
-      });
+      addToast({ variant: "info", title: "Código SMS enviado", message: `Código enviado para ${phone.trim()}.` });
     } catch (err) {
       addToast({ variant: "error", title: "Erro", message: err instanceof Error ? err.message : "Falha ao enviar SMS" });
     } finally {
@@ -278,18 +293,21 @@ export function ProfileSummary() {
         <div className="flex flex-col gap-2 border-t border-[var(--color-border)] pt-4 sm:flex-row sm:items-end">
           <div className="min-w-0 flex-1">
             <label htmlFor="profile-email" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
-              E-mail * <span className="text-xs font-normal text-[var(--color-text-subtle)]">(Requer código de verificação)</span>
+              E-mail
+              <ContactStatus id="profile-email-status" saved={Boolean(user.email)} verified={emailVerified}
+                changed={emailChanged} pending={confirmingEmail} />
             </label>
             <input
               id="profile-email"
+              aria-describedby="profile-email-status"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
             />
           </div>
-          <Button type="button" variant="secondary" onClick={handleRequestEmailChange} disabled={requestingEmail} className="sm:w-auto">
-            {requestingEmail ? "Enviando código..." : "Verificar e-mail"}
+          <Button type="button" variant="secondary" onClick={handleRequestEmailChange} disabled={requestingEmail || emailVerified || !email.trim()} className="sm:w-auto">
+            {requestingEmail ? "Enviando código..." : emailVerified ? "E-mail verificado" : "Verificar e-mail"}
           </Button>
         </div>
 
@@ -297,10 +315,13 @@ export function ProfileSummary() {
         <div className="flex flex-col gap-2 border-t border-[var(--color-border)] pt-4 sm:flex-row sm:items-end">
           <div className="min-w-0 flex-1">
             <label htmlFor="profile-phone" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
-              Telefone <span className="text-xs font-normal text-[var(--color-text-subtle)]">(Requer código SMS)</span>
+              Telefone
+              <ContactStatus id="profile-phone-status" saved={Boolean(user.phone)} verified={phoneVerified}
+                changed={phoneChanged} pending={confirmingPhone} />
             </label>
             <input
               id="profile-phone"
+              aria-describedby="profile-phone-status"
               type="tel"
               placeholder="(54) 99123-4567"
               value={phone}
@@ -308,8 +329,8 @@ export function ProfileSummary() {
               className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
             />
           </div>
-          <Button type="button" variant="secondary" onClick={handleRequestPhoneChange} disabled={requestingPhone} className="sm:w-auto">
-            {requestingPhone ? "Enviando SMS..." : "Validar Telefone"}
+          <Button type="button" variant="secondary" onClick={handleRequestPhoneChange} disabled={requestingPhone || phoneVerified || !phone.trim()} className="sm:w-auto">
+            {requestingPhone ? "Enviando SMS..." : phoneVerified ? "Telefone verificado" : "Verificar telefone"}
           </Button>
         </div>
       </div>

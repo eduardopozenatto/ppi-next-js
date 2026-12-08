@@ -19,9 +19,8 @@ import {
   confirmPhoneChangeSchema,
 } from '../schemas/auth.schema';
 import { confirmPasswordRecovery, requestPasswordRecovery } from '../services/password-recovery';
-import { sendSmsCode } from '../utils/sms';
+import { confirmPhoneCode, normalizePhone, requestPhoneCode } from '../services/phone-verification';
 import { z } from 'zod';
-import { env } from '../config/env';
 import { confirmContactEmail, requestContactCode } from '../services/email-verification';
 import { storageService } from '../services/storage.service';
 
@@ -269,6 +268,8 @@ export async function getMe(
       name: req.user.name,
       email: req.user.email,
       phone: req.user.phone,
+      emailVerified: req.user.emailVerified,
+      phoneVerified: req.user.phoneVerified,
       matricula: req.user.matricula,
       avatarUrl: req.user.avatarUrl,
       tag: req.user.tag,
@@ -442,7 +443,7 @@ export async function updateProfile(
       where: { id: req.user.id },
       data: {
         ...(data.name ? { name: data.name } : {}),
-        ...(data.phone !== undefined ? { phone: data.phone } : {}),
+        ...(data.phone !== undefined ? { phone: data.phone, phoneVerifiedAt: null } : {}),
       },
     });
 
@@ -523,30 +524,10 @@ export async function requestPhoneChange(
 
     const data = requestPhoneChangeSchema.parse(req.body);
 
-    await prisma.passwordResetCode.updateMany({
-      where: { userId: req.user.id, used: false },
-      data: { used: true },
-    });
-
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
-
-    await prisma.passwordResetCode.create({
-      data: {
-        code,
-        userId: req.user.id,
-        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
-      },
-    });
-
-    await sendSmsCode(data.newPhone, code);
-
-    const isTestEnv = env.NODE_ENV !== 'production' && (!env.TWILIO_ACCOUNT_SID || !env.TWILIO_AUTH_TOKEN);
-
-    sendSuccess(
-      res,
-      isTestEnv ? { devCode: code } : {},
-      'Código de verificação enviado via SMS para o novo número'
-    );
+    const phone = normalizePhone(data.newPhone);
+    if (!/^\d{10,11}$/.test(phone)) throw new AppError('Informe um telefone brasileiro com DDD.', 400);
+    await requestPhoneCode(req.user.id, phone);
+    sendSuccess(res, null, 'Código de verificação enviado por SMS');
   } catch (err) {
     if (err instanceof z.ZodError) {
       next(new AppError('Dados inválidos', 400, err.flatten().fieldErrors as any));
@@ -568,34 +549,10 @@ export async function confirmPhoneChange(
 
     const data = confirmPhoneChangeSchema.parse(req.body);
 
-    const resetCode = await prisma.passwordResetCode.findFirst({
-      where: {
-        code: data.code,
-        userId: req.user.id,
-        used: false,
-        expiresAt: { gte: new Date() },
-      },
-    });
-
-    if (!resetCode) {
-      throw new AppError('Código inválido ou expirado', 400);
-    }
-
-    await prisma.passwordResetCode.update({
-      where: { id: resetCode.id },
-      data: { used: true },
-    });
-
-    const updatedUser = await prisma.user.update({
-      where: { id: req.user.id },
-      data: { phone: data.newPhone },
-    });
-
-    sendSuccess(
-      res,
-      { phone: updatedUser.phone },
-      'Telefone alterado e verificado com sucesso'
-    );
+    const phone = normalizePhone(data.newPhone);
+    if (!/^\d{10,11}$/.test(phone)) throw new AppError('Informe um telefone brasileiro com DDD.', 400);
+    const updated = await confirmPhoneCode(req.user.id, phone, data.code);
+    sendSuccess(res, updated, 'Telefone verificado com sucesso');
   } catch (err) {
     if (err instanceof z.ZodError) {
       next(new AppError('Dados inválidos', 400, err.flatten().fieldErrors as any));

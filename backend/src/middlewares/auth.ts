@@ -13,6 +13,8 @@ declare global {
         name: string;
         email: string;
         phone: string | null;
+        emailVerified: boolean;
+        phoneVerified: boolean;
         role: string;
         matricula: string | null;
         avatarUrl: string | null;
@@ -78,6 +80,8 @@ export async function requireAuth(
       name: currentUser.name,
       email: currentUser.email,
       phone: currentUser.phone,
+      emailVerified: currentUser.emailVerifiedAt !== null,
+      phoneVerified: currentUser.phoneVerifiedAt !== null,
       role: currentUser.role,
       matricula: currentUser.matricula,
       avatarUrl: currentUser.avatarUrl,

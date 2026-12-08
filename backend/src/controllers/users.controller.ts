@@ -164,17 +164,22 @@ export const updateUser = async (req: Request, res: Response) => {
       validatedData.matricula = normalizedMatricula;
     }
 
-    const { email, ...changes } = validatedData;
-    const update = prisma.user.update({ where: { id }, data: changes, include: { tag: true } });
-    const user = email
-      ? (await prisma.$transaction([
-          prisma.user.updateMany({
-            where: { id, email: { not: email } },
-            data: { email, emailVerifiedAt: null },
-          }),
-          update,
-        ]))[1]
-      : await update;
+    const { email, phone, ...changes } = validatedData;
+    const user = await prisma.$transaction(async tx => {
+      if (email) {
+        await tx.user.updateMany({
+          where: { id, email: { not: email } },
+          data: { email, emailVerifiedAt: null },
+        });
+      }
+      if (phone !== undefined) {
+        await tx.user.updateMany({
+          where: { id, OR: [{ phone: null }, { phone: { not: phone } }] },
+          data: { phone, phoneVerifiedAt: null },
+        });
+      }
+      return tx.user.update({ where: { id }, data: changes, include: { tag: true } });
+    });
 
     const { password, ...sanitizedUser } = user;
     notifySessionChanged(id);
