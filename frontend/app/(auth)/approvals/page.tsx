@@ -19,20 +19,29 @@ import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/components/shared/Toast";
 import { BorrowerLoanHistory } from "./BorrowerLoanHistory";
 import { ApprovalsActions } from "./ApprovalsActions";
-import { LoanRequestCalendar } from "./LoanRequestCalendar";
+import { ManageCalendarEditor } from "./ManageCalendarEditor";
+import Link from "next/link";
 import { ReturnSchedule, type ReturnSchedulePosition } from "./ReturnSchedule";
 import type { ApiResponse, PaginatedResponse } from "@/types/api";
 import type { Loan, LoanReturnCondition } from "@/types/loan";
 
 export default function ApprovalsPage() {
-  return <AdminGate><Suspense><ApprovalsQueue /></Suspense></AdminGate>;
+  return <Suspense><ApprovalsView /></Suspense>;
+}
+
+function ApprovalsView() {
+  const params = useSearchParams();
+  if (params.get("view") === "calendar") {
+    return <AdminGate accessPath="/admin/calendar"><ManageCalendarEditor /></AdminGate>;
+  }
+  return <AdminGate><ApprovalsQueue /></AdminGate>;
 }
 
 function ApprovalsQueue() {
   const { user: currentUser, refreshUser } = useAuth();
   const params = useSearchParams();
   const activeView = params.get("view");
-  const view = activeView === "returns" || activeView === "calendar" ? activeView : "queue";
+  const view = activeView === "returns" ? "returns" : "queue";
 
   function setView(nextView: typeof view) {
     if (nextView === view) return;
@@ -314,7 +323,7 @@ function ApprovalsQueue() {
   }
 
   return (
-    <div data-wide-calendar={view === "calendar" ? "" : undefined}>
+    <div>
       <PageHeader
         title="Aprovações"
         className="mb-3 pb-2 sm:mb-3"
@@ -331,14 +340,14 @@ function ApprovalsQueue() {
           className={`min-h-11 border-b-2 px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] ${view === "returns" ? "border-[var(--color-primary)]" : "border-transparent text-[var(--color-text-subtle)]"}`}>
           Devoluções
         </button>
-        <button type="button" aria-pressed={view === "calendar"}
-          onClick={() => setView("calendar")}
-          className={`min-h-11 border-b-2 px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] ${view === "calendar" ? "border-[var(--color-primary)]" : "border-transparent text-[var(--color-text-subtle)]"}`}>
-          Calendário
-        </button>
+        {currentUser?.userPermissions.gerenciar_calendario && (
+          <Link href="/admin/calendar" className="inline-flex min-h-11 items-center px-4 py-2 text-sm font-semibold text-[var(--color-text-subtle)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+            Calendário
+          </Link>
+        )}
       </div>
 
-      {view === "calendar" ? <LoanRequestCalendar onAccessDenied={handleAccessDenied} /> : view === "returns" ? (
+      {view === "returns" ? (
         <ReturnSchedule position={schedule} onNavigate={setSchedule} queueUpdate={queueUpdate}
           revision={revision} onOpen={(loan, button) => openLoan(loan, button, "return")} onAccessDenied={handleAccessDenied} />
       ) : (

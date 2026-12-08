@@ -7,6 +7,7 @@ export type NavItemId =
   | "notifications"
   | "storage"
   | "aprovations"
+  | "manageCalendar"
   | "users"
   | "reports"
   | "operationalDashboard"
@@ -53,6 +54,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     href: "/cart",
     label: "Carrinho",
     iconSrc: "/buttonIcons/carshop.svg",
+    permission: "pedir_emprestimos",
     section: "main",
   },
   {
@@ -85,6 +87,14 @@ export const NAV_ITEMS: NavItemConfig[] = [
     label: "Aprovações",
     iconSrc: "/buttonIcons/aprovation.svg",
     permission: "aprovar_emprestimos",
+    section: "admin",
+  },
+  {
+    id: "manageCalendar",
+    href: "/admin/calendar",
+    label: "Calendário de empréstimos",
+    iconSrc: "/buttonIcons/calendar.svg",
+    permission: "gerenciar_calendario",
     section: "admin",
   },
   {
@@ -128,11 +138,10 @@ export function canOpenAdminPage(path: string, user: LabSessionUser): boolean {
   const permissions = user.userPermissions;
   switch (path) {
     case "/admin/settings/categories": return permissions.gerenciar_categorias === true;
-    case "/admin/settings/tags": return permissions.gerenciar_roles === true;
-    case "/admin/settings/permissions":
-      return permissions.gerenciar_roles === true && permissions.gerenciar_usuarios === true;
+    case "/admin/settings/tags":
+    case "/admin/settings/permissions": return permissions.gerenciar_acessos === true;
     case "/admin/settings":
-      return permissions.gerenciar_categorias === true || permissions.gerenciar_roles === true;
+      return permissions.gerenciar_categorias === true || permissions.gerenciar_acessos === true;
     default:
       return NAV_ITEMS.some(item => item.section === "admin" && item.href === path && navVisible(item, user));
   }

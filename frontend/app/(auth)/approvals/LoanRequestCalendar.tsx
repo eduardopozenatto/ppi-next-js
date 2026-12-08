@@ -73,7 +73,6 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
   function navigate(date: string, nextView = view) {
     if (!validCalendarDate(date) || (requestedDate === date && wantedView === nextView)) return;
     const next = new URL(window.location.href);
-    next.searchParams.set("view", "calendar");
     next.searchParams.set("calendarView", nextView);
     next.searchParams.set("date", date);
     if (next.href !== window.location.href) window.history.pushState(null, "", next);
