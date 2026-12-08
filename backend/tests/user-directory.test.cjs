@@ -39,7 +39,7 @@ test('busca usuários fora da primeira página e classifica ajustes pela tag atu
 
   const mainTag = await tag('atual', {});
   const oldTag = await tag('anterior', {});
-  const manager = await account('Gestor', await tag('gestor', { gerenciar_usuarios: true }));
+  const manager = await account('Gestor', await tag('gestor', { gerenciar_usuarios: true, gerenciar_acessos: true }));
   const denied = await account('Aluno', mainTag);
   const target = await account('Homônimo', mainTag, {
     email: prefix + '.destino@example.test', matricula: prefix + '%_\\789', createdAt: new Date('2020-01-01'),

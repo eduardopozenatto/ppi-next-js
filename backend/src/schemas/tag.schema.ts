@@ -9,11 +9,13 @@ export const tagPermissionsSchema = z.object({
   consultar_dashboard_operacional: z.boolean().optional(),
   consultar_atrasos: z.boolean().optional(),
   aprovar_emprestimos: z.boolean(),
-  gerenciar_itens: z.boolean(),
+  gerenciar_calendario: z.boolean().optional(),
   gerenciar_usuarios: z.boolean(),
-  gerenciar_roles: z.boolean(),
+  gerenciar_acessos: z.boolean().optional(),
+  gerenciar_roles: z.boolean().optional(),
   gerenciar_categorias: z.boolean(),
-  gerenciar_permissoes: z.boolean(),
+  gerenciar_permissoes: z.boolean().optional(),
+  gerenciar_itens: z.boolean().optional(),
 }).strict();
 
 export const createTagSchema = z.object({

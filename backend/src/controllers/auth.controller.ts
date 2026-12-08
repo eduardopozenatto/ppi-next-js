@@ -283,7 +283,10 @@ export async function getMe(
       matricula: req.user.matricula,
       avatarUrl: req.user.avatarUrl,
       tag: req.user.tag,
-      userPermissions: req.user.userPermissions,
+      userPermissions: {
+        ...req.user.userPermissions,
+        gerenciar_roles: req.user.userPermissions.gerenciar_acessos,
+      },
       mustChangePassword: req.user.mustChangePassword,
       mustCompleteProfile: req.user.mustCompleteProfile,
     },
