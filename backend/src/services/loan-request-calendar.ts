@@ -191,6 +191,39 @@ export async function createLoanRequestCalendarEvent(input: unknown) {
   }
 }
 
+const bulkEventSchema = eventSchema.omit({ date: true, type: true }).extend({
+  dates: z.array(dateSchema).min(1).max(366),
+  type: z.enum(['closure', 'special_hours']),
+});
+
+export async function createLoanRequestCalendarEvents(input: unknown) {
+  const parsed = bulkEventSchema.safeParse(input);
+  if (!parsed.success) throw new AppError('Informe até 366 datas válidas e os dados da exceção.', 400);
+
+  const { dates, ...fields } = parsed.data;
+  const entries = [...new Set(dates)].sort().map(date => eventData({ date, ...fields }));
+  const conflicts = await prisma.loanRequestCalendarEvent.findMany({
+    where: { date: { in: entries.map(entry => entry.date) }, type: { not: 'notice' } },
+    select: { date: true },
+    orderBy: { date: 'asc' },
+  });
+  if (conflicts.length) {
+    const labels = conflicts.slice(0, 5).map(({ date }) => date.split('-').reverse().join('/'));
+    const extra = conflicts.length - labels.length;
+    throw new AppError(`Já existe uma exceção em ${labels.join(', ')}${extra ? ` e mais ${extra} dia(s)` : ''}. Retire essas datas do lote ou edite as exceções existentes.`, 409);
+  }
+
+  try {
+    // A restrição única também protege contra inclusões concorrentes.
+    return await prisma.loanRequestCalendarEvent.createMany({ data: entries });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      throw new AppError('Uma das datas recebeu uma exceção em outra sessão. Confira o calendário e tente novamente.', 409);
+    }
+    throw error;
+  }
+}
+
 export async function updateLoanRequestCalendarEvent(id: string, input: unknown) {
   const parsed = eventSchema.extend({ revision: revisionSchema }).safeParse(input);
   if (!parsed.success) throw new AppError('Confira a data, o tipo e o título do evento.', 400);

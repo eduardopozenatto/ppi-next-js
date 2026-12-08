@@ -7,13 +7,13 @@ import { loanDateAfter } from "@/lib/validations/loan";
 import { cn } from "@/lib/utils";
 import { CalendarDaySummary, CalendarMonth, CalendarWeek, CalendarYear } from "./CalendarViews";
 import {
-  calendarAccessDenied, CalendarDialog, CalendarEventEditor, CalendarWeeklyEditor, fetchCalendarPeriod,
+  calendarAccessDenied, CalendarBulkEditor, CalendarDialog, CalendarEventEditor, CalendarWeeklyEditor, fetchCalendarPeriod,
 } from "./CalendarEditor";
 import {
   periodDates, periodTitle, shiftPeriod, validCalendarDate, type CalendarEvent, type CalendarPeriod, type CalendarView, type WeeklyRule,
 } from "@/lib/calendar/dates";
 
-type EditorSelection = { kind: "weekly" } | { kind: "event"; date: string; event?: CalendarEvent; opening?: number };
+type EditorSelection = { kind: "weekly" } | { kind: "bulk"; date: string } | { kind: "event"; date: string; event?: CalendarEvent; opening?: number };
 type Editor = EditorSelection & { weekly: WeeklyRule };
 type LoadResult = { key: string; data?: CalendarPeriod; error?: "forbidden" | "unavailable" };
 const button = "min-h-11 w-auto min-w-0 rounded-lg sm:min-w-0 px-3 py-2 text-sm";
@@ -145,6 +145,7 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
             ))}
           </div>
           <Button variant="secondary" className={button} disabled={!data} onClick={e => openEditor({ kind: "weekly" }, e.currentTarget)}>Horário padrão</Button>
+          <Button variant="secondary" className={button} disabled={!data} onClick={e => openEditor({ kind: "bulk", date: selected }, e.currentTarget)}>Aplicar em vários dias</Button>
           <Button className={button + " [.dark_&]:text-slate-950"} disabled={!data} onClick={e => openDate(selected, e.currentTarget)}>Novo evento</Button>
         </div>
       </div>
@@ -179,11 +180,14 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
 
       {editor && (
         <CalendarDialog
-          title={editor.kind === "weekly" ? "Horário padrão" : editor.event ? "Detalhes do evento" : "Novo evento"}
+          title={editor.kind === "weekly" ? "Horário padrão" : editor.kind === "bulk" ? "Configurar vários dias" : editor.event ? "Detalhes do evento" : "Novo evento"}
           onClose={closeEditor}>
           {editor.kind === "weekly"
             ? <CalendarWeeklyEditor initial={editor.weekly} {...editorActions} onSaved={finish} />
-            : <CalendarEventEditor
+            : editor.kind === "bulk"
+              ? <CalendarBulkEditor date={editor.date} weekly={editor.weekly} onClose={closeEditor} onDenied={onAccessDenied}
+                  onSaved={(count, date) => finish(count === 1 ? "Exceção cadastrada em 1 dia." : `Exceções cadastradas em ${count} dias.`, date)} />
+              : <CalendarEventEditor
                 date={editor.date} initial={editor.event} opening={editor.opening} weekly={data?.weekly ?? editor.weekly}
                 periodEvents={data?.events ?? []} {...editorActions} onSaved={(date, message) => finish(message, date)}
               />}
