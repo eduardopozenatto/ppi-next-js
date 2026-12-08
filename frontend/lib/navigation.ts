@@ -84,7 +84,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
   {
     id: "aprovations",
     href: "/approvals",
-    label: "Aprovações",
+    label: "Pedidos",
     iconSrc: "/buttonIcons/aprovation.svg",
     permission: "aprovar_emprestimos",
     section: "admin",

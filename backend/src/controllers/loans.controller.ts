@@ -344,7 +344,7 @@ export async function createLoan(
             userId: user.id,
             type: 'loan_request',
             title: 'Novo pedido de empréstimo',
-            body: `O pedido ${newLoan.id.slice(0, 8)} aguarda análise na aba Aprovações.`,
+            body: `O pedido ${newLoan.id.slice(0, 8)} aguarda análise em Pedidos.`,
           })),
         });
       }

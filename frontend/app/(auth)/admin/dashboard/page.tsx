@@ -164,7 +164,7 @@ export default function OperationalDashboardPage() {
 
           <div className="grid items-start gap-4 xl:grid-cols-2">
             <Block title="Fila de pedidos" id="operational-queue"
-              href={aprovar_emprestimos ? "/approvals?status=awaiting_decision" : undefined} link="Abrir fila">
+              href={aprovar_emprestimos ? "/approvals?status=awaiting_decision" : undefined} link="Ver pedidos">
               <p className={`mt-1 tabular-nums ${muted}`}>{summary.queue.pending} pendentes · {summary.queue.inReview} em análise</p>
               {summary.queue.oldest.length ? (
                 <ul aria-label="Até cinco pedidos mais antigos" className={dividedList}>

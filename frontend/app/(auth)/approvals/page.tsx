@@ -327,7 +327,7 @@ function ApprovalsQueue() {
   return (
     <div>
       <PageHeader
-        title="Aprovações"
+        title="Pedidos"
         className="mb-3 pb-2 sm:mb-3"
       />
 

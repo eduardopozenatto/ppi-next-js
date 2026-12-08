@@ -97,7 +97,7 @@ export default function NotificationsPage() {
 
   function notificationLink(type: NotificationType) {
     if (type === "loan_request") {
-      return permissions?.aprovar_emprestimos ? { href: "/approvals", label: "Ver aprovações" } : null;
+      return permissions?.aprovar_emprestimos ? { href: "/approvals", label: "Ver pedidos" } : null;
     }
     if (type === "new_item") {
       return permissions?.ver_itens ? { href: "/items", label: "Ver catálogo" } : null;
@@ -202,7 +202,7 @@ export default function NotificationsPage() {
                     {label}{!n.read && <strong className="ml-2 font-semibold text-[var(--color-primary)]">Não lida</strong>}
                   </p>
                   <h2 className="mt-0.5 text-sm font-semibold">{n.title}</h2>
-                  <p className="mt-1 text-sm text-[var(--color-text-subtle)]">{n.body}</p>
+                  <p className="mt-1 text-sm text-[var(--color-text-subtle)]">{n.type === "loan_request" ? n.body.replace(/ na aba Aprovações\.$/, " em Pedidos.") : n.body}</p>
                 </div>
                 <time dateTime={n.createdAt} className="col-start-2 text-xs tabular-nums text-[var(--color-text-subtle)] sm:col-start-3 sm:text-right">
                   {formatDate(n.createdAt)}
