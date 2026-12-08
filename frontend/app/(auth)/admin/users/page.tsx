@@ -14,6 +14,7 @@ import { useToast } from "@/components/shared/Toast";
 import type { ApiResponse } from "@/types/api";
 import type { User, UserAccessType } from "@/types/user";
 import { useUserDirectory } from "@/hooks/useUserDirectory";
+import { UserDirectoryTagFilter } from "@/components/admin/settings/UserDirectoryTagFilter";
 import { UserDirectorySortSelect } from "@/components/admin/settings/UserDirectorySortSelect";
 import { Pagination } from "@/components/shared/Pagination";
 import { validCpf } from "@/lib/validations/cpf";
@@ -51,10 +52,10 @@ function UserAvatarCell({ name, avatarUrl }: { name: string; avatarUrl?: string 
 
 function AdminUsersContent() {
   const searchParams = useSearchParams();
-  const filterTag = searchParams.get("tag") || "all";
+  const filterTags = searchParams.getAll("tag").filter(tag => tag && tag !== "all");
   const [search, setSearch] = useState("");
   const { users, tags, page, total, totalPages, loading, loadError, tagError, tagsReady, retryTags, sort, setSort, setPage, refresh, retry } =
-    useUserDirectory<User>(search, filterTag);
+    useUserDirectory<User>(search, filterTags);
   const results = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
   const [dialogError, setDialogError] = useState("");
@@ -70,11 +71,11 @@ function AdminUsersContent() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { addToast } = useToast();
 
-  function changeTagFilter(tag: string) {
+  function changeTagFilter(selection: string[]) {
     const url = new URL(window.location.href);
-    if (tag === "all") url.searchParams.delete("tag");
-    else url.searchParams.set("tag", tag);
-    window.history.replaceState(null, "", url.pathname + url.search);
+    url.searchParams.delete("tag");
+    for (const tag of [...selection].sort()) url.searchParams.append("tag", tag);
+    window.history.replaceState(null, "", url);
   }
 
   function restoreListFocus() {
@@ -215,20 +216,12 @@ function AdminUsersContent() {
     <div>
       <PageHeader title="Usuários" />
 
-      <div role="search" aria-label="Busca de usuários" className="mb-4 flex flex-wrap items-end gap-3 border-b border-[var(--color-border)] pb-3">
+      <div role="search" aria-label="Busca de usuários" className="mb-4 flex flex-wrap items-start gap-3 border-b border-[var(--color-border)] pb-3">
         <div className="min-w-0 flex-[1_1_16rem]">
           <Input ref={searchInput} label="Buscar por nome, e-mail ou matrícula" type="search" maxLength={254} value={search}
             onChange={event => setSearch(event.target.value)} />
         </div>
-        <label className="flex min-w-0 flex-[1_1_11rem] flex-col gap-1.5 text-sm font-medium xl:flex-[0_1_13rem]">
-          Tag
-          <select value={filterTag} disabled={!tagsReady} onChange={event => changeTagFilter(event.target.value)}
-            className="min-h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
-            <option value="all">Todas as tags</option>
-            <option value="none">Sem tag</option>
-            {tags.map(tag => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
-          </select>
-        </label>
+        <UserDirectoryTagFilter tags={tags} selected={filterTags} ready={tagsReady} onChange={changeTagFilter} />
         <UserDirectorySortSelect value={sort} onChange={setSort} />
       </div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

@@ -9,14 +9,15 @@ type TagOption = Pick<Tag, "id" | "name" | "color"> & { assignable: boolean };
 type PermissionOrigin = "all" | "custom" | "default";
 export type UserDirectorySort = "recent" | "name-asc" | "name-desc";
 
-export function useUserDirectory<T>(search: string, tag: string, origin: PermissionOrigin = "all") {
+export function useUserDirectory<T>(search: string, selectedTags: string[], origin: PermissionOrigin = "all") {
   const { user } = useAuth();
   const userId = user?.id;
   const canManageUsers = user?.userPermissions.gerenciar_usuarios === true;
   const canManageAccess = user?.userPermissions.gerenciar_acessos === true;
   const term = search.trim();
   const [sort, setSort] = useState<UserDirectorySort>("recent");
-  const filterKey = JSON.stringify([term, tag, origin, sort]);
+  const tagKey = JSON.stringify([...new Set(selectedTags)].sort());
+  const filterKey = JSON.stringify([term, tagKey, origin, sort]);
   const [position, setPosition] = useState({ filterKey, page: 1 });
   const filterChanged = position.filterKey !== filterKey;
   if (filterChanged) setPosition({ filterKey, page: 1 });
@@ -46,9 +47,11 @@ export function useUserDirectory<T>(search: string, tag: string, origin: Permiss
     let current = true;
     if (!canManageUsers && !canManageAccess) return;
     const timer = window.setTimeout(() => {
+      const selection: string[] = JSON.parse(tagKey);
       api.post<PaginatedResponse<T>>("/users/search", {
         search: term,
-        tagId: tag === "all" ? undefined : tag === "none" ? null : tag,
+        tagIds: selection.filter(tag => tag !== "none"),
+        includeUntagged: selection.includes("none"),
         origin: origin === "all" ? undefined : origin,
         sort,
         page,
@@ -64,7 +67,7 @@ export function useUserDirectory<T>(search: string, tag: string, origin: Permiss
       current = false;
       window.clearTimeout(timer);
     };
-  }, [filterKey, origin, page, requestKey, revision, sort, tag, term, userId, canManageUsers, canManageAccess]);
+  }, [filterKey, origin, page, requestKey, revision, sort, tagKey, term, userId, canManageUsers, canManageAccess]);
 
   const result = snapshot?.key === requestKey ? snapshot.result : undefined;
   const loadError = failedKey === requestKey;

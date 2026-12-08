@@ -120,4 +120,22 @@ test('busca usuários fora da primeira página e classifica ajustes pela tag atu
   assert.deepEqual(limitedRows.map(user => user.id), ids.slice(10));
   assert.ok(limitedRows.every(user => !('phone' in user) && !('matricula' in user) && !('password' in user)));
   assert.equal((await request(manager, { sort: 'unknown' })).status, 400);
+
+  const multiTag = { search: prefix, tagIds: [mainTag, sortedTag, mainTag], sort: 'name-asc' };
+  assert.equal((await search(multiTag)).total, 118);
+  assert.equal((await search({ ...multiTag, includeUntagged: true })).total, 119);
+  assert.equal((await search({ ...multiTag, page: 12 })).data.length, 8);
+  assert.deepEqual(
+    (await search({ search: prefix, tagIds: [oldTag], includeUntagged: true })).data.map(user => user.id),
+    [withoutTag.id],
+  );
+  assert.deepEqual(
+    (await search({ ...multiTag, origin: 'custom' })).data.map(user => user.id),
+    [target.id],
+  );
+  assert.equal((await search({ search: prefix, tagIds: ['tag-removida'] })).total, 0);
+  assert.equal((await search({ search: prefix, tagIds: [] })).total, (await search({ search: prefix })).total);
+  assert.equal((await request(denied, multiTag)).status, 403);
+  assert.equal((await request(manager, { tagId: mainTag, tagIds: [sortedTag] })).status, 400);
+  assert.equal((await request(manager, { tagIds: [42] })).status, 400);
 });

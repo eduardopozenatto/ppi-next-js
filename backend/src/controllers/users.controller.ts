@@ -75,7 +75,7 @@ export const searchUsers = async (req: Request, res: Response) => {
   const parsed = searchUsersSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ success: false, message: 'Filtros inválidos.' });
 
-  const { search, tagId, origin, sort, page } = parsed.data;
+  const { search, tagId, tagIds, includeUntagged, origin, sort, page } = parsed.data;
   const canManageUsers = req.user?.userPermissions.gerenciar_usuarios === true;
   const canManageAccess = req.user?.userPermissions.gerenciar_acessos === true;
   const limit = 10;
@@ -85,8 +85,11 @@ export const searchUsers = async (req: Request, res: Response) => {
     const matricula = canManageUsers ? Prisma.sql` OR u."matricula" ILIKE ${pattern}` : Prisma.empty;
     filters.push(Prisma.sql`(u."name" ILIKE ${pattern} OR u."email" ILIKE ${pattern}${matricula})`);
   }
-  if (tagId === null) filters.push(Prisma.sql`u."tagId" IS NULL`);
-  else if (tagId !== undefined) filters.push(Prisma.sql`u."tagId" = ${tagId}`);
+  const tagFilters: Prisma.Sql[] = [];
+  if (tagIds?.length) tagFilters.push(Prisma.sql`u."tagId" = ANY(${tagIds}::text[])`);
+  if (tagId) tagFilters.push(Prisma.sql`u."tagId" = ${tagId}`);
+  if (includeUntagged || tagId === null) tagFilters.push(Prisma.sql`u."tagId" IS NULL`);
+  if (tagFilters.length) filters.push(Prisma.sql`(${Prisma.join(tagFilters, ' OR ')})`);
 
   if (origin && !canManageAccess) {
     return res.status(403).json({ success: false, message: 'O filtro por ajustes individuais requer gestão de acessos.' });
