@@ -1,172 +1,194 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/Button/Button";
-import { Input } from "@/components/Input/Input";
-import { api } from "@/lib/api/client";
-import { displayReturnDay } from "@/lib/validations/loan";
-import type { ApiResponse } from "@/types/api";
+import { loanDateAfter } from "@/lib/validations/loan";
+import { cn } from "@/lib/utils";
+import { CalendarDaySummary, CalendarMonth, CalendarWeek, CalendarYear } from "./CalendarViews";
+import {
+  calendarAccessDenied, CalendarDialog, CalendarEventEditor, CalendarWeeklyEditor, fetchCalendarPeriod,
+} from "./CalendarEditor";
+import {
+  periodDates, periodTitle, shiftPeriod, validCalendarDate, type CalendarEvent, type CalendarPeriod, type CalendarView, type WeeklyRule,
+} from "./calendar-dates";
 
-type Calendar = { revision: number; weekdays: number[]; opening: number; closing: number; blockedDates: string[] };
-const endpoint = "/loans/request-calendar";
-const weekdays = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
+type EditorSelection = { kind: "weekly" } | { kind: "event"; date: string; event?: CalendarEvent; opening?: number };
+type Editor = EditorSelection & { weekly: WeeklyRule };
+type LoadResult = { key: string; data?: CalendarPeriod; error?: "forbidden" | "unavailable" };
+const button = "min-h-11 w-auto min-w-0 rounded-lg sm:min-w-0 px-3 py-2 text-sm";
+const views = { week: "Semana", month: "Mês", year: "Ano" } satisfies Record<CalendarView, string>;
 
-function timeLabel(minutes: number) {
-  return String(Math.floor(minutes / 60)).padStart(2, "0") + ":" + String(minutes % 60).padStart(2, "0");
-}
-
-function minutesFromTime(time: string) {
-  const [hour, minute] = time.split(":").map(Number);
-  return hour * 60 + minute;
-}
-
-export function LoanRequestCalendar() {
-  const [calendar, setCalendar] = useState<Calendar | "error" | null>(null);
-  const [version, setVersion] = useState(0);
+export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => void }) {
+  const params = useSearchParams();
+  const wantedView = params.get("calendarView");
+  const view = wantedView === "week" || wantedView === "year" ? wantedView : "month";
+  const today = loanDateAfter(0);
+  const requestedDate = params.get("date") ?? "";
+  const selected = validCalendarDate(requestedDate) ? requestedDate : today;
+  const { from, to } = periodDates(selected, view);
+  const key = from + ":" + to;
+  const [snapshot, setSnapshot] = useState<LoadResult | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [status, setStatus] = useState("");
+  const dialogTrigger = useRef<HTMLElement | null>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  const summary = useRef<HTMLDivElement>(null);
+  const current = snapshot?.key === key ? snapshot : null;
+  const data = current?.data;
 
   useEffect(() => {
-    let current = true;
-    api.get<ApiResponse<Calendar>>(endpoint, { cache: "no-store" })
-      .then(({ data }) => { if (current) setCalendar(data); })
-      .catch(() => { if (current) setCalendar("error"); });
-    return () => { current = false; };
-  }, [version]);
+    let active = true;
+    fetchCalendarPeriod(from, to).then(data => {
+      if (active) setSnapshot({ key, data });
+    }).catch(error => {
+      if (!active) return;
+      const forbidden = calendarAccessDenied(error);
+      setSnapshot({ key, error: forbidden ? "forbidden" : "unavailable" });
+      if (forbidden) onAccessDenied();
+    });
+    return () => { active = false; };
+  }, [from, to, key, retry, onAccessDenied]);
 
-  function reload() {
-    setCalendar(null);
-    setVersion(value => value + 1);
-  }
+  useEffect(() => {
+    const close = () => setEditor(null);
+    window.addEventListener("popstate", close);
+    return () => window.removeEventListener("popstate", close);
+  }, []);
 
-  if (calendar === null) return <p role="status" className="text-sm">Carregando calendário…</p>;
-  if (calendar === "error") return (
-    <div className="space-y-2">
-      <p role="alert" className="text-sm">Não foi possível carregar o calendário.</p>
-      <Button variant="secondary" onClick={reload}>Tentar novamente</Button>
-    </div>
-  );
-  return <CalendarEditor initial={calendar} onReload={reload} />;
-}
-
-function CalendarEditor({ initial, onReload }: { initial: Calendar; onReload: () => void }) {
-  const [calendar, setCalendar] = useState(initial);
-  const [days, setDays] = useState(initial.weekdays);
-  const [opening, setOpening] = useState(timeLabel(initial.opening));
-  const [closing, setClosing] = useState(initial.closing === 1440 ? "" : timeLabel(initial.closing));
-  const [blockedDates, setBlockedDates] = useState(initial.blockedDates);
-  const [date, setDate] = useState("");
-  const dateInput = useRef<HTMLInputElement>(null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
-
-  function addDate() {
-    if (!date || blockedDates.includes(date)) {
-      dateInput.current?.focus();
-      return;
+  const events = useMemo(() => {
+    const byDate = new Map<string, CalendarEvent[]>();
+    for (const event of data?.events ?? []) {
+      const entries = byDate.get(event.date);
+      if (entries) entries.push(event);
+      else byDate.set(event.date, [event]);
     }
-    setBlockedDates([...blockedDates, date].sort());
-    setDate("");
-    dateInput.current?.focus();
+    return byDate;
+  }, [data]);
+  const activeDay = data?.days.find(day => day.date === selected);
+  const previous = shiftPeriod(selected, view, -1);
+  const following = shiftPeriod(selected, view, 1);
+
+  function navigate(date: string, nextView = view) {
+    if (!validCalendarDate(date) || (requestedDate === date && wantedView === nextView)) return;
+    const next = new URL(window.location.href);
+    next.searchParams.set("view", "calendar");
+    next.searchParams.set("calendarView", nextView);
+    next.searchParams.set("date", date);
+    if (next.href !== window.location.href) window.history.pushState(null, "", next);
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving) return;
+  function refresh() {
+    setRetry(value => value + 1);
+  }
+
+  function openEditor(config: EditorSelection, trigger: HTMLElement) {
+    if (!data) return;
+    dialogTrigger.current = trigger;
     setStatus("");
-    const start = minutesFromTime(opening);
-    const end = closing ? minutesFromTime(closing) : 1440;
-    if (!days.length || !Number.isFinite(start) || start >= end) {
-      setError("Selecione ao menos um dia e informe um término posterior ao início.");
-      return;
-    }
-
-    setError("");
-    setSaving(true);
-    try {
-      const { data } = await api.put<ApiResponse<Calendar>>(endpoint, {
-        revision: calendar.revision, weekdays: days, opening: start, closing: end, blockedDates,
-      });
-      setCalendar(data);
-      setStatus("Calendário salvo.");
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Não foi possível salvar o calendário.");
-    } finally {
-      setSaving(false);
-    }
+    setEditor({ ...config, weekly: data.weekly });
   }
+
+  function restoreFocus() {
+    const target = dialogTrigger.current;
+    if (target?.isConnected) target.focus();
+    else toolbar.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }
+
+  function closeEditor() {
+    setEditor(null);
+    requestAnimationFrame(restoreFocus);
+  }
+
+  function finish(message: string, date?: string) {
+    if (date && date !== selected) navigate(date);
+    setStatus(message);
+    refresh();
+    closeEditor();
+  }
+
+  function openDate(date: string, trigger: HTMLElement, opening?: number) {
+    if (!validCalendarDate(date)) return;
+    openEditor({ kind: "event", date, opening }, trigger);
+    navigate(date);
+  }
+
+  function openEvent(event: CalendarEvent, trigger: HTMLElement) {
+    openEditor({ kind: "event", date: event.date, event }, trigger);
+    navigate(event.date);
+  }
+
+  const selection = { selected, today, events, onDate: openDate, onEvent: openEvent };
+  const editorActions = { onClose: closeEditor, onRefresh: refresh, onDenied: onAccessDenied };
 
   return (
-    <section aria-labelledby="loan-calendar-title" className="max-w-3xl space-y-4">
-      <div>
-        <h2 id="loan-calendar-title" className="text-lg font-semibold">Calendário de solicitações</h2>
-        <p className="mt-1 text-sm text-[var(--color-text-subtle)]">
-          Defina quando novos pedidos podem ser enviados. O horário segue Brasília.
-        </p>
-      </div>
-
-      <form onSubmit={save} className="space-y-4">
-        <fieldset disabled={saving} className="space-y-3 rounded-xl border border-[var(--color-border)] p-3 sm:p-4">
-          <legend className="px-1 text-sm font-semibold">Horário semanal</legend>
-          <div className="flex flex-wrap gap-2">
-            {weekdays.map((label, index) => {
-              const day = index + 1;
-              return (
-                <label key={label} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-[var(--color-border)] px-2.5 text-sm has-checked:bg-[var(--color-bg-subtle)]">
-                  <input type="checkbox" checked={days.includes(day)} className="accent-[var(--color-primary)]"
-                    onChange={event => setDays(event.target.checked ? [...days, day] : days.filter(value => value !== day))} />
-                  {label}
-                </label>
-              );
-            })}
-          </div>
-          <Button variant="ghost" className="min-h-11 w-auto px-2 py-2 text-sm sm:min-w-0" onClick={() => setDays([1, 2, 3, 4, 5])}>
-            Selecionar segunda a sexta
-          </Button>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Input type="time" label="Início" value={opening} onChange={event => setOpening(event.target.value)} required />
-            <Input type="time" label="Término (vazio = meia-noite)" value={closing} onChange={event => setClosing(event.target.value)} />
-          </div>
-        </fieldset>
-
-        <fieldset disabled={saving} className="space-y-3 rounded-xl border border-[var(--color-border)] p-3 sm:p-4">
-          <legend className="px-1 text-sm font-semibold">Datas bloqueadas</legend>
-          <p className="text-sm text-[var(--color-text-subtle)]">O bloqueio vale pelo dia inteiro, mesmo que ele faça parte do horário semanal.</p>
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="min-w-0 flex-[1_1_10rem]">
-              <Input ref={dateInput} type="date" label="Data a bloquear" value={date}
-                onChange={event => setDate(event.target.value)}
-                onKeyDown={event => { if (event.key === "Enter" && date) { event.preventDefault(); addDate(); } }} />
-            </div>
-            <Button variant="secondary" className="min-h-11 w-auto py-2" onClick={addDate} disabled={!date || blockedDates.includes(date)}>
-              Adicionar data
+    <section aria-label="Calendário de solicitações" className="flex min-h-[max(26rem,calc(100dvh-12rem))] min-w-0 flex-col gap-3">
+      <div ref={toolbar} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Button variant="secondary" className={button} onClick={() => navigate(today)}>Hoje</Button>
+          <div role="group" aria-label="Navegar por períodos" className="flex">
+            <Button variant="ghost" className={button + " size-11 px-0 sm:w-11"} aria-label="Período anterior" onClick={() => navigate(previous)} disabled={!validCalendarDate(previous)}>
+              <svg aria-hidden viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6" /></svg>
+            </Button>
+            <Button variant="ghost" className={button + " size-11 px-0 sm:w-11"} aria-label="Próximo período" onClick={() => navigate(following)} disabled={!validCalendarDate(following)}>
+              <svg aria-hidden viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2"><path d="m9 18 6-6-6-6" /></svg>
             </Button>
           </div>
-          {blockedDates.length ? (
-            <ul className="divide-y divide-[var(--color-border)]">
-              {blockedDates.map(day => (
-                <li key={day} className="flex items-center justify-between gap-2 py-1">
-                  <time dateTime={day} className="text-sm tabular-nums">{displayReturnDay(day)}</time>
-                  <Button variant="ghost" className="min-h-11 w-auto px-2 py-2 text-sm sm:min-w-0"
-                    aria-label={`Remover bloqueio de ${displayReturnDay(day)}`}
-                    onClick={() => { setBlockedDates(blockedDates.filter(value => value !== day)); dateInput.current?.focus(); }}>
-                    Remover
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          ) : <p className="text-sm text-[var(--color-text-subtle)]">Nenhuma data bloqueada.</p>}
-        </fieldset>
-        {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
-        {status && <p role="status" className="text-sm">{status}</p>}
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" className="w-auto py-2 [.dark_&]:text-slate-950" disabled={saving}>
-            {saving ? "Salvando…" : "Salvar calendário"}
-          </Button>
-          <Button variant="secondary" className="w-auto py-2" disabled={saving} onClick={onReload}>
-            Recarregar calendário
-          </Button>
+          <h2 className="font-semibold first-letter:uppercase text-[var(--color-text)] sm:text-lg">{periodTitle(selected, view)}</h2>
         </div>
-      </form>
+        <div className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label="Visão do calendário" className="inline-flex rounded-lg border border-[var(--color-border)] p-0.5">
+            {(Object.keys(views) as CalendarView[]).map(option => (
+              <Button variant="ghost" key={option} className={cn(button, "min-h-9 px-2.5 py-1.5", option === view && "bg-[var(--color-bg-subtle)] font-semibold")}
+                aria-pressed={option === view} onClick={() => navigate(selected, option)}>{views[option]}</Button>
+            ))}
+          </div>
+          <Button variant="secondary" className={button} disabled={!data} onClick={e => openEditor({ kind: "weekly" }, e.currentTarget)}>Horário padrão</Button>
+          <Button className={button + " [.dark_&]:text-slate-950"} disabled={!data} onClick={e => openDate(selected, e.currentTarget)}>Novo evento</Button>
+        </div>
+      </div>
+
+      {status && <p role="status" className="text-sm text-[var(--color-text-subtle)]">{status}</p>}
+      {!current && <p role="status" className="py-4 text-sm">Carregando calendário…</p>}
+      {current?.error === "forbidden" && <p role="alert" className="py-4 text-sm text-[var(--color-danger)]">Seu acesso ao calendário mudou.</p>}
+      {current?.error === "unavailable" && (
+        <div className="space-y-2 rounded-lg border border-[var(--color-border)] p-4">
+          <p role="alert" className="text-sm">Não foi possível carregar o calendário neste período.</p>
+          <Button variant="secondary" className={button} onClick={refresh}>Tentar novamente</Button>
+        </div>
+      )}
+
+      {data && view === "month" && (
+        <CalendarMonth {...selection} days={data.days} onSummary={date => {
+          navigate(date);
+          requestAnimationFrame(() => summary.current?.focus());
+        }} />
+      )}
+      {data && view === "week" && (
+        <CalendarWeek {...selection} days={data.days} onSelect={navigate} />
+      )}
+      {data && view === "year" && (
+        <CalendarYear {...selection} onSelect={date => navigate(date, "month")} />
+      )}
+      {activeDay && view !== "year" && (
+        <div ref={summary} tabIndex={-1} className="focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+          <CalendarDaySummary day={activeDay} events={events.get(selected) ?? []} onDate={openDate} onEvent={openEvent} />
+        </div>
+      )}
+
+      {editor && (
+        <CalendarDialog
+          title={editor.kind === "weekly" ? "Horário padrão" : editor.event ? "Detalhes do evento" : "Novo evento"}
+          onClose={closeEditor}>
+          {editor.kind === "weekly"
+            ? <CalendarWeeklyEditor initial={editor.weekly} {...editorActions} onSaved={finish} />
+            : <CalendarEventEditor
+                date={editor.date} initial={editor.event} opening={editor.opening} weekly={data?.weekly ?? editor.weekly}
+                periodEvents={data?.events ?? []} {...editorActions} onSaved={(date, message) => finish(message, date)}
+              />}
+        </CalendarDialog>
+      )}
     </section>
   );
 }

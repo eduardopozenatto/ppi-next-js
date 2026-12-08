@@ -31,10 +31,17 @@ export default function ApprovalsPage() {
 function ApprovalsQueue() {
   const { user: currentUser, refreshUser } = useAuth();
   const params = useSearchParams();
-  const initialView = params.get("view");
-  const [view, setView] = useState<"queue" | "returns" | "calendar">(
-    initialView === "returns" || initialView === "calendar" ? initialView : "queue",
-  );
+  const activeView = params.get("view");
+  const view = activeView === "returns" || activeView === "calendar" ? activeView : "queue";
+
+  function setView(nextView: typeof view) {
+    if (nextView === view) return;
+    const next = new URL(window.location.href);
+    if (nextView === "queue") next.searchParams.delete("view");
+    else next.searchParams.set("view", nextView);
+    window.history.pushState(null, "", next);
+  }
+
   const [schedule, setSchedule] = useState<ReturnSchedulePosition>({ group: "today", page: 1 });
   const returnsView = useRef<HTMLButtonElement>(null);
   const [loans, setLoans] = useState<Loan[]>([]);
@@ -307,7 +314,7 @@ function ApprovalsQueue() {
   }
 
   return (
-    <div>
+    <div data-wide-approval-calendar={view === "calendar" ? "" : undefined}>
       <PageHeader
         title="Aprovações"
         className="mb-3 pb-2 sm:mb-3"
@@ -331,7 +338,7 @@ function ApprovalsQueue() {
         </button>
       </div>
 
-      {view === "calendar" ? <LoanRequestCalendar /> : view === "returns" ? (
+      {view === "calendar" ? <LoanRequestCalendar onAccessDenied={handleAccessDenied} /> : view === "returns" ? (
         <ReturnSchedule position={schedule} onNavigate={setSchedule} queueUpdate={queueUpdate}
           revision={revision} onOpen={(loan, button) => openLoan(loan, button, "return")} onAccessDenied={handleAccessDenied} />
       ) : (
