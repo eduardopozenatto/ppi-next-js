@@ -10,6 +10,7 @@ export type CalendarEvent = {
   type: CalendarEventType;
   title: string;
   observation: string | null;
+  publicTitle: string | null;
   opening: number | null;
   closing: number | null;
 };

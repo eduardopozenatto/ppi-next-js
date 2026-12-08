@@ -55,6 +55,17 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
     });
   }
 
+  const published = '/loans/calendar?from=2027-01-04&to=2027-01-10';
+  const anonymous = await fetch('http://127.0.0.1:' + server.address().port + '/api' + published);
+  assert.equal(anonymous.status, 401);
+  const emptyCalendar = await request(student, published);
+  assert.equal(emptyCalendar.status, 200);
+  assert.equal(emptyCalendar.headers.get('cache-control'), 'no-store');
+  assert.deepEqual((await emptyCalendar.json()).data.days[0], {
+    date: '2027-01-04', effective: null, source: 'unpublished',
+  });
+  assert.equal((await request(student, '/loans/calendar?from=2027-01-01&to=2028-01-02')).status, 400);
+
   const defaults = (await (await request(operator, path)).json()).data;
   assert.deepEqual(defaults, { revision: 0, weekdays: [1, 2, 3, 4, 5, 6, 7], opening: 0, closing: 1440, blockedDates: [] });
   const rules = { revision: 0, weekdays: [1, 2, 3, 4, 5], opening: 480, closing: 1080 };
@@ -84,12 +95,33 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   for (const title of ['Aviso 1', 'Aviso 2']) {
     assert.equal((await request(operator, events, 'POST', { date: holiday.date, type: 'notice', title })).status, 201);
   }
+  const publishedNotice = { date: holiday.date, type: 'notice', title: 'Título restrito', observation: 'Nota privada', publicTitle: 'Atividade no campus' };
+  const noticeResponse = await request(operator, events, 'POST', publishedNotice);
+  assert.equal(noticeResponse.status, 201);
+  const publicNotice = (await noticeResponse.json()).data;
   const special = { date: '2027-01-05', type: 'special_hours', title: 'Plantão', opening: 600, closing: 840 };
   const specialEvent = (await (await request(operator, events, 'POST', special)).json()).data;
   assert.equal((await request(operator, events, 'POST', { ...special, date: '2027-01-09' })).status, 201);
 
   const { data: calendar } = await (await request(operator, week)).json();
-  assert.equal(calendar.events.filter(event => event.date === holiday.date).length, 3);
+  assert.equal(calendar.events.filter(event => event.date === holiday.date).length, 4);
+  const publicCalendar = (await (await request(student, published)).json()).data;
+  assert.deepEqual(publicCalendar.events.filter(event => event.date === holiday.date), [
+    { id: holidayEvent.id, date: holiday.date, type: 'holiday', title: 'Feriado' },
+    { id: publicNotice.id, date: holiday.date, type: 'notice', title: 'Atividade no campus' },
+  ]);
+  assert.deepEqual(publicCalendar.days.find(day => day.date === special.date), {
+    date: special.date, effective: { opening: 600, closing: 840 }, source: 'special_hours',
+  });
+  assert.deepEqual(publicCalendar.days.find(day => day.date === '2027-01-10'), {
+    date: '2027-01-10', effective: null, source: 'weekly',
+  });
+  assert.doesNotMatch(JSON.stringify(publicCalendar), /Título restrito|Nota privada|Anotação reservada|Feriado no campus|observation|revision/);
+  assert.equal((await request(operator, events + '/' + publicNotice.id, 'PUT', {
+    ...publishedNotice, revision: publicNotice.revision, publicTitle: '',
+  })).status, 200);
+  const afterRemoval = (await (await request(student, published)).json()).data;
+  assert.equal(afterRemoval.events.some(event => event.id === publicNotice.id), false);
   assert.deepEqual(calendar.days.find(day => day.date === holiday.date), {
     date: holiday.date, standard: { opening: 480, closing: 1080 }, effective: null, source: 'holiday',
   });

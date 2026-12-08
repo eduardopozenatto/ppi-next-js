@@ -11,7 +11,7 @@ import {
 } from "./CalendarEditor";
 import {
   periodDates, periodTitle, shiftPeriod, validCalendarDate, type CalendarEvent, type CalendarPeriod, type CalendarView, type WeeklyRule,
-} from "./calendar-dates";
+} from "@/lib/calendar/dates";
 
 type EditorSelection = { kind: "weekly" } | { kind: "event"; date: string; event?: CalendarEvent; opening?: number };
 type Editor = EditorSelection & { weekly: WeeklyRule };

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { periodDates, shiftPeriod, validCalendarDate } from "../app/(auth)/approvals/calendar-dates.ts";
+import { periodDates, shiftPeriod, validCalendarDate } from "../lib/calendar/dates.ts";
 
 test("mantém os limites do calendário na virada de mês e ano", () => {
   assert.deepEqual(periodDates("2027-01-01", "week"), { from: "2026-12-28", to: "2027-01-03" });

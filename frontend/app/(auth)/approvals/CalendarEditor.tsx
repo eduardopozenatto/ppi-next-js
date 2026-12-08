@@ -6,7 +6,7 @@ import type { ApiResponse } from "@/types/api";
 import {
   dayNames, eventTypes, formatCalendarDate, hourLabel, minutesFromTime, validCalendarDate, weekday, windowLabel,
   type CalendarEvent, type CalendarEventType, type CalendarPeriod, type CalendarWindow, type WeeklyRule,
-} from "./calendar-dates";
+} from "@/lib/calendar/dates";
 
 export const calendarPath = "/loans/request-calendar";
 
@@ -178,6 +178,7 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
   const [type, setType] = useState<CalendarEventType>(initial?.type ?? (opening === undefined ? "closure" : "special_hours"));
   const [title, setTitle] = useState(initial?.title ?? "");
   const [observation, setObservation] = useState(initial?.observation ?? "");
+  const [publicTitle, setPublicTitle] = useState(initial?.publicTitle ?? "");
   const [fields, setFields] = useState(timeFields(
     initial?.opening != null && initial.closing != null ? { opening: initial.opening, closing: initial.closing }
       : opening === undefined ? weekly : { opening, closing: Math.min(opening + 60, 1440) },
@@ -200,6 +201,7 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
     setType(event.type);
     setTitle(event.title);
     setObservation(event.observation ?? "");
+    setPublicTitle(event.publicTitle ?? "");
     setFields(timeFields(event.opening !== null && event.closing !== null ? { opening: event.opening, closing: event.closing } : weekly));
     setError("");
     setConflict(false);
@@ -243,7 +245,7 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
     }
     setBusy(true);
     setError("");
-    const data = { date: selectedDate, title, type, observation, ...(type === "special_hours" ? window : {}) };
+    const data = { date: selectedDate, title, type, observation, publicTitle, ...(type === "special_hours" ? window : {}) };
 
     try {
       if (record) await api.put(`${calendarPath}/events/${record.id}`, { ...data, revision: record.revision });
@@ -285,6 +287,15 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
           </select>
         </label>
         <Input label="Título" value={title} onChange={event => setTitle(event.target.value)} maxLength={100} required data-calendar-focus="" />
+        <div className="space-y-1">
+          <Input label="Título para alunos (opcional)" value={publicTitle} maxLength={100}
+            onChange={event => setPublicTitle(event.target.value)} aria-describedby="calendar-public-title-help" />
+          <p id="calendar-public-title-help" className="text-xs text-[var(--color-text-subtle)]">
+            {type === "notice"
+              ? "Preencha para publicar este aviso no calendário dos alunos."
+              : "Se vazio, os alunos veem apenas o tipo do evento e o horário de funcionamento."}
+          </p>
+        </div>
         {type === "special_hours" && <TimeWindowFields window={fields} onChange={setFields} />}
         <p className="rounded-lg bg-[var(--color-bg-subtle)] px-3 py-2 text-sm">{preview}</p>
         <label className="block space-y-1.5 text-sm font-medium">
