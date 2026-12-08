@@ -1,20 +1,39 @@
 import { z } from 'zod';
 import { prisma } from '../config/database';
-import type { Prisma } from '../generated/prisma/client';
+import { Prisma } from '../generated/prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import { LOAN_CAMPUS_TIME_ZONE } from '../schemas/loan.schema';
 
 const calendarId = 1;
-const defaults = { revision: 0, weekdays: [1, 2, 3, 4, 5, 6, 7], opening: 0, closing: 1440, blockedDates: [] };
-const select = { revision: true, weekdays: true, opening: true, closing: true, blockedDates: true } as const;
+const defaults = { revision: 0, weekdays: [1, 2, 3, 4, 5, 6, 7], opening: 0, closing: 1440 };
+const select = { revision: true, weekdays: true, opening: true, closing: true } as const;
+const fullDayTypes = ['holiday', 'closure'] as const;
+const dayMs = 86_400_000;
+const dateSchema = z.iso.date();
+const openingSchema = z.number().int().min(0).max(1439);
+const closingSchema = z.number().int().min(1).max(1440);
+const revisionSchema = z.number().int().positive();
 
-const schema = z.strictObject({
+const weeklySchema = z.strictObject({
   revision: z.number().int().nonnegative(),
   weekdays: z.array(z.number().int().min(1).max(7)).min(1).max(7),
-  opening: z.number().int().min(0).max(1439),
-  closing: z.number().int().min(1).max(1440),
-  blockedDates: z.array(z.iso.date()),
+  opening: openingSchema,
+  closing: closingSchema,
+  blockedDates: z.array(dateSchema).optional(),
 }).refine(value => value.opening < value.closing);
+
+const eventSchema = z.strictObject({
+  date: dateSchema,
+  type: z.enum(['holiday', 'closure', 'special_hours', 'notice']),
+  title: z.string().trim().min(1).max(100),
+  observation: z.string().trim().max(1000).nullable().optional(),
+  opening: openingSchema.nullable().optional(),
+  closing: closingSchema.nullable().optional(),
+});
+
+const rangeSchema = z.strictObject({ from: dateSchema, to: dateSchema }).refine(({ from, to }) =>
+  to >= from && Date.parse(to) - Date.parse(from) < 366 * dayMs,
+);
 
 const campusClock = new Intl.DateTimeFormat('en-CA', {
   timeZone: LOAN_CAMPUS_TIME_ZONE,
@@ -26,45 +45,152 @@ function hourLabel(minutes: number) {
   return String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
 }
 
-export async function getLoanRequestCalendar(db: Prisma.TransactionClient = prisma) {
+async function getWeeklyRule(db: Prisma.TransactionClient) {
   return await db.loanRequestCalendar.findUnique({ where: { id: calendarId }, select }) ?? defaults;
 }
 
+function resolveDay(date: string, weekly: typeof defaults, event?: {
+  type: z.infer<typeof eventSchema>['type']; opening: number | null; closing: number | null;
+}) {
+  const weekday = new Date(date).getUTCDay() || 7;
+  const standard = weekly.weekdays.includes(weekday)
+    ? { opening: weekly.opening, closing: weekly.closing }
+    : null;
+
+  if (event?.type === 'holiday' || event?.type === 'closure') {
+    return { date, standard, effective: null, source: event.type } as const;
+  }
+  if (event?.type === 'special_hours' && event.opening !== null && event.closing !== null) {
+    return { date, standard, effective: { opening: event.opening, closing: event.closing }, source: event.type } as const;
+  }
+  return { date, standard, effective: standard, source: 'weekly' } as const;
+}
+
+export async function getLoanRequestCalendar() {
+  const [weekly, closedDays] = await Promise.all([
+    getWeeklyRule(prisma),
+    prisma.loanRequestCalendarEvent.findMany({
+      where: { type: { in: [...fullDayTypes] } }, select: { date: true }, orderBy: { date: 'asc' },
+    }),
+  ]);
+  return { ...weekly, blockedDates: closedDays.map(day => day.date) };
+}
+
 export async function updateLoanRequestCalendar(input: unknown) {
-  const parsed = schema.safeParse(input);
+  const parsed = weeklySchema.safeParse(input);
   if (!parsed.success) throw new AppError('Selecione dias válidos e informe um horário de término posterior ao início.', 400);
 
   const { revision, opening, closing, weekdays, blockedDates } = parsed.data;
-  const data = {
-    revision: revision + 1, opening, closing,
-    weekdays: [...new Set(weekdays)].sort((a, b) => a - b),
-    blockedDates: [...new Set(blockedDates)].sort(),
-  };
+  if (blockedDates) {
+    const current = await getLoanRequestCalendar();
+    const submitted = [...new Set(blockedDates)].sort();
+    if (submitted.length !== current.blockedDates.length || submitted.some((day, i) => current.blockedDates[i] !== day)) {
+      throw new AppError('Recarregue a aplicação e edite os bloqueios pela nova agenda.', 409);
+    }
+  }
 
+  const data = { revision: revision + 1, opening, closing, weekdays: [...new Set(weekdays)].sort((a, b) => a - b) };
   const result = revision === 0
-    ? await prisma.loanRequestCalendar.createMany({ data: { id: calendarId, ...data }, skipDuplicates: true })
+    ? await prisma.loanRequestCalendar.createMany({ data: { id: calendarId, blockedDates: [], ...data }, skipDuplicates: true })
     : await prisma.loanRequestCalendar.updateMany({ where: { id: calendarId, revision }, data });
 
   if (result.count === 0) {
     throw new AppError('O calendário foi alterado em outra sessão. Recarregue antes de salvar.', 409);
   }
-  return data;
+  return await getLoanRequestCalendar();
+}
+
+export async function listLoanRequestCalendarEvents(query: unknown) {
+  const range = rangeSchema.safeParse(query);
+  if (!range.success) throw new AppError('Informe um intervalo de até 366 dias com datas válidas.', 400);
+
+  const { from, to } = range.data;
+  const [weekly, events] = await Promise.all([
+    getWeeklyRule(prisma),
+    prisma.loanRequestCalendarEvent.findMany({
+      where: { date: { gte: from, lte: to } },
+      orderBy: [{ date: 'asc' }, { type: 'asc' }, { title: 'asc' }, { id: 'asc' }],
+    }),
+  ]);
+  const operational = new Map(events.filter(event => event.type !== 'notice').map(event => [event.date, event]));
+  const days = [];
+  for (let instant = Date.parse(from); instant <= Date.parse(to); instant += dayMs) {
+    const date = new Date(instant).toISOString().slice(0, 10);
+    days.push(resolveDay(date, weekly, operational.get(date)));
+  }
+  return { weekly, events, days };
+}
+
+function eventData(input: z.infer<typeof eventSchema>) {
+  const { opening, closing, observation, ...fields } = input;
+  const special = fields.type === 'special_hours';
+  if (special ? opening == null || closing == null || opening >= closing : opening != null || closing != null) {
+    throw new AppError('Informe um início e um término válidos apenas para o horário especial.', 400);
+  }
+  return { ...fields, opening: opening ?? null, closing: closing ?? null, observation: observation || null };
+}
+
+function handleEventWriteError(error: unknown): never {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    if (error.code === 'P2002') throw new AppError('Já existe uma exceção de funcionamento nessa data. Edite o registro existente.', 409);
+    if (error.code === 'P2025') throw new AppError('O evento mudou em outra sessão. Carregue os dados atualizados.', 409);
+  }
+  throw error;
+}
+
+export async function createLoanRequestCalendarEvent(input: unknown) {
+  const parsed = eventSchema.safeParse(input);
+  if (!parsed.success) throw new AppError('Confira a data, o tipo e o título do evento.', 400);
+  try {
+    return await prisma.loanRequestCalendarEvent.create({ data: eventData(parsed.data) });
+  } catch (error) {
+    handleEventWriteError(error);
+  }
+}
+
+export async function updateLoanRequestCalendarEvent(id: string, input: unknown) {
+  const parsed = eventSchema.extend({ revision: revisionSchema }).safeParse(input);
+  if (!parsed.success) throw new AppError('Confira a data, o tipo e o título do evento.', 400);
+  const { revision, ...fields } = parsed.data;
+  try {
+    return await prisma.loanRequestCalendarEvent.update({
+      where: { id, revision },
+      data: { ...eventData(fields), revision: { increment: 1 } },
+    });
+  } catch (error) {
+    handleEventWriteError(error);
+  }
+}
+
+export async function deleteLoanRequestCalendarEvent(id: string, input: unknown) {
+  const parsed = z.strictObject({ revision: revisionSchema }).safeParse(input);
+  if (!parsed.success) throw new AppError('Informe a versão do evento a excluir.', 400);
+  try {
+    await prisma.loanRequestCalendarEvent.delete({ where: { id, revision: parsed.data.revision } });
+  } catch (error) {
+    handleEventWriteError(error);
+  }
 }
 
 export async function ensureLoanRequestsOpen(db: Prisma.TransactionClient, now = new Date()) {
-  const calendar = await getLoanRequestCalendar(db);
   const parts = new Map(campusClock.formatToParts(now).map(part => [part.type, part.value]));
-  const day = `${parts.get('year')}-${parts.get('month')}-${parts.get('day')}`;
-  const weekday = new Date(day).getUTCDay() || 7;
+  const date = `${parts.get('year')}-${parts.get('month')}-${parts.get('day')}`;
   const minutes = Number(parts.get('hour')) * 60 + Number(parts.get('minute'));
+  const [weekly, exception] = await Promise.all([
+    getWeeklyRule(db),
+    db.loanRequestCalendarEvent.findFirst({
+      where: { date, type: { not: 'notice' } }, select: { type: true, opening: true, closing: true },
+    }),
+  ]);
+  const { effective, source } = resolveDay(date, weekly, exception ?? undefined);
 
-  if (calendar.blockedDates.includes(day)) {
-    throw new AppError('O laboratório suspendeu novas solicitações nesta data.', 409);
+  if (!effective) {
+    const message = source === 'weekly'
+      ? 'O laboratório não recebe novas solicitações neste dia da semana.'
+      : 'O laboratório suspendeu novas solicitações nesta data.';
+    throw new AppError(message, 409);
   }
-  if (!calendar.weekdays.includes(weekday)) {
-    throw new AppError('O laboratório não recebe novas solicitações neste dia da semana.', 409);
-  }
-  if (minutes < calendar.opening || minutes >= calendar.closing) {
-    throw new AppError(`Novas solicitações são recebidas das ${hourLabel(calendar.opening)} às ${hourLabel(calendar.closing)} (horário de Brasília).`, 409);
+  if (minutes < effective.opening || minutes >= effective.closing) {
+    throw new AppError(`Novas solicitações são recebidas das ${hourLabel(effective.opening)} às ${hourLabel(effective.closing)} (horário de Brasília).`, 409);
   }
 }

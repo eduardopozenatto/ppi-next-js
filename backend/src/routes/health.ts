@@ -36,6 +36,8 @@ router.get('/', async (_req, res) => {
     });
     component = 'loan-request-calendar';
     await prisma.loanRequestCalendar.findFirst({ select: { id: true } });
+    component = 'loan-request-calendar-events';
+    await prisma.loanRequestCalendarEvent.findFirst();
   } catch {
     return unavailable(res, 'connected', component);
   }

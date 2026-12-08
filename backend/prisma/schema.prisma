@@ -265,3 +265,24 @@ model LoanRequestCalendar {
 
   @@map("loan_request_calendar")
 }
+
+enum LoanRequestCalendarEventType {
+  holiday
+  closure
+  special_hours
+  notice
+}
+
+model LoanRequestCalendarEvent {
+  id          String                       @id @default(uuid())
+  date        String
+  type        LoanRequestCalendarEventType
+  title       String
+  observation String?
+  opening     Int?
+  closing     Int?
+  revision    Int                          @default(1)
+
+  @@index([date])
+  @@map("loan_request_calendar_events")
+}
