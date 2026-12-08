@@ -4,6 +4,7 @@ import { Input } from "@/components/Input/Input";
 import Image from "next/image";
 import { useRef, useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
+import { AdminGate } from "@/components/layout/AdminGate";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/Button/Button";
 import { UserAccessDialog } from "@/components/admin/settings/UserAccessDialog";
@@ -51,7 +52,7 @@ function AdminUsersContent() {
   const searchParams = useSearchParams();
   const filterTag = searchParams.get("tag") || "all";
   const [search, setSearch] = useState("");
-  const { users, tags, page, total, totalPages, loading, loadError, setPage, refresh, retry } =
+  const { users, tags, page, total, totalPages, loading, loadError, tagError, tagsReady, retryTags, setPage, refresh, retry } =
     useUserDirectory<User>(search, filterTag);
   const results = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
@@ -59,7 +60,7 @@ function AdminUsersContent() {
   const writing = useRef(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const editorTrigger = useRef<HTMLButtonElement>(null);
-  const [formModal, setFormModal] = useState<{ mode: "create" | "edit"; user: Omit<User, "id" | "createdAt"> & { id?: string } } | null>(null);
+  const [formModal, setFormModal] = useState<{ mode: "create" | "edit"; initialTagId?: string; user: Omit<User, "id" | "createdAt"> & { id?: string } } | null>(null);
   const [deleteModal, setDeleteModal] = useState<User | null>(null);
   const [createdTempPasswordModal, setCreatedTempPasswordModal] = useState<{ name: string; email: string; tempPassword: string } | null>(null);
   const [accessType, setAccessType] = useState<UserAccessType>("local");
@@ -100,11 +101,9 @@ function AdminUsersContent() {
     restoreListFocus();
   }
 
-  function getTagName(tagId?: string) {
-    return tags.find((t) => t.id === tagId)?.name ?? "Sem tag";
-  }
-  function getTagColor(tagId?: string) {
-    return tags.find((t) => t.id === tagId)?.color ?? "#888";
+  function tagName(user: Pick<User, "tagId" | "tag">) {
+    if (!user.tagId) return "Sem tag";
+    return user.tag?.name ?? tags.find(tag => tag.id === user.tagId)?.name ?? "Tag indisponível";
   }
 
   async function toggleStatus(user: User) {
@@ -112,8 +111,8 @@ function AdminUsersContent() {
       await api.put(`/users/${user.id}`, { isActive: !user.isActive });
       refresh();
       addToast({ title: "Status alterado", message: `Usuário ${!user.isActive ? "ativado" : "desativado"} com sucesso.`, variant: "success" });
-    } catch {
-      addToast({ title: "Erro", message: "Não foi possível alterar o status", variant: "error" });
+    } catch (error) {
+      addToast({ title: "Erro", message: error instanceof Error ? error.message : "Não foi possível alterar o status.", variant: "error" });
     }
   }
 
@@ -125,7 +124,7 @@ function AdminUsersContent() {
     const email = formModal.user.email.trim();
     if (!institutional && !email) newErrors.email = "E-mail é obrigatório.";
     else if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) newErrors.email = "E-mail inválido.";
-    if (!formModal.user.tagId) newErrors.tagId = "Selecione uma tag.";
+    if (formModal.mode === "create" && !formModal.user.tagId) newErrors.tagId = "Selecione uma tag.";
     showFieldErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   }
@@ -169,7 +168,7 @@ function AdminUsersContent() {
           name: formModal.user.name.trim(),
           email: formModal.user.email.trim().toLowerCase(),
           matricula: formModal.user.matricula?.trim() || null,
-          tagId: formModal.user.tagId || null,
+          ...(formModal.user.tagId !== formModal.initialTagId && { tagId: formModal.user.tagId || null }),
           isActive: formModal.user.isActive,
         });
         addToast({ title: "Atualizado", message: "Usuário salvo com sucesso", variant: "success" });
@@ -222,7 +221,7 @@ function AdminUsersContent() {
         </div>
         <label className="flex min-w-0 flex-[1_1_11rem] flex-col gap-1.5 text-sm font-medium xl:flex-[0_1_13rem]">
           Tag
-          <select value={filterTag} onChange={event => changeTagFilter(event.target.value)}
+          <select value={filterTag} disabled={!tagsReady} onChange={event => changeTagFilter(event.target.value)}
             className="min-h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
             <option value="all">Todas as tags</option>
             <option value="none">Sem tag</option>
@@ -235,7 +234,7 @@ function AdminUsersContent() {
           {!loading && !loadError && `${total} ${total === 1 ? "usuário encontrado" : "usuários encontrados"}`}
         </p>
         <Button className="w-auto py-2.5 text-sm sm:min-w-0 [.dark_&]:text-slate-950"
-          aria-haspopup="dialog" onClick={event => {
+          aria-haspopup="dialog" disabled={!tagsReady || !tags.some(tag => tag.assignable)} onClick={event => {
             editorTrigger.current = event.currentTarget;
             setAccessType("local");
             setCpf("");
@@ -244,8 +243,14 @@ function AdminUsersContent() {
       </div>
       {loadError && (
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <p role="alert" className="text-sm text-[var(--color-danger)]">Não foi possível carregar usuários e tags.</p>
+          <p role="alert" className="text-sm text-[var(--color-danger)]">Não foi possível carregar os usuários.</p>
           <Button variant="secondary" onClick={retry}>Tentar novamente</Button>
+        </div>
+      )}
+      {tagError && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-[var(--color-danger)]">Não foi possível carregar as opções de tag.</p>
+          <Button variant="secondary" onClick={retryTags}>Recarregar tags</Button>
         </div>
       )}
       <div ref={results} role="region" aria-label="Resultados da busca de usuários" tabIndex={-1}
@@ -280,8 +285,8 @@ function AdminUsersContent() {
                 <td role="cell" className="min-w-0 break-words text-xs tabular-nums text-[var(--color-text-subtle)] xl:px-3 xl:py-2.5"><span aria-hidden="true" className="mr-1 xl:hidden">Matrícula</span>{u.matricula ?? "—"}</td>
                 <td role="cell" className="min-w-0 break-words xl:px-3 xl:py-2.5">
                   <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-2.5 py-1 text-xs font-semibold">
-                    {u.tagId && <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: getTagColor(u.tagId) }} />}
-                    {getTagName(u.tagId)}
+                    {u.tagId && <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: u.tag?.color ?? tags.find(tag => tag.id === u.tagId)?.color }} />}
+                    {tagName(u)}
                   </span>
                 </td>
                 <td role="cell" className="whitespace-nowrap xl:px-3 xl:py-2.5">
@@ -298,7 +303,7 @@ function AdminUsersContent() {
                     <button type="button" aria-haspopup="dialog" aria-label={`Editar ${u.name} (${u.email})`}
                       onClick={event => {
                         editorTrigger.current = event.currentTarget;
-                        setFormModal({ mode: "edit", user: { ...u } });
+                        setFormModal({ mode: "edit", initialTagId: u.tagId ?? "", user: { ...u, tagId: u.tagId ?? "" } });
                       }}
                       className="min-h-10 rounded px-2 py-1 text-sm font-medium text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]">Editar</button>
                     <button type="button" aria-haspopup="dialog" aria-label={`Excluir ${u.name} (${u.email})`}
@@ -376,12 +381,17 @@ function AdminUsersContent() {
                 </div>
               )}
               <div>
-                <label htmlFor="user-tag" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Tag *</label>
-                <select id="user-tag" aria-invalid={Boolean(errors.tagId)} aria-describedby={errors.tagId ? "user-tag-error" : undefined} value={formModal.user.tagId ?? ""} onChange={(e) => setFormModal({ ...formModal, user: { ...formModal.user, tagId: e.target.value } })}
+                <label htmlFor="user-tag" className="mb-1 block text-sm font-medium text-[var(--color-text)]">{formModal.mode === "create" ? "Tag *" : "Tag"}</label>
+                <select id="user-tag" disabled={!tagsReady} aria-invalid={Boolean(errors.tagId)} aria-describedby={errors.tagId ? "user-tag-error" : undefined} value={formModal.user.tagId ?? ""} onChange={(e) => setFormModal({ ...formModal, user: { ...formModal.user, tagId: e.target.value } })}
                   className={inputClass("tagId")}
                 >
-                  <option value="" disabled>Selecione uma tag</option>
-                  {tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  <option value="" disabled={formModal.mode === "create"}>{formModal.mode === "create" ? "Selecione uma tag" : "Sem tag"}</option>
+                  {formModal.initialTagId && !tags.some(tag => tag.id === formModal.initialTagId) && (
+                    <option value={formModal.initialTagId}>{tagName(formModal.user)}</option>
+                  )}
+                  {tags.map(tag => <option key={tag.id} value={tag.id} disabled={!tag.assignable && tag.id !== formModal.initialTagId}>
+                    {tag.name}{!tag.assignable && tag.id !== formModal.initialTagId ? " (fora do seu acesso)" : ""}
+                  </option>)}
                 </select>
                 {errors.tagId && <p id="user-tag-error" className="mt-1 text-xs text-[var(--color-danger)]">{errors.tagId}</p>}
               </div>
@@ -457,8 +467,10 @@ function AdminUsersContent() {
 
 export default function AdminUsersPage() {
   return (
-    <Suspense fallback={<div className="p-6 text-sm text-[var(--color-text-subtle)]">Carregando usuários...</div>}>
-      <AdminUsersContent />
-    </Suspense>
+    <AdminGate>
+      <Suspense fallback={<div className="p-6 text-sm text-[var(--color-text-subtle)]">Carregando usuários...</div>}>
+        <AdminUsersContent />
+      </Suspense>
+    </AdminGate>
   );
 }

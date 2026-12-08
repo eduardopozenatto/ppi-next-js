@@ -1,3 +1,5 @@
+import { changeAdministrativeAccess } from '../services/access-administration';
+import { AppError } from '../middlewares/errorHandler';
 import { Request, Response } from 'express';
 import { prisma } from '../config/database';
 import { notifyTagSessionsChanged } from '../services/loan-notifications';
@@ -115,17 +117,15 @@ export const updateTag = async (req: Request, res: Response) => {
       }
     }
 
-    const tag = await prisma.tag.update({
-      where: { id },
-      data: {
-        ...validatedData,
-        permissions: validatedData.permissions ? (validatedData.permissions as any) : undefined,
-      },
-    });
+    const data = { ...validatedData };
+    const tag = data.permissions
+      ? await changeAdministrativeAccess(req.user?.id, 'gerenciar_roles', tx => tx.tag.update({ where: { id }, data }))
+      : await prisma.tag.update({ where: { id }, data });
 
     notifyTagSessionsChanged(id);
     return res.json({ success: true, message: 'Tag atualizada com sucesso', data: tag });
   } catch (error: any) {
+    if (error instanceof AppError) return res.status(error.statusCode).json({ success: false, message: error.message });
     if (error.code === 'P2025') {
       return res.status(404).json({ success: false, message: 'Tag não encontrada' });
     }

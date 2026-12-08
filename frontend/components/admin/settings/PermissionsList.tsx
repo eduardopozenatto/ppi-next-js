@@ -13,7 +13,7 @@ import type { User } from "@/types/user";
 import { PERMISSION_LABELS } from "./CategoriesList";
 import { UserAccessDialog } from "./UserAccessDialog";
 
-type UserWithOverrides = User & { permissionOverrides?: UserPermissionOverride[] };
+type UserWithOverrides = User & { tag?: Tag | null; permissionOverrides?: UserPermissionOverride[] };
 
 type Editor =
   | { kind: "permissions"; user: UserWithOverrides; tag: Tag; overrides: Partial<TagPermissions> }
@@ -32,7 +32,7 @@ export function PermissionsList() {
   const [search, setSearch] = useState("");
   const [filterTag, setFilterTag] = useState("all");
   const [filterCustom, setFilterCustom] = useState<"all" | "custom" | "default">("all");
-  const { users, tags, page, total, totalPages, loading, loadError, setPage, refresh, retry } =
+  const { users, tags, page, total, totalPages, loading, loadError, tagError, tagsReady, retryTags, setPage, refresh, retry } =
     useUserDirectory<UserWithOverrides>(search, filterTag, filterCustom);
   const results = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -57,18 +57,26 @@ export function PermissionsList() {
 
   function toggleOverride(key: keyof TagPermissions) {
     if (editor?.kind !== "permissions" || writing.current) return;
-    if (key === "gerenciar_permissoes" && isCurrentUser(editor.user)) return;
+    if (isProtectedPermission(key, editor.user)) return;
     const overrides = { ...editor.overrides };
     if (key in overrides) delete overrides[key];
     else overrides[key] = !editor.tag.permissions[key];
     setEditor({ ...editor, overrides });
   }
 
+  function isProtectedPermission(key: keyof TagPermissions, user: UserWithOverrides) {
+    return isCurrentUser(user) && (key === "gerenciar_roles" || key === "gerenciar_usuarios")
+      && sessionUser?.userPermissions[key] === true;
+  }
+
   function restoreTagDefaults() {
     if (editor?.kind !== "permissions" || writing.current) return;
-    const ownManagement = editor.overrides.gerenciar_permissoes;
-    const overrides = isCurrentUser(editor.user) && ownManagement !== undefined
-      ? { gerenciar_permissoes: ownManagement } : {};
+    const overrides: Partial<TagPermissions> = {};
+    for (const permission of ["gerenciar_roles", "gerenciar_usuarios"] as const) {
+      if (isProtectedPermission(permission, editor.user) && !editor.tag.permissions[permission]) {
+        overrides[permission] = true;
+      }
+    }
     setEditor({ ...editor, overrides });
   }
 
@@ -115,7 +123,7 @@ export function PermissionsList() {
         </div>
         <label className="flex min-w-0 flex-[1_1_11rem] flex-col gap-1.5 text-sm font-medium xl:flex-[0_1_12rem]">
           Tag
-          <select value={filterTag} onChange={event => setFilterTag(event.target.value)} className={filterClass}>
+          <select value={filterTag} disabled={!tagsReady} onChange={event => setFilterTag(event.target.value)} className={filterClass}>
             <option value="all">Todas as tags</option>
             {tags.map(tag => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
           </select>
@@ -132,8 +140,15 @@ export function PermissionsList() {
 
       {loadError && (
         <div className="flex flex-wrap items-center gap-2">
-          <p role="alert" className="text-sm text-[var(--color-danger)]">Não foi possível carregar usuários e tags.</p>
+          <p role="alert" className="text-sm text-[var(--color-danger)]">Não foi possível carregar os usuários.</p>
           <Button variant="secondary" className={rowButton} onClick={retry}>Tentar novamente</Button>
+        </div>
+      )}
+
+      {tagError && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-[var(--color-danger)]">Não foi possível carregar as opções de tag.</p>
+          <Button variant="secondary" className={rowButton} onClick={retryTags}>Recarregar tags</Button>
         </div>
       )}
 
@@ -152,7 +167,7 @@ export function PermissionsList() {
             ) : users.length === 0 && !loadError ? (
               <tr className="block md:table-row"><td colSpan={4} className="block p-4 text-center md:table-cell">Nenhum usuário encontrado.</td></tr>
             ) : users.map(user => {
-              const tag = tags.find(item => item.id === user.tagId);
+              const tag = user.tag;
               const count = Object.keys(currentOverrides(user)).length;
               return (
                 <tr role="row" key={user.id} className="grid grid-cols-2 items-center gap-2 p-3 hover:bg-[var(--color-bg-subtle)]/50 md:table-row">
@@ -163,15 +178,15 @@ export function PermissionsList() {
                   <td role="cell" className="min-w-0 break-words md:px-3 md:py-2.5">
                     <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-2.5 py-1 text-xs font-semibold">
                       {tag && <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: tag.color }} />}
-                      {tag?.name ?? "Sem tag"}
+                      {tag?.name ?? (user.tagId ? "Tag indisponível" : "Sem tag")}
                     </span>
                   </td>
                   <td role="cell" className="text-xs text-[var(--color-text-subtle)] md:px-3 md:py-2.5">
-                    {count > 0 ? `Ajustes individuais: ${count}` : tag ? "Herdadas da tag" : "Sem tag atribuída"}
+                    {count > 0 ? `Ajustes individuais: ${count}` : user.tagId ? "Herdadas da tag" : "Sem tag atribuída"}
                   </td>
                   <td role="cell" className="col-span-2 md:px-3 md:py-2.5">
                     <div className="flex flex-wrap gap-1 md:justify-end">
-                      <Button variant="ghost" className={rowButton} aria-haspopup="dialog"
+                      <Button variant="ghost" className={rowButton} aria-haspopup="dialog" disabled={!tagsReady}
                         aria-label={`Alterar tag de ${user.name} (${user.email})`}
                         onClick={event => {
                           editorTrigger.current = event.currentTarget;
@@ -220,7 +235,7 @@ export function PermissionsList() {
                   const permission = key as keyof TagPermissions;
                   const custom = editor.overrides[permission];
                   const enabled = custom ?? Boolean(editor.tag.permissions[permission]);
-                  const selfProtected = permission === "gerenciar_permissoes" && isCurrentUser(editor.user);
+                  const selfProtected = isProtectedPermission(permission, editor.user);
                   return (
                     <li key={key} className="flex items-center justify-between gap-3 py-2.5">
                       <div className="min-w-0 break-words">

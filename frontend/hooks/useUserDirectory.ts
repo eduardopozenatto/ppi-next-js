@@ -1,12 +1,19 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api/client";
 import type { ApiResponse, PaginatedResponse } from "@/types/api";
+import { useAuth } from "@/hooks/useAuth";
 import type { Tag } from "@/types/settings";
 import type { User } from "@/types/user";
+
+type TagOption = Pick<Tag, "id" | "name" | "color"> & { assignable: boolean };
 
 type PermissionOrigin = "all" | "custom" | "default";
 
 export function useUserDirectory<T extends User>(search: string, tag: string, origin: PermissionOrigin = "all") {
+  const { user } = useAuth();
+  const userId = user?.id;
+  const canManageUsers = user?.userPermissions.gerenciar_usuarios === true;
+  const canManageRoles = user?.userPermissions.gerenciar_roles === true;
   const term = search.trim();
   const filterKey = JSON.stringify([term, tag, origin]);
   const [position, setPosition] = useState({ filterKey, page: 1 });
@@ -16,14 +23,15 @@ export function useUserDirectory<T extends User>(search: string, tag: string, or
   const requestKey = JSON.stringify([filterKey, page]);
   const [snapshot, setSnapshot] = useState<{ key: string; result: PaginatedResponse<T> }>();
   const [failedKey, setFailedKey] = useState<string>();
-  const [tags, setTags] = useState<Tag[]>();
+  const [tags, setTags] = useState<TagOption[]>();
   const [tagError, setTagError] = useState(false);
   const [tagRevision, setTagRevision] = useState(0);
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     let current = true;
-    api.get<ApiResponse<Tag[]>>("/tags")
+    if (!canManageUsers) return;
+    api.get<ApiResponse<TagOption[]>>("/users/tag-options", { cache: "no-store" })
       .then(response => {
         if (!current) return;
         setTags(response.data);
@@ -31,10 +39,11 @@ export function useUserDirectory<T extends User>(search: string, tag: string, or
       })
       .catch(() => { if (current) setTagError(true); });
     return () => { current = false; };
-  }, [tagRevision]);
+  }, [tagRevision, userId, canManageUsers, canManageRoles]);
 
   useEffect(() => {
     let current = true;
+    if (!canManageUsers) return;
     const timer = window.setTimeout(() => {
       api.post<PaginatedResponse<T>>("/users/search", {
         search: term,
@@ -53,10 +62,10 @@ export function useUserDirectory<T extends User>(search: string, tag: string, or
       current = false;
       window.clearTimeout(timer);
     };
-  }, [filterKey, origin, page, requestKey, revision, tag, term]);
+  }, [filterKey, origin, page, requestKey, revision, tag, term, userId, canManageUsers, canManageRoles]);
 
   const result = snapshot?.key === requestKey ? snapshot.result : undefined;
-  const loadError = failedKey === requestKey || tagError;
+  const loadError = failedKey === requestKey;
 
   function refresh() {
     setRevision(value => value + 1);
@@ -64,7 +73,7 @@ export function useUserDirectory<T extends User>(search: string, tag: string, or
 
   function retry() {
     refresh();
-    if (tagError) setTagRevision(value => value + 1);
+
   }
 
   return {
@@ -74,7 +83,10 @@ export function useUserDirectory<T extends User>(search: string, tag: string, or
     totalPages: result?.totalPages ?? 0,
     page,
     setPage: (page: number) => setPosition({ filterKey, page }),
-    loading: !loadError && (!result || !tags),
+    loading: !loadError && !result,
+    tagsReady: !!tags && !tagError,
+    tagError,
+    retryTags: () => setTagRevision(value => value + 1),
     loadError,
     refresh,
     retry,

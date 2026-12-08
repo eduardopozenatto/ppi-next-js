@@ -4,21 +4,31 @@ import { prisma } from '../config/database';
 import { AppError } from '../middlewares/errorHandler';
 import { Prisma } from '../generated/prisma/client';
 import { notifySessionChanged } from '../services/loan-notifications';
-import { sendPaginated } from '../utils/response';
+import { canAssignAccess, changeAdministrativeAccess, requireAssignableAccess } from '../services/access-administration';
+import { sendPaginated, sendSuccess } from '../utils/response';
 import { getParam } from '../utils/params';
 import { searchUsersSchema, updateUserSchema, updatePermissionOverrideSchema, createUserSchema } from '../schemas/user.schema';
 import { hashPassword } from '../utils/crypto';
 import { institutionalMatriculas } from '../utils/cpf';
 import { sendNewAccountEmail } from '../utils/email';
 
-function requireAssignableAccess(actor: Request['user'], grants: unknown, role?: string) {
-  const permissions = actor?.userPermissions ?? {};
-  if (permissions.gerenciar_roles === true) return;
-  if (role === 'admin' || Object.entries((grants ?? {}) as Record<string, unknown>)
-    .some(([permission, value]) => value === true && permissions[permission] !== true)) {
-    throw new AppError('Você não tem permissão para atribuir esta tag, papel ou permissão.', 403);
+const directoryTag = { id: true, name: true, color: true } as const;
+
+export const getDirectoryTagOptions = async (req: Request, res: Response) => {
+  try {
+    const tags = await prisma.tag.findMany({
+      select: { ...directoryTag, permissions: true },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    });
+    const grants = req.user?.userPermissions ?? {};
+    sendSuccess(res, tags.map(({ id, name, color, permissions }) => ({
+      id, name, color, assignable: canAssignAccess(grants, permissions),
+    })));
+  } catch (error) {
+    console.error('[getDirectoryTagOptions]', error);
+    res.status(500).json({ success: false, message: 'Não foi possível carregar as opções de tag.' });
   }
-}
+};
 
 export const getUsers = async (req: Request, res: Response) => {
   try {
@@ -37,8 +47,8 @@ export const getUsers = async (req: Request, res: Response) => {
       take: limit,
       orderBy: { createdAt: 'desc' },
       include: {
-        tag: true,
-        permissionOverrides: true,
+        tag: req.user?.userPermissions.gerenciar_roles === true ? true : { select: directoryTag },
+        permissionOverrides: req.user?.userPermissions.gerenciar_roles === true,
         sigaaIdentity: { select: { provider: true } },
       },
     });
@@ -94,7 +104,11 @@ export const searchUsers = async (req: Request, res: Response) => {
       const users = await tx.user.findMany({
         where: { id: { in: match.ids } },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        include: { tag: true, permissionOverrides: true },
+        include: {
+          tag: req.user?.userPermissions.gerenciar_roles === true ? true : { select: directoryTag },
+          permissionOverrides: req.user?.userPermissions.gerenciar_roles === true,
+          sigaaIdentity: { select: { provider: true } },
+        },
         omit: { password: true },
       });
       return { users, total: match.total };
@@ -114,8 +128,8 @@ export const getUserById = async (req: Request, res: Response) => {
     const user = await prisma.user.findUnique({
       where: { id, deletedAt: null },
       include: {
-        tag: true,
-        permissionOverrides: true,
+        tag: req.user?.userPermissions.gerenciar_roles === true ? true : { select: directoryTag },
+        permissionOverrides: req.user?.userPermissions.gerenciar_roles === true,
         sigaaIdentity: { select: { provider: true } },
       },
     });
@@ -178,15 +192,15 @@ export const updateUser = async (req: Request, res: Response) => {
       validatedData.matricula = normalizedMatricula;
     }
 
-    if (validatedData.role || validatedData.tagId) {
-      const tag = validatedData.tagId && await prisma.tag.findUnique({
-        where: { id: validatedData.tagId }, select: { permissions: true },
-      });
-      requireAssignableAccess(req.user, tag ? tag.permissions : null, validatedData.role);
-    }
-
     const { email, phone, ...changes } = validatedData;
-    const user = await prisma.$transaction(async tx => {
+    const write = async (tx: Prisma.TransactionClient, permissions: Record<string, boolean>) => {
+      if (changes.role || changes.tagId) {
+        const current = await tx.user.findUniqueOrThrow({ where: { id, deletedAt: null }, select: { tagId: true } });
+        const tag = changes.tagId && changes.tagId !== current.tagId && await tx.tag.findUnique({
+          where: { id: changes.tagId }, select: { permissions: true },
+        });
+        requireAssignableAccess(permissions, tag ? tag.permissions : null, changes.role);
+      }
       if (email) {
         await tx.user.updateMany({
           where: { id, deletedAt: null, email: { not: email } },
@@ -199,8 +213,15 @@ export const updateUser = async (req: Request, res: Response) => {
           data: { phone, phoneVerifiedAt: null },
         });
       }
-      return tx.user.update({ where: { id, deletedAt: null }, data: changes, include: { tag: true } });
-    });
+      return tx.user.update({
+        where: { id, deletedAt: null }, data: changes,
+        include: { tag: permissions.gerenciar_roles === true ? true : { select: directoryTag } },
+      });
+    };
+    const changesAccess = changes.tagId !== undefined || changes.isActive !== undefined || changes.role !== undefined;
+    const user = changesAccess
+      ? await changeAdministrativeAccess(req.user?.id, 'gerenciar_usuarios', write)
+      : await prisma.$transaction(tx => write(tx, req.user?.userPermissions ?? {}));
 
     const { password, ...sanitizedUser } = user;
     notifySessionChanged(id);
@@ -238,7 +259,7 @@ export const createUser = async (req: Request, res: Response) => {
     const tag = await prisma.tag.findUnique({ where: { id: input.tagId }, select: { permissions: true } });
     if (!tag) throw new AppError('Selecione uma tag válida.', 400, { tagId: ['Selecione uma tag válida.'] });
 
-    requireAssignableAccess(req.user, tag.permissions, input.role);
+    requireAssignableAccess(req.user?.userPermissions ?? {}, tag.permissions, input.role);
 
     if (cpf) {
       const [identity, legacy] = await Promise.all([
@@ -263,7 +284,7 @@ export const createUser = async (req: Request, res: Response) => {
         ...(cpf && provider && { sigaaIdentity: { create: { cpf, provider } } }),
       },
       omit: { password: true },
-      include: { tag: true },
+      include: { tag: req.user?.userPermissions.gerenciar_roles === true ? true : { select: directoryTag } },
     });
 
     if (tempPassword) {
@@ -302,7 +323,7 @@ export const deleteUser = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Você não pode excluir sua própria conta' });
     }
 
-    const retainedHistory = await prisma.$transaction(async tx => {
+    const retainedHistory = await changeAdministrativeAccess(req.user?.id, 'gerenciar_usuarios', async tx => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${id} FOR UPDATE`;
       const account = await tx.user.findUnique({ where: { id, deletedAt: null }, select: { isActive: true } });
       if (!account) throw new AppError('Usuário não encontrado.', 404);
@@ -369,10 +390,11 @@ export const updateUserPermissionOverride = async (req: Request, res: Response) 
 
     const validatedData = updatePermissionOverrideSchema.parse(req.body);
 
-    const override = await prisma.$transaction(async tx => {
+    const override = await changeAdministrativeAccess(req.user?.id, 'gerenciar_usuarios', async (tx, permissions) => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
       await tx.user.findUniqueOrThrow({ where: { id: userId, deletedAt: null }, select: { id: true } });
-      requireAssignableAccess(req.user, validatedData.customOverrides);
+      if (permissions.gerenciar_roles !== true) throw new AppError('Você não tem acesso à gestão de permissões.', 403);
+      requireAssignableAccess(permissions, validatedData.customOverrides);
       return tx.userPermissionOverride.upsert({
         where: { userId_tagId: { userId, tagId } },
         update: { customOverrides: validatedData.customOverrides },

@@ -14,7 +14,7 @@ test('exclui contas inativas com histórico encerrado e preserva empréstimos e 
   const prefix = randomUUID();
   const tag = await prisma.tag.create({
     data: { name: prefix, color: '#000000', description: '',
-      permissions: { gerenciar_usuarios: true, aprovar_emprestimos: true } },
+      permissions: { gerenciar_usuarios: true, gerenciar_roles: true, aprovar_emprestimos: true } },
   });
   const createUser = (name, tagId) => prisma.user.create({
     data: { name, email: prefix + '-' + name + '@example.test', password: 'fixture', tagId },
