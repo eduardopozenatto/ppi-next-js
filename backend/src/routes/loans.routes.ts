@@ -15,6 +15,7 @@ import { requireAuth, requirePermission } from '../middlewares/auth';
 
 import {
   createLoanRequestCalendarEvent,
+  createLoanRequestCalendarEvents,
   deleteLoanRequestCalendarEvent,
   getLoanRequestCalendar,
   listLoanRequestCalendarEvents,
@@ -51,6 +52,9 @@ calendar.get('/events', async (req, res) => {
 });
 calendar.post('/events', async (req, res) => {
   sendSuccess(res, await createLoanRequestCalendarEvent(req.body), 'Evento cadastrado.', 201);
+});
+calendar.post('/events/bulk', async (req, res) => {
+  sendSuccess(res, await createLoanRequestCalendarEvents(req.body), 'Exceções cadastradas.', 201);
 });
 calendar.put('/events/:id', async (req, res) => {
   sendSuccess(res, await updateLoanRequestCalendarEvent(req.params.id, req.body), 'Evento atualizado.');

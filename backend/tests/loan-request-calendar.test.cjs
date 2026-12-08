@@ -24,7 +24,7 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
 
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
-    await prisma.loanRequestCalendarEvent.deleteMany({ where: { date: { startsWith: '2027-01-' } } });
+    await prisma.loanRequestCalendarEvent.deleteMany({ where: { OR: [{ date: { startsWith: '2027-01-' } }, { date: '2027-02-01' }] } });
     await prisma.loanRequestCalendar.deleteMany({ where: { id: 1 } });
     await prisma.loan.deleteMany({ where: { borrower: { email: { startsWith: prefix } } } });
     await prisma.inventoryItem.deleteMany({ where: { category: { name: prefix } } });
@@ -99,6 +99,25 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   const noticeResponse = await request(operator, events, 'POST', publishedNotice);
   assert.equal(noticeResponse.status, 201);
   const publicNotice = (await noticeResponse.json()).data;
+  const bulk = events + '/bulk';
+  const recess = { type: 'closure', title: 'Recesso', dates: ['2027-01-30', '2027-01-31', '2027-02-01', '2027-02-01'] };
+  assert.equal((await request(student, bulk, 'POST', recess)).status, 403);
+  assert.equal((await request(operator, bulk, 'POST', { ...recess, dates: ['2027-02-30'] })).status, 400);
+  assert.equal((await request(operator, bulk, 'POST', { ...recess, dates: [holiday.date, '2027-01-28'] })).status, 409);
+  assert.equal(await prisma.loanRequestCalendarEvent.count({ where: { date: '2027-01-28' } }), 0);
+  const batches = await Promise.all([request(operator, bulk, 'POST', recess), request(operator, bulk, 'POST', recess)]);
+  assert.deepEqual(batches.map(response => response.status).sort(), [201, 409]);
+  assert.equal((await batches.find(response => response.status === 201).json()).data.count, 3);
+  await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-02-01T15:00:00Z')), /suspendeu/);
+
+  const hours = { type: 'special_hours', title: 'Plantão em lote', opening: 600, closing: 840, dates: ['2027-01-12', '2027-01-14'] };
+  assert.equal((await request(operator, bulk, 'POST', { ...hours, closing: 500 })).status, 400);
+  assert.equal((await request(operator, bulk, 'POST', hours)).status, 201);
+  await ensureLoanRequestsOpen(prisma, new Date('2027-01-14T13:00:00Z'));
+  await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-01-14T12:59:00Z')), /10:00 às 14:00/);
+  const publicBatch = await request(student, '/loans/calendar?from=2027-01-31&to=2027-02-01');
+  assert.equal((await publicBatch.json()).data.days.every(day => day.source === 'closure' && day.effective === null), true);
+
   const special = { date: '2027-01-05', type: 'special_hours', title: 'Plantão', opening: 600, closing: 840 };
   const specialEvent = (await (await request(operator, events, 'POST', special)).json()).data;
   assert.equal((await request(operator, events, 'POST', { ...special, date: '2027-01-09' })).status, 201);
