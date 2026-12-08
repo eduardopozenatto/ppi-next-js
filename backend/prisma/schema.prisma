@@ -304,6 +304,7 @@ model LoanRequestCalendarEvent {
   publicTitle String?
   opening     Int?
   closing     Int?
+  windows     Json?
   revision    Int                          @default(1)
 
   @@index([date])

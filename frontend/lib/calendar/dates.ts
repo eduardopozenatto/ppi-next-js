@@ -13,6 +13,7 @@ export type CalendarEvent = {
   publicTitle: string | null;
   opening: number | null;
   closing: number | null;
+  windows?: CalendarWindow[] | null;
 };
 export type CalendarDay = {
   date: string;

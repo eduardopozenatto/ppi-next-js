@@ -55,6 +55,7 @@ function canEditWithLegacy({ weeklyWindows, weekdays, opening, closing }: Weekly
   );
 }
 
+const specialWindowsSchema = dailyWindowsSchema.refine(windows => windows.length > 0);
 const eventSchema = z.strictObject({
   date: dateSchema,
   type: z.enum(['holiday', 'closure', 'special_hours', 'notice']),
@@ -63,6 +64,7 @@ const eventSchema = z.strictObject({
   publicTitle: z.string().trim().max(100).nullable().optional(),
   opening: openingSchema.nullable().optional(),
   closing: closingSchema.nullable().optional(),
+  windows: specialWindowsSchema.nullable().optional(),
 });
 
 const rangeSchema = z.strictObject({ from: dateSchema, to: dateSchema }).refine(({ from, to }) =>
@@ -87,7 +89,7 @@ async function getWeeklyRule(db: Prisma.TransactionClient): Promise<WeeklyRule> 
 }
 
 function resolveDay(date: string, weekly: WeeklyRule, event?: {
-  type: z.infer<typeof eventSchema>['type']; opening: number | null; closing: number | null;
+  type: z.infer<typeof eventSchema>['type']; opening: number | null; closing: number | null; windows: Prisma.JsonValue;
 }) {
   const weekday = new Date(date).getUTCDay() || 7;
   const standardWindows = weekly.weeklyWindows[weekday - 1];
@@ -99,7 +101,9 @@ function resolveDay(date: string, weekly: WeeklyRule, event?: {
     source = event.type;
   }
   if (event?.type === 'special_hours' && event.opening !== null && event.closing !== null) {
-    effectiveWindows = [{ opening: event.opening, closing: event.closing }];
+    effectiveWindows = event.windows === null
+      ? [{ opening: event.opening, closing: event.closing }]
+      : specialWindowsSchema.parse(event.windows);
     source = event.type;
   }
   return { date, standard: standardWindows[0] ?? null, effective: effectiveWindows[0] ?? null,
@@ -197,7 +201,7 @@ export async function listPublishedLoanCalendar(query: unknown) {
     getWeeklyRule(prisma),
     prisma.loanRequestCalendarEvent.findMany({
       where: { date: { gte: from, lte: to }, OR: [{ type: { not: 'notice' } }, { publicTitle: { not: null } }] },
-      select: { id: true, date: true, type: true, publicTitle: true, opening: true, closing: true },
+      select: { id: true, date: true, type: true, publicTitle: true, opening: true, closing: true, windows: true },
       orderBy: [{ date: 'asc' }, { type: 'asc' }, { publicTitle: 'asc' }, { id: 'asc' }],
     }),
   ]);
@@ -215,12 +219,21 @@ export async function listPublishedLoanCalendar(query: unknown) {
 }
 
 function eventData(input: z.infer<typeof eventSchema>) {
-  const { opening, closing, observation, publicTitle, ...fields } = input;
-  const special = fields.type === 'special_hours';
-  if (special ? opening == null || closing == null || opening >= closing : opening != null || closing != null) {
-    throw new AppError('Informe um início e um término válidos apenas para o horário especial.', 400);
+  const { opening, closing, windows, observation, publicTitle, ...fields } = input;
+  let intervals = windows ?? [];
+  if (fields.type === 'special_hours') {
+    if (windows === undefined && opening != null && closing != null && opening < closing) {
+      intervals = [{ opening, closing }];
+    } else if (!windows || opening != null || closing != null) {
+      throw new AppError('Informe os intervalos do horário especial sem misturar formatos.', 400);
+    }
+  } else if (windows || opening != null || closing != null) {
+    throw new AppError('Somente o horário especial aceita intervalos. Use Fechamento ou Feriado para bloquear o dia.', 400);
   }
-  return { ...fields, opening: opening ?? null, closing: closing ?? null, observation: observation || null,
+
+  const first = intervals[0];
+  return { ...fields, opening: first?.opening ?? null, closing: first?.closing ?? null,
+    windows: first ? intervals : Prisma.DbNull, observation: observation || null,
     ...(publicTitle !== undefined && { publicTitle: publicTitle || null }),
   };
 }
@@ -235,7 +248,7 @@ function handleEventWriteError(error: unknown): never {
 
 export async function createLoanRequestCalendarEvent(input: unknown) {
   const parsed = eventSchema.safeParse(input);
-  if (!parsed.success) throw new AppError('Confira a data, o tipo e o título do evento.', 400);
+  if (!parsed.success) throw new AppError('Confira a data, o tipo e o título do evento e informe intervalos válidos e sem sobreposição.', 400);
   try {
     return await prisma.loanRequestCalendarEvent.create({ data: eventData(parsed.data) });
   } catch (error) {
@@ -243,7 +256,7 @@ export async function createLoanRequestCalendarEvent(input: unknown) {
   }
 }
 
-const bulkEventSchema = eventSchema.omit({ date: true, type: true }).extend({
+const bulkEventSchema = eventSchema.omit({ date: true, type: true, windows: true }).extend({
   dates: z.array(dateSchema).min(1).max(366),
   type: z.enum(['closure', 'special_hours']),
 });
@@ -278,12 +291,21 @@ export async function createLoanRequestCalendarEvents(input: unknown) {
 
 export async function updateLoanRequestCalendarEvent(id: string, input: unknown) {
   const parsed = eventSchema.extend({ revision: revisionSchema }).safeParse(input);
-  if (!parsed.success) throw new AppError('Confira a data, o tipo e o título do evento.', 400);
+  if (!parsed.success) throw new AppError('Confira a data, o tipo e o título do evento e informe intervalos válidos e sem sobreposição.', 400);
   const { revision, ...fields } = parsed.data;
+  const data = eventData(fields);
+  if (fields.windows === undefined) {
+    const current = await prisma.loanRequestCalendarEvent.findUnique({
+      where: { id, revision }, select: { windows: true },
+    });
+    if (Array.isArray(current?.windows) && current.windows.length > 1) {
+      throw new AppError('Atualize a página para editar o horário especial sem perder intervalos.', 409);
+    }
+  }
   try {
     return await prisma.loanRequestCalendarEvent.update({
       where: { id, revision },
-      data: { ...eventData(fields), revision: { increment: 1 } },
+      data: { ...data, revision: { increment: 1 } },
     });
   } catch (error) {
     handleEventWriteError(error);
@@ -307,7 +329,7 @@ export async function ensureLoanRequestsOpen(db: Prisma.TransactionClient, now =
   const [weekly, exception] = await Promise.all([
     getWeeklyRule(db),
     db.loanRequestCalendarEvent.findFirst({
-      where: { date, type: { not: 'notice' } }, select: { type: true, opening: true, closing: true },
+      where: { date, type: { not: 'notice' } }, select: { type: true, opening: true, closing: true, windows: true },
     }),
   ]);
   const { effectiveWindows, source } = resolveDay(date, weekly, exception ?? undefined);

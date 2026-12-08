@@ -168,7 +168,11 @@ export function CalendarWeek({ days, events, selected, today, onDate, onEvent, o
             <span aria-hidden className="text-xs text-[var(--color-text-subtle)]">{dayNames[i].slice(0, 3)}</span>
             <DateButton
               date={date} selected={selected} today={today} focusDate={selected} hasEvents={events.has(date)}
-              onClick={() => onSelect(date)} className="h-11 w-full"
+              onClick={e => {
+                const hasException = events.get(date)?.some(event => event.type !== "notice");
+                if (hasException) onDate(date, e.currentTarget);
+                else onSelect(date);
+              }} className="h-11 w-full"
             />
           </div>
         ))}

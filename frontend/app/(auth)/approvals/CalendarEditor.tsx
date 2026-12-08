@@ -4,7 +4,7 @@ import { Input } from "@/components/Input/Input";
 import { api, ApiRequestError } from "@/lib/api/client";
 import type { ApiResponse } from "@/types/api";
 import {
-  dayNames, eventTypes, formatCalendarDate, hourLabel, minutesFromTime, shiftDay, validCalendarDate, weekday, weeklyWindowsForDay, windowLabel, windowsLabel,
+  dayNames, eventTypes, formatCalendarDate, hourLabel, minutesFromTime, shiftDay, validCalendarDate, weekday, weeklyWindowsForDay, windowsLabel,
   type CalendarEvent, type CalendarEventType, type CalendarPeriod, type CalendarWindow, type WeeklyRule,
 } from "@/lib/calendar/dates";
 
@@ -80,6 +80,26 @@ function toWindow(fields: { start: string; end: string }) {
   const opening = minutesFromTime(fields.start);
   const closing = fields.end ? minutesFromTime(fields.end) : 1440;
   return Number.isFinite(opening) && Number.isFinite(closing) && opening < closing ? { opening, closing } : null;
+}
+
+function DailyWindowFields({ fields, onChange }: {
+  fields: ReturnType<typeof timeFields>[];
+  onChange: (fields: ReturnType<typeof timeFields>[]) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      {fields.map((field, index) => (
+        <fieldset key={index} className="space-y-1 border-b border-[var(--color-border)] pb-2">
+          <legend className="text-sm font-medium">Intervalo {index + 1}</legend>
+          <TimeWindowFields window={field} onChange={value => onChange(fields.map((entry, i) => i === index ? value : entry))} />
+          <Button type="button" variant="ghost" className={actionStyle} aria-label={`Remover intervalo ${index + 1}`}
+            onClick={() => onChange(fields.filter((_, i) => i !== index))}>Remover intervalo</Button>
+        </fieldset>
+      ))}
+      <Button type="button" variant="secondary" className={actionStyle}
+        onClick={() => onChange([...fields, fields.length ? { start: "", end: "" } : timeFields()])}>Adicionar intervalo</Button>
+    </div>
+  );
 }
 
 function weeklyTimeFields(weekly: WeeklyRule) {
@@ -184,16 +204,7 @@ export function CalendarWeeklyEditor({ initial, onClose, onDenied, onRefresh, on
           </select>
         </label>
         {fields.length === 0 && <p className="text-sm text-[var(--color-text-subtle)]">Fechado para novas solicitações.</p>}
-        {fields.map((field, index) => (
-          <fieldset key={index} className="space-y-1 border-b border-[var(--color-border)] pb-2">
-            <legend className="text-sm font-medium">Intervalo {index + 1}</legend>
-            <TimeWindowFields window={field} onChange={value => setFields(fields.map((entry, i) => i === index ? value : entry))} />
-            <Button type="button" variant="ghost" className={actionStyle} aria-label={`Remover intervalo ${index + 1}`}
-              onClick={() => setFields(fields.filter((_, i) => i !== index))}>Remover intervalo</Button>
-          </fieldset>
-        ))}
-        <Button type="button" variant="secondary" className={actionStyle}
-          onClick={() => setFields([...fields, fields.length ? { start: "", end: "" } : timeFields()])}>Adicionar intervalo</Button>
+        <DailyWindowFields fields={fields} onChange={setFields} />
       </fieldset>
       <fieldset disabled={busy} className="space-y-2 border-t border-[var(--color-border)] pt-2">
         <legend className="text-sm font-medium">Copiar para outros dias</legend>
@@ -241,6 +252,14 @@ export function CalendarWeeklyEditor({ initial, onClose, onDenied, onRefresh, on
   );
 }
 
+function eventTimeFields(weekly: WeeklyRule, date: string, event?: CalendarEvent, opening?: number) {
+  if (event?.windows?.length) return event.windows.map(timeFields);
+  if (event?.opening != null && event.closing != null) return [timeFields({ opening: event.opening, closing: event.closing })];
+  if (opening !== undefined) return [timeFields({ opening, closing: Math.min(opening + 60, 1440) })];
+  const standard = weeklyWindowsForDay(weekly, weekday(date));
+  return standard.length ? standard.map(timeFields) : [timeFields()];
+}
+
 export function CalendarEventEditor({ date, initial, opening, weekly, periodEvents, onClose, onDenied, onRefresh, onSaved }: EditorActions & {
   date: string;
   initial?: CalendarEvent;
@@ -255,10 +274,7 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
   const [title, setTitle] = useState(initial?.title ?? "");
   const [observation, setObservation] = useState(initial?.observation ?? "");
   const [publicTitle, setPublicTitle] = useState(initial?.publicTitle ?? "");
-  const [fields, setFields] = useState(timeFields(
-    initial?.opening != null && initial.closing != null ? { opening: initial.opening, closing: initial.closing }
-      : opening === undefined ? weeklyWindowsForDay(weekly, weekday(date))[0] : { opening, closing: Math.min(opening + 60, 1440) },
-  ));
+  const [fields, setFields] = useState(() => eventTimeFields(weekly, date, initial, opening));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
@@ -266,9 +282,10 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
   const [confirmDelete, setConfirmDelete] = useState(false);
   const conflicting = type === "notice" ? undefined : periodEvents.find(event => event.date === selectedDate && event.type !== "notice" && event.id !== record?.id);
   const standard = validCalendarDate(selectedDate) ? weeklyWindowsForDay(weekly, weekday(selectedDate)) : [];
-  const window = toWindow(fields);
+  const windows = type === "special_hours" ? parseDailyWindows(fields) : null;
   const preview = type === "notice" ? "O horário de solicitações será mantido."
-    : type === "special_hours" ? window ? `Envio de pedidos · ${windowLabel(window)}` : "Informe um intervalo válido."
+    : type === "special_hours"
+      ? windows?.length ? `Envio de pedidos · ${windowsLabel(windows)}` : "Adicione ao menos um intervalo válido e sem sobreposição."
       : "Envio de pedidos bloqueado o dia inteiro.";
 
   function editExisting(event: CalendarEvent) {
@@ -278,7 +295,7 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
     setTitle(event.title);
     setObservation(event.observation ?? "");
     setPublicTitle(event.publicTitle ?? "");
-    setFields(timeFields(event.opening !== null && event.closing !== null ? { opening: event.opening, closing: event.closing } : weeklyWindowsForDay(weekly, weekday(event.date))[0]));
+    setFields(eventTimeFields(weekly, event.date, event));
     setError("");
     setConflict(false);
     setLatest(null);
@@ -314,14 +331,14 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || conflict || conflicting || confirmDelete) return;
-    if (!validCalendarDate(selectedDate) || !title.trim() || (type === "special_hours" && !window)) {
-      setError("Confira a data, o título e o horário informado.");
+    if (busy || conflict || conflicting || confirmDelete || latest) return;
+    if (!validCalendarDate(selectedDate) || !title.trim() || (type === "special_hours" && !windows?.length)) {
+      setError("Confira a data, o título e os intervalos do evento.");
       return;
     }
     setBusy(true);
     setError("");
-    const data = { date: selectedDate, title, type, observation, publicTitle, ...(type === "special_hours" ? window : {}) };
+    const data = { date: selectedDate, title, type, observation, publicTitle, windows };
 
     try {
       if (record) await api.put(`${calendarPath}/events/${record.id}`, { ...data, revision: record.revision });
@@ -372,7 +389,7 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
               : "Se vazio, os alunos veem apenas o tipo do evento e o horário de funcionamento."}
           </p>
         </div>
-        {type === "special_hours" && <TimeWindowFields window={fields} onChange={setFields} />}
+        {type === "special_hours" && <DailyWindowFields fields={fields} onChange={setFields} />}
         <p className="rounded-lg bg-[var(--color-bg-subtle)] px-3 py-2 text-sm">{preview}</p>
         <label className="block space-y-1.5 text-sm font-medium">
           <span>Observação (opcional)</span>
@@ -407,7 +424,7 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" className={primaryActionStyle} disabled={busy || conflict || Boolean(conflicting)}>Salvar evento</Button>
+          <Button type="submit" className={primaryActionStyle} disabled={busy || conflict || Boolean(conflicting) || Boolean(latest)}>Salvar evento</Button>
           <Button variant="secondary" className={actionStyle} onClick={onClose} disabled={busy}>Cancelar</Button>
           {record && <Button variant="ghost" className={actionStyle + " text-[var(--color-danger)]"} onClick={() => setConfirmDelete(true)} disabled={busy || conflict}>Excluir evento</Button>}
         </div>

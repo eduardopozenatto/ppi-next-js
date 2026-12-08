@@ -109,6 +109,12 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
 
   function openDate(date: string, trigger: HTMLElement, opening?: number) {
     if (!validCalendarDate(date)) return;
+    const existing = events.get(date)?.find(event => event.type !== "notice");
+    if (existing) openEvent(existing, trigger);
+    else openNewEvent(date, trigger, opening);
+  }
+
+  function openNewEvent(date: string, trigger: HTMLElement, opening?: number) {
     openEditor({ kind: "event", date, opening }, trigger);
     navigate(date);
   }
@@ -145,7 +151,7 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
           </div>
           <Button variant="secondary" className={button} disabled={!data} onClick={e => openEditor({ kind: "weekly" }, e.currentTarget)}>Horário padrão</Button>
           <Button variant="secondary" className={button} disabled={!data} onClick={e => openEditor({ kind: "bulk", date: selected }, e.currentTarget)}>Aplicar em vários dias</Button>
-          <Button className={button + " [.dark_&]:text-slate-950"} disabled={!data} onClick={e => openDate(selected, e.currentTarget)}>Novo evento</Button>
+          <Button className={button + " [.dark_&]:text-slate-950"} disabled={!data} onClick={e => openNewEvent(selected, e.currentTarget)}>Novo evento</Button>
         </div>
       </div>
 
@@ -173,7 +179,7 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
       )}
       {activeDay && view !== "year" && (
         <div ref={summary} tabIndex={-1} className="focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
-          <CalendarDaySummary day={activeDay} events={events.get(selected) ?? []} onDate={openDate} onEvent={openEvent} />
+          <CalendarDaySummary day={activeDay} events={events.get(selected) ?? []} onDate={openNewEvent} onEvent={openEvent} />
         </div>
       )}
 

@@ -261,6 +261,68 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   await ensureLoanRequestsOpen(prisma, new Date('2027-01-17T02:59:00Z'));
   await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-01-17T03:00:00Z')), /dia da semana/);
 
+  const monday = '2027-01-18';
+  const firstTurn = { opening: 540, closing: 630 };
+  const secondTurn = { opening: 870, closing: 960 };
+  const specialDay = {
+    date: monday, type: 'special_hours', title: 'Horário privado', observation: 'Registro interno',
+    publicTitle: 'Plantão da biblioteca', windows: [secondTurn, firstTurn],
+  };
+  const notice = { date: monday, type: 'notice', title: 'Aviso interno', publicTitle: 'Aviso aos alunos' };
+  assert.equal((await request(student, events, 'POST', specialDay)).status, 403);
+  assert.equal((await request(operator, events, 'POST', { ...notice, windows: [firstTurn] })).status, 400);
+  for (const invalid of [[], [firstTurn, { opening: 620, closing: 660 }]]) {
+    assert.equal((await request(operator, events, 'POST', { ...specialDay, windows: invalid })).status, 400);
+  }
+  assert.equal((await request(operator, events, 'POST', { ...specialDay, opening: 540, closing: 960 })).status, 400);
+  assert.equal((await request(operator, events, 'POST', notice)).status, 201);
+  const specialResponse = await request(operator, events, 'POST', specialDay);
+  assert.equal(specialResponse.status, 201);
+  const { data: specialMonday } = await specialResponse.json();
+  const mondayUrl = events + '/' + specialMonday.id;
+  assert.deepEqual(specialMonday.windows, [firstTurn, secondTurn]);
+  assert.equal((await request(operator, events, 'POST', { ...holiday, date: monday })).status, 409);
+
+  const scheduleQuery = '?from=2027-01-18&to=2027-01-19';
+  const { data: staffWeek } = await (await request(operator, events + scheduleQuery)).json();
+  assert.deepEqual(staffWeek.days[0].standardWindows, [morning, afternoon]);
+  assert.deepEqual(staffWeek.days[0].effectiveWindows, [firstTurn, secondTurn]);
+  const { data: studentWeek } = await (await request(student, '/loans/calendar' + scheduleQuery)).json();
+  assert.deepEqual(studentWeek.days.map(day => day.effectiveWindows), [[firstTurn, secondTurn], [morning, afternoon]]);
+  assert.deepEqual(studentWeek.events.map(event => event.title).sort(), ['Aviso aos alunos', 'Plantão da biblioteca']);
+  assert.doesNotMatch(JSON.stringify(studentWeek), /Horário privado|Registro interno|Aviso interno/);
+
+  const specialLoan = { ...loanBody, dueDate: '2027-01-29T12:00:00.000Z' };
+  t.mock.timers.setTime(Date.parse('2027-01-18T14:15:00Z'));
+  const pause = await request(student, '/loans', 'POST', specialLoan);
+  assert.equal(pause.status, 409);
+  assert.match((await pause.json()).message, /09:00 às 10:30 e das 14:30 às 16:00/);
+  t.mock.timers.setTime(Date.parse('2027-01-19T14:15:00Z'));
+  assert.equal((await request(student, '/loans', 'POST', specialLoan)).status, 201);
+  await ensureLoanRequestsOpen(prisma, new Date('2027-01-18T12:00:00Z'));
+  await ensureLoanRequestsOpen(prisma, new Date('2027-01-18T17:30:00Z'));
+
+  assert.equal((await request(operator, mondayUrl, 'PUT', {
+    date: monday, type: specialDay.type, title: specialDay.title, revision: 1, opening: 540, closing: 960,
+  })).status, 409);
+
+  const revised = { ...specialDay, revision: 1, windows: [firstTurn, { opening: 900, closing: 990 }] };
+  const revisions = await Promise.all([
+    request(operator, mondayUrl, 'PUT', revised),
+    request(operator, mondayUrl, 'PUT', revised),
+  ]);
+  assert.deepEqual(revisions.map(response => response.status).sort(), [200, 409]);
+  await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-01-18T17:30:00Z')), /15:00 às 16:30/);
+
+  const holidayMonday = await request(operator, mondayUrl, 'PUT', { ...holiday, date: monday, revision: 2, windows: null });
+  assert.equal(holidayMonday.status, 200);
+  await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-01-18T12:00:00Z')), /suspendeu/);
+  assert.equal((await request(operator, mondayUrl, 'DELETE', { revision: 3 })).status, 204);
+  await ensureLoanRequestsOpen(prisma, new Date('2027-01-18T14:15:00Z'));
+  const { data: restored } = await (await request(student, '/loans/calendar' + scheduleQuery)).json();
+  assert.deepEqual(restored.days[0].effectiveWindows, [morning, afternoon]);
+  assert.deepEqual(restored.events.map(event => event.title), ['Aviso aos alunos']);
+
   const allClosed = Array.from({ length: 7 }, () => []);
   assert.equal((await request(operator, path, 'PUT', { revision: 2, weeklyWindows: allClosed })).status, 200);
   await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-01-04T16:30:00Z')), /dia da semana/);
