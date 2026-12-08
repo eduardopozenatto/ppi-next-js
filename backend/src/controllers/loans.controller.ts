@@ -255,6 +255,9 @@ export async function createLoan(
     // Cria a transação pois os dados devem ser decrementados da availableQuantity de cada Item
     const result = await prisma.$transaction(async (tx) => {
       await ensureLoanRequestsOpen(tx);
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${borrowerId} FOR KEY SHARE`;
+      const borrower = await tx.user.findUnique({ where: { id: borrowerId, deletedAt: null }, select: { id: true } });
+      if (!borrower) throw new AppError('A conta do solicitante foi excluída.', 409);
 
       // Confirma e captura todos os items solicitados
       const itensComDetalhes = [];

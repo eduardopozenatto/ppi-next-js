@@ -175,8 +175,8 @@ function AdminUsersContent() {
     setSaving(true);
     setDialogError("");
     try {
-      await api.del(`/users/${deleteModal.id}`);
-      addToast({ title: "Excluído", message: "Usuário excluído permanentemente", variant: "success" });
+      const response = await api.del<ApiResponse<null>>(`/users/${deleteModal.id}`);
+      addToast({ title: "Excluído", message: response.message, variant: "success" });
       refresh();
       closeDelete();
     } catch (error) {
@@ -383,9 +383,9 @@ function AdminUsersContent() {
             <p className="font-semibold">{deleteModal.name}</p>
             <p className="text-[var(--color-text-subtle)]">{deleteModal.email}</p>
           </div>
-          <p className="text-sm text-[var(--color-text-subtle)]">Somente contas sem histórico de empréstimos podem ser excluídas. Para retirar o acesso e preservar o histórico, desative a conta em Editar usuário.</p>
+          <p className="text-sm text-[var(--color-text-subtle)]">Para excluir uma conta com histórico, desative-a e finalize todos os empréstimos em aberto. O sistema remove os dados da conta e preserva os empréstimos encerrados.</p>
           <p className="mt-2 text-sm font-semibold text-[var(--color-danger)]">
-            Esta ação NÃO pode ser desfeita.
+            A exclusão é permanente.
           </p>
           {dialogError && <p role="alert" className="mt-3 text-sm text-[var(--color-danger)]">{dialogError}</p>}
           <div className="mt-5 flex flex-wrap justify-end gap-2">

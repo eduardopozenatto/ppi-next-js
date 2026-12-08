@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { Request, Response } from 'express';
 import { prisma } from '../config/database';
+import { AppError } from '../middlewares/errorHandler';
 import { Prisma } from '../generated/prisma/client';
 import { notifySessionChanged } from '../services/loan-notifications';
 import { sendPaginated } from '../utils/response';
@@ -15,7 +17,7 @@ export const getUsers = async (req: Request, res: Response) => {
     const name = getParam(req.query.name);
     const email = getParam(req.query.email);
 
-    const where: any = {};
+    const where: Prisma.UserWhereInput = { deletedAt: null };
     if (name) where.name = { contains: name, mode: 'insensitive' };
     if (email) where.email = { contains: email, mode: 'insensitive' };
 
@@ -48,7 +50,7 @@ export const searchUsers = async (req: Request, res: Response) => {
 
   const { search, tagId, origin, page } = parsed.data;
   const limit = 10;
-  const filters: Prisma.Sql[] = [];
+  const filters: Prisma.Sql[] = [Prisma.sql`u."deletedAt" IS NULL`];
   if (search) {
     const pattern = '%' + search.replace(/[\\%_]/g, '\\$&') + '%';
     filters.push(Prisma.sql`(u."name" ILIKE ${pattern} OR u."email" ILIKE ${pattern} OR u."matricula" ILIKE ${pattern})`);
@@ -66,7 +68,7 @@ export const searchUsers = async (req: Request, res: Response) => {
     filters.push(origin === 'custom' ? hasCurrentOverrides : Prisma.sql`NOT ${hasCurrentOverrides}`);
   }
 
-  const where = filters.length ? Prisma.sql`WHERE ${Prisma.join(filters, ' AND ')}` : Prisma.empty;
+  const where = Prisma.sql`WHERE ${Prisma.join(filters, ' AND ')}`;
   try {
     const { users, total } = await prisma.$transaction(async tx => {
       const [match] = await tx.$queryRaw<{ ids: string[]; total: number }[]>(Prisma.sql`
@@ -99,7 +101,7 @@ export const getUserById = async (req: Request, res: Response) => {
     if (!id) return res.status(400).json({ success: false, message: 'ID não fornecido' });
 
     const user = await prisma.user.findUnique({
-      where: { id },
+      where: { id, deletedAt: null },
       include: {
         tag: true,
         permissionOverrides: true,
@@ -168,17 +170,17 @@ export const updateUser = async (req: Request, res: Response) => {
     const user = await prisma.$transaction(async tx => {
       if (email) {
         await tx.user.updateMany({
-          where: { id, email: { not: email } },
+          where: { id, deletedAt: null, email: { not: email } },
           data: { email, emailVerifiedAt: null },
         });
       }
       if (phone !== undefined) {
         await tx.user.updateMany({
-          where: { id, OR: [{ phone: null }, { phone: { not: phone } }] },
+          where: { id, deletedAt: null, OR: [{ phone: null }, { phone: { not: phone } }] },
           data: { phone, phoneVerifiedAt: null },
         });
       }
-      return tx.user.update({ where: { id }, data: changes, include: { tag: true } });
+      return tx.user.update({ where: { id, deletedAt: null }, data: changes, include: { tag: true } });
     });
 
     const { password, ...sanitizedUser } = user;
@@ -278,17 +280,58 @@ export const deleteUser = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Você não pode excluir sua própria conta' });
     }
 
-    // A FK de empréstimos impede a exclusão mesmo se um vínculo for criado simultaneamente.
-    await prisma.user.delete({ where: { id } });
+    const retainedHistory = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${id} FOR UPDATE`;
+      const account = await tx.user.findUnique({ where: { id, deletedAt: null }, select: { isActive: true } });
+      if (!account) throw new AppError('Usuário não encontrado.', 404);
+
+      const loan = await tx.loan.findFirst({ where: { borrowerId: id }, select: { id: true } });
+      if (!loan) {
+        await tx.user.delete({ where: { id } });
+        return false;
+      }
+
+      const outstanding = await tx.loan.findFirst({
+        where: { borrowerId: id, status: { notIn: ['returned', 'cancelled'] } }, select: { id: true },
+      });
+      if (outstanding) {
+        throw new AppError('Finalize os empréstimos em aberto antes de excluir esta conta.', 409);
+      }
+      if (account.isActive) {
+        throw new AppError('Desative a conta antes de excluir. Os empréstimos encerrados serão preservados sem identificação.', 409);
+      }
+
+      await tx.user.update({
+        where: { id },
+        data: {
+          deletedAt: new Date(), isActive: false, name: 'Conta excluída',
+          email: `${randomUUID()}@conta-excluida.invalid`, password: '', matricula: null,
+          phone: null, avatarUrl: null, tagId: null, role: 'user',
+          emailVerifiedAt: null, phoneVerifiedAt: null, mustChangePassword: false, mustCompleteProfile: false,
+        },
+      });
+      await tx.sigaaIdentity.deleteMany({ where: { userId: id } });
+      await tx.notification.deleteMany({ where: { userId: id } });
+      await tx.userPermissionOverride.deleteMany({ where: { userId: id } });
+      await tx.emailVerification.deleteMany({ where: { userId: id } });
+      await tx.phoneVerification.deleteMany({ where: { userId: id } });
+      await tx.passwordRecovery.deleteMany({ where: { userId: id } });
+      await tx.passwordResetCode.deleteMany({ where: { userId: id } });
+      return true;
+    });
 
     notifySessionChanged(id);
-    return res.json({ success: true, message: 'Usuário excluído permanentemente' });
+    const message = retainedHistory ? 'Conta excluída. Os empréstimos encerrados foram preservados sem identificação.' : 'Usuário excluído permanentemente.';
+    return res.json({ success: true, message });
   } catch (error: any) {
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({ success: false, message: error.message });
+    }
     if (error.code === 'P2025') {
       return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
     }
     if (error.code === 'P2003') {
-      return res.status(409).json({ success: false, message: 'Esta conta tem registros vinculados e não pode ser excluída. Desative a conta em Editar usuário para preservar o histórico.' });
+      return res.status(409).json({ success: false, message: 'Um registro vinculado impediu a exclusão. Atualize a lista e verifique os empréstimos da conta.' });
     }
     console.error('[deleteUser]', error);
     return res.status(500).json({ success: false, message: 'Erro interno ao excluir usuário', errors: [String(error)] });
@@ -304,26 +347,20 @@ export const updateUserPermissionOverride = async (req: Request, res: Response) 
 
     const validatedData = updatePermissionOverrideSchema.parse(req.body);
 
-    const override = await prisma.userPermissionOverride.upsert({
-      where: {
-        userId_tagId: {
-          userId,
-          tagId,
-        },
-      },
-      update: {
-        customOverrides: validatedData.customOverrides as any,
-      },
-      create: {
-        userId,
-        tagId,
-        customOverrides: validatedData.customOverrides as any,
-      },
+    const override = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+      await tx.user.findUniqueOrThrow({ where: { id: userId, deletedAt: null }, select: { id: true } });
+      return tx.userPermissionOverride.upsert({
+        where: { userId_tagId: { userId, tagId } },
+        update: { customOverrides: validatedData.customOverrides },
+        create: { userId, tagId, customOverrides: validatedData.customOverrides },
+      });
     });
 
     notifySessionChanged(userId);
     return res.json({ success: true, message: 'Override de permissões atualizado', data: override });
   } catch (error: any) {
+    if (error.code === 'P2025') return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
     if (error.name === 'ZodError') {
       return res.status(400).json({ success: false, message: 'Dados inválidos', errors: error.errors });
     }
