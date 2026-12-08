@@ -4,7 +4,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/Button/Button";
 import { CatalogCategories, useCatalogCategories } from "@/components/inventory/CategoryList";
-import { CatalogSearchBar } from "@/components/inventory/CatalogSearchBar";
+import { CatalogSearchBar, type CatalogFilters } from "@/components/inventory/CatalogSearchBar";
 import { InventoryCatalogGrid } from "@/components/inventory/InventoryCatalogGrid";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { PageHeader } from "@/components/shared/PageHeader";
@@ -12,13 +12,14 @@ import { api } from "@/lib/api/client";
 import type { PaginatedResponse } from "@/types/api";
 import type { LabInventoryListItem } from "@/types/lab-inventory";
 
-const emptyFilters = { search: "", category: "", availableOnly: false };
+const emptyFilters: CatalogFilters = { search: "", category: "", availableOnly: false, sort: "name-asc" };
 
 function catalogQuery(filters: typeof emptyFilters, page: number) {
   const params = new URLSearchParams();
   if (filters.search) params.set("q", filters.search);
   if (filters.category) params.set("categoria", filters.category);
   if (filters.availableOnly) params.set("disponiveis", "1");
+  if (filters.sort === "name-desc") params.set("ordem", filters.sort);
   if (page > 1) params.set("pagina", String(page));
   return params.toString();
 }
@@ -40,15 +41,16 @@ export default function CatalogPage() {
 
 function CatalogResults() {
   const params = useSearchParams();
-  const filters = {
+  const filters: CatalogFilters = {
     search: (params.get("q") ?? "").trim().slice(0, 200),
     category: (params.get("categoria") ?? "").slice(0, 128),
     availableOnly: params.get("disponiveis") === "1",
+    sort: params.get("ordem") === "name-desc" ? "name-desc" : "name-asc",
   };
   const requestedPage = Number(params.get("pagina") ?? "1");
   const page = Number.isInteger(requestedPage) && requestedPage >= 1 && requestedPage <= 100_000 ? requestedPage : 1;
   const query = catalogQuery(filters, page);
-  const requestParams = new URLSearchParams({ page: String(page), limit: "12" });
+  const requestParams = new URLSearchParams({ page: String(page), limit: "12", sort: filters.sort });
   if (filters.search) {
     requestParams.set("search", filters.search);
     requestParams.set("searchDescription", "true");
@@ -93,7 +95,7 @@ function CatalogResults() {
       searchInput.current.value = "";
       searchInput.current.focus();
     }
-    navigate(emptyFilters, 1);
+    navigate({ ...emptyFilters, sort: filters.sort }, 1);
   }
   const activeFilters = [
     filters.search ? { key: "search", label: filters.search, clear: { ...filters, search: "" } } : null,

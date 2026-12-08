@@ -31,6 +31,7 @@ export const inventoryQuerySchema = z.object({
   category: z.string().optional(),
   categoryId: z.string().min(1).max(128).optional(),
   availableOnly: z.enum(['true', 'false']).optional(),
+  sort: z.enum(['name-asc', 'name-desc']).optional(),
   page: z.coerce.number().int().min(1).max(100_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(10),
   includeInactive: z.string().optional(),

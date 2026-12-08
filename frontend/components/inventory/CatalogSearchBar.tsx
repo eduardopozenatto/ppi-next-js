@@ -4,10 +4,11 @@ import { useRef, type FormEvent, type RefObject } from "react";
 import { Button } from "@/components/Button/Button";
 import { Input } from "@/components/Input/Input";
 
-interface CatalogFilters {
+export interface CatalogFilters {
   search: string;
   category: string;
   availableOnly: boolean;
+  sort: "name-asc" | "name-desc";
 }
 
 export function CatalogSearchBar({ filters, input, onSearch, showImages, onToggleImages, categories }: {
@@ -54,6 +55,12 @@ export function CatalogSearchBar({ filters, input, onSearch, showImages, onToggl
           className="size-4 accent-[var(--color-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]" />
         Só disponíveis
       </label>
+      <select aria-label="Ordenar equipamentos" value={filters.sort}
+        onChange={event => onSearch({ ...filters, sort: event.target.value === "name-desc" ? "name-desc" : "name-asc" })}
+        className="min-h-11 min-w-0 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+        <option value="name-asc">Nome A–Z</option>
+        <option value="name-desc">Nome Z–A</option>
+      </select>
       <details ref={disclosure} className="relative"
         onKeyDown={event => {
           if (event.key === "Escape") { event.stopPropagation(); closeFilters(); }
