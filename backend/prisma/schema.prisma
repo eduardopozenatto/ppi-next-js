@@ -75,7 +75,13 @@ model User {
   @@map("users")
 }
 
+enum InstitutionalProvider {
+  sigaa
+  ldap
+}
+
 model SigaaIdentity {
+  provider InstitutionalProvider?
   cpf    String @id @db.VarChar(11)
   userId String @unique
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)

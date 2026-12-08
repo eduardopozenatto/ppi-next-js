@@ -25,6 +25,8 @@ router.get('/', async (_req, res) => {
     await prisma.user.findFirst({
       select: { mustChangePassword: true, mustCompleteProfile: true, phoneVerifiedAt: true, deletedAt: true },
     });
+    component = 'institutional-identity';
+    await prisma.sigaaIdentity.findFirst({ select: { provider: true } });
     component = 'loans';
     await prisma.loan.findFirst({
       where: { status: 'in_review' },
