@@ -1,0 +1,456 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Button } from "@/components/Button/Button";
+import { Input } from "@/components/Input/Input";
+import { api, ApiRequestError } from "@/lib/api/client";
+import type { ApiResponse } from "@/types/api";
+import {
+  dayNames, eventTypes, formatCalendarDate, hourLabel, minutesFromTime, shiftDay, validCalendarDate, weekday, windowLabel,
+  type CalendarEvent, type CalendarEventType, type CalendarPeriod, type CalendarWindow, type WeeklyRule,
+} from "@/lib/calendar/dates";
+
+export const calendarPath = "/loans/request-calendar";
+
+export function fetchCalendarPeriod(from: string, to: string) {
+  return api.get<ApiResponse<CalendarPeriod>>(`${calendarPath}/events?from=${from}&to=${to}`, { cache: "no-store" })
+    .then(({ data }) => data);
+}
+
+export function calendarAccessDenied(error: unknown) {
+  return error instanceof ApiRequestError && (error.statusCode === 401 || error.statusCode === 403);
+}
+
+const actionStyle = "min-h-11 w-auto min-w-0 rounded-lg sm:min-w-0 px-3 py-2 text-sm";
+const primaryActionStyle = actionStyle + " [.dark_&]:text-slate-950";
+const fieldClass = "min-h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 py-2 text-base focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]";
+
+type EditorActions = { onClose: () => void; onDenied: () => void; onRefresh: () => void };
+
+export function CalendarDialog({ title, children, onClose }: {
+  title: string;
+  children: ReactNode;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>("[data-calendar-focus]")?.focus();
+    return () => { dialog.close(); };
+  }, []);
+
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby="calendar-editor-title"
+      onCancel={event => {
+        event.preventDefault();
+        if (!ref.current?.querySelector('[aria-busy="true"]')) onClose();
+      }}
+      className="fixed inset-0 m-0 h-dvh max-h-dvh w-full max-w-none overflow-y-auto bg-[var(--color-bg)] p-0 text-[var(--color-text)] shadow-xl backdrop:bg-black/45 sm:inset-y-0 sm:right-0 sm:left-auto sm:w-[min(100%,30rem)] sm:border-l sm:border-[var(--color-border)]"
+    >
+      <div className="space-y-5 p-4 sm:p-6">
+        <h2 id="calendar-editor-title" tabIndex={-1} className="text-lg font-semibold">{title}</h2>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+function TimeWindowFields({ window, onChange }: {
+  window: { start: string; end: string };
+  onChange: (value: { start: string; end: string }) => void;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <Input type="time" label="Início" value={window.start} required
+        onChange={event => onChange({ ...window, start: event.target.value })} />
+      <Input type="time" label="Término" value={window.end} aria-description="Em branco, termina à meia-noite"
+        onChange={event => onChange({ ...window, end: event.target.value })} />
+      <p className="col-span-2 text-xs text-[var(--color-text-subtle)]">Término em branco significa meia-noite.</p>
+    </div>
+  );
+}
+
+function timeFields(window?: CalendarWindow | null) {
+  return { start: hourLabel(window?.opening ?? 480), end: window?.closing === 1440 ? "" : hourLabel(window?.closing ?? 1020) };
+}
+
+function toWindow(fields: { start: string; end: string }) {
+  const opening = minutesFromTime(fields.start);
+  const closing = fields.end ? minutesFromTime(fields.end) : 1440;
+  return Number.isFinite(opening) && Number.isFinite(closing) && opening < closing ? { opening, closing } : null;
+}
+
+export function CalendarWeeklyEditor({ initial, onClose, onDenied, onRefresh, onSaved }: EditorActions & {
+  initial: WeeklyRule;
+  onSaved: (message: string) => void;
+}) {
+  const [revision, setRevision] = useState(initial.revision);
+  const [days, setDays] = useState(initial.weekdays);
+  const [fields, setFields] = useState(timeFields(initial));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const [latest, setLatest] = useState<WeeklyRule | null>(null);
+
+  async function reload() {
+    setBusy(true);
+    try {
+      const { data } = await api.get<ApiResponse<WeeklyRule>>(calendarPath, { cache: "no-store" });
+      setLatest(data);
+      setError("");
+      setConflict(false);
+      onRefresh();
+    } catch (failure) {
+      if (calendarAccessDenied(failure)) onDenied();
+      setError("Não foi possível carregar o horário atualizado.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const window = toWindow(fields);
+    if (busy || conflict || latest) return;
+    if (!days.length || !window) {
+      setError("Selecione ao menos um dia e informe um término posterior ao início.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await api.put(calendarPath, { revision, weekdays: days, ...window });
+      onSaved("Horário padrão salvo.");
+    } catch (failure) {
+      if (calendarAccessDenied(failure)) onDenied();
+      setConflict(failure instanceof ApiRequestError && failure.statusCode === 409);
+      setError(failure instanceof Error ? failure.message : "Não foi possível salvar o horário.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} aria-busy={busy} className="space-y-4">
+      <fieldset disabled={busy} className="space-y-2">
+        <legend className="mb-1 text-sm font-medium">Dias com envio de pedidos</legend>
+        <div className="grid grid-cols-2 gap-1">
+          {dayNames.map((name, i) => (
+            <label key={name} className="flex min-h-11 items-center gap-2 rounded-lg border border-[var(--color-border)] px-2 text-sm has-checked:bg-[var(--color-bg-subtle)]">
+              <input type="checkbox" checked={days.includes(i + 1)} className="accent-[var(--color-primary)]"
+                data-calendar-focus={i === 0 ? "" : undefined}
+                onChange={event => setDays(event.target.checked ? [...days, i + 1] : days.filter(day => day !== i + 1))} />
+              {name}
+            </label>
+          ))}
+        </div>
+        <Button variant="ghost" className={actionStyle} onClick={() => setDays([1, 2, 3, 4, 5])}>Selecionar segunda a sexta</Button>
+        <TimeWindowFields window={fields} onChange={setFields} />
+      </fieldset>
+      {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
+      {conflict && <Button variant="secondary" className={actionStyle} onClick={reload} disabled={busy}>Carregar horário atualizado</Button>}
+      {latest && (
+        <div className="space-y-2 rounded-lg border border-[var(--color-border)] p-3 text-sm">
+          <p>Horário salvo por outra sessão: {latest.weekdays.map(day => dayNames[day - 1]).join(", ")} · {windowLabel(latest)}</p>
+          <Button variant="secondary" className={actionStyle} onClick={() => { setRevision(latest.revision); setLatest(null); }}>Manter minha edição</Button>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" className={primaryActionStyle} disabled={busy || conflict || Boolean(latest)}>Salvar horário</Button>
+        <Button variant="secondary" className={actionStyle} onClick={onClose} disabled={busy}>Cancelar</Button>
+      </div>
+    </form>
+  );
+}
+
+export function CalendarEventEditor({ date, initial, opening, weekly, periodEvents, onClose, onDenied, onRefresh, onSaved }: EditorActions & {
+  date: string;
+  initial?: CalendarEvent;
+  opening?: number;
+  weekly: WeeklyRule;
+  periodEvents: CalendarEvent[];
+  onSaved: (date: string, message: string) => void;
+}) {
+  const [record, setRecord] = useState(initial);
+  const [selectedDate, setSelectedDate] = useState(date);
+  const [type, setType] = useState<CalendarEventType>(initial?.type ?? (opening === undefined ? "closure" : "special_hours"));
+  const [title, setTitle] = useState(initial?.title ?? "");
+  const [observation, setObservation] = useState(initial?.observation ?? "");
+  const [publicTitle, setPublicTitle] = useState(initial?.publicTitle ?? "");
+  const [fields, setFields] = useState(timeFields(
+    initial?.opening != null && initial.closing != null ? { opening: initial.opening, closing: initial.closing }
+      : opening === undefined ? weekly : { opening, closing: Math.min(opening + 60, 1440) },
+  ));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const [latest, setLatest] = useState<CalendarEvent | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const conflicting = type === "notice" ? undefined : periodEvents.find(event => event.date === selectedDate && event.type !== "notice" && event.id !== record?.id);
+  const standard = validCalendarDate(selectedDate) && weekly.weekdays.includes(weekday(selectedDate)) ? weekly : null;
+  const window = toWindow(fields);
+  const preview = type === "notice" ? "O horário de solicitações será mantido."
+    : type === "special_hours" ? window ? `Envio de pedidos · ${windowLabel(window)}` : "Informe um intervalo válido."
+      : "Envio de pedidos bloqueado o dia inteiro.";
+
+  function editExisting(event: CalendarEvent) {
+    setRecord(event);
+    setSelectedDate(event.date);
+    setType(event.type);
+    setTitle(event.title);
+    setObservation(event.observation ?? "");
+    setPublicTitle(event.publicTitle ?? "");
+    setFields(timeFields(event.opening !== null && event.closing !== null ? { opening: event.opening, closing: event.closing } : weekly));
+    setError("");
+    setConflict(false);
+    setLatest(null);
+  }
+
+  function handleFailure(failure: unknown) {
+    if (calendarAccessDenied(failure)) onDenied();
+    setConfirmDelete(false);
+    setConflict(failure instanceof ApiRequestError && failure.statusCode === 409);
+    setError(failure instanceof Error ? failure.message : "Não foi possível salvar o evento.");
+  }
+
+  async function reload() {
+    setBusy(true);
+    try {
+      const targetDate = record?.date ?? selectedDate;
+      const snapshots = await Promise.all(
+        [...new Set([targetDate, selectedDate])].map(day => fetchCalendarPeriod(day, day)),
+      );
+      const entries = snapshots.flatMap(snapshot => snapshot.events);
+      const updated = record ? entries.find(event => event.id === record.id)
+        : entries.find(event => event.date === selectedDate && event.type !== "notice");
+      setLatest(updated ?? null);
+      setError(updated ? "" : "O evento foi removido ou movido. Feche o formulário para consultar o calendário atualizado.");
+      onRefresh();
+    } catch (failure) {
+      if (calendarAccessDenied(failure)) onDenied();
+      setError("Não foi possível carregar o evento atualizado.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || conflict || conflicting || confirmDelete) return;
+    if (!validCalendarDate(selectedDate) || !title.trim() || (type === "special_hours" && !window)) {
+      setError("Confira a data, o título e o horário informado.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    const data = { date: selectedDate, title, type, observation, publicTitle, ...(type === "special_hours" ? window : {}) };
+
+    try {
+      if (record) await api.put(`${calendarPath}/events/${record.id}`, { ...data, revision: record.revision });
+      else await api.post(`${calendarPath}/events`, data);
+      onSaved(selectedDate, record ? "Evento atualizado." : "Evento cadastrado.");
+    } catch (failure) {
+      handleFailure(failure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!record || busy || conflict) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.del(`${calendarPath}/events/${record.id}`, { revision: record.revision });
+      onSaved(record.date, "Evento excluído.");
+    } catch (failure) {
+      handleFailure(failure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} aria-busy={busy} className="space-y-4">
+      <fieldset disabled={busy} className="space-y-4">
+        <Input type="date" label="Data" value={selectedDate} required min="0001-01-01" max="9998-12-31"
+          onChange={event => { setSelectedDate(event.target.value); setConfirmDelete(false); }} />
+        {validCalendarDate(selectedDate) && (
+          <p className="text-sm text-[var(--color-text-subtle)]">Horário padrão em {formatCalendarDate(selectedDate)}: {windowLabel(standard)}</p>
+        )}
+        <label className="block space-y-1.5 text-sm font-medium">
+          <span>Tipo de evento</span>
+          <select className={fieldClass} value={type} onChange={event => setType(event.target.value as CalendarEventType)}>
+            {Object.entries(eventTypes).map(([value, meta]) => <option key={value} value={value}>{meta.name}</option>)}
+          </select>
+        </label>
+        <Input label="Título" value={title} onChange={event => setTitle(event.target.value)} maxLength={100} required data-calendar-focus="" />
+        <div className="space-y-1">
+          <Input label="Título para alunos (opcional)" value={publicTitle} maxLength={100}
+            onChange={event => setPublicTitle(event.target.value)} aria-describedby="calendar-public-title-help" />
+          <p id="calendar-public-title-help" className="text-xs text-[var(--color-text-subtle)]">
+            {type === "notice"
+              ? "Preencha para publicar este aviso no calendário dos alunos."
+              : "Se vazio, os alunos veem apenas o tipo do evento e o horário de funcionamento."}
+          </p>
+        </div>
+        {type === "special_hours" && <TimeWindowFields window={fields} onChange={setFields} />}
+        <p className="rounded-lg bg-[var(--color-bg-subtle)] px-3 py-2 text-sm">{preview}</p>
+        <label className="block space-y-1.5 text-sm font-medium">
+          <span>Observação (opcional)</span>
+          <textarea rows={3} className={fieldClass} value={observation} maxLength={1000} onChange={event => setObservation(event.target.value)} />
+        </label>
+      </fieldset>
+      {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
+      {conflict && <Button variant="secondary" className={actionStyle} disabled={busy} onClick={reload}>Carregar versão atual</Button>}
+      {!conflict && conflicting && (
+        <div className="space-y-2 rounded-lg border border-[var(--color-border)] p-3 text-sm">
+          <p>Já existe uma exceção nessa data: {conflicting.title}.</p>
+          {!record && <Button variant="secondary" className={actionStyle} disabled={busy} onClick={() => editExisting(conflicting)}>Editar exceção existente</Button>}
+        </div>
+      )}
+      {latest && (
+        <div className="space-y-2 rounded-lg border border-[var(--color-border)] p-3 text-sm">
+          <p>Registro atual: {eventTypes[latest.type].name} · {latest.title} · {formatCalendarDate(latest.date)}.</p>
+          <Button variant="secondary" className={actionStyle} disabled={busy} onClick={() => editExisting(latest)}>Abrir registro atual</Button>
+          {record && (
+            <Button variant="ghost" className={actionStyle} disabled={busy}
+              onClick={() => { setRecord(latest); setLatest(null); setConflict(false); setError(""); }}>Manter minha edição</Button>
+          )}
+        </div>
+      )}
+      {confirmDelete ? (
+        <div className="space-y-2 border-t border-[var(--color-border)] pt-3">
+          <p className="text-sm">{record?.type === "notice" ? "Excluir este aviso?" : "Excluir esta exceção? O horário padrão voltará a valer nessa data."}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" className={actionStyle + " text-[var(--color-danger)]"} onClick={remove} disabled={busy}>Confirmar exclusão</Button>
+            <Button variant="ghost" className={actionStyle} onClick={() => setConfirmDelete(false)} disabled={busy}>Voltar</Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" className={primaryActionStyle} disabled={busy || conflict || Boolean(conflicting)}>Salvar evento</Button>
+          <Button variant="secondary" className={actionStyle} onClick={onClose} disabled={busy}>Cancelar</Button>
+          {record && <Button variant="ghost" className={actionStyle + " text-[var(--color-danger)]"} onClick={() => setConfirmDelete(true)} disabled={busy || conflict}>Excluir evento</Button>}
+        </div>
+      )}
+    </form>
+  );
+}
+
+export function CalendarBulkEditor({ date, weekly, onClose, onDenied, onSaved }: Pick<EditorActions, "onClose" | "onDenied"> & {
+  date: string;
+  weekly: WeeklyRule;
+  onSaved: (count: number, first: string) => void;
+}) {
+  const [from, setFrom] = useState(date);
+  const [to, setTo] = useState(date);
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [weekdays, setWeekdays] = useState([1, 2, 3, 4, 5, 6, 7]);
+  const [kind, setKind] = useState<"closure" | "special_hours">("closure");
+  const [title, setTitle] = useState("");
+  const [publicTitle, setPublicTitle] = useState("");
+  const [fields, setFields] = useState(timeFields(weekly));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const validRange = validCalendarDate(from) && validCalendarDate(to) && from <= to && to <= shiftDay(from, 365);
+  const eligible: string[] = [];
+  if (validRange) {
+    for (let day = from; day <= to; day = shiftDay(day, 1)) {
+      if (weekdays.includes(weekday(day))) eligible.push(day);
+    }
+  }
+  const selected = eligible.filter(day => !excluded.includes(day));
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const window = kind === "special_hours" ? toWindow(fields) : null;
+    if (!selected.length || !title.trim() || (kind === "special_hours" && !window)) {
+      setError("Selecione pelo menos um dia e preencha os dados da exceção.");
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    try {
+      const { data } = await api.post<ApiResponse<{ count: number }>>(`${calendarPath}/events/bulk`, {
+        dates: selected, type: kind, title: title.trim(), publicTitle: publicTitle.trim(), ...window,
+      });
+      onSaved(data.count, selected[0]);
+    } catch (failure) {
+      if (calendarAccessDenied(failure)) onDenied();
+      setError(failure instanceof Error ? failure.message : "Não foi possível aplicar as exceções.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} aria-busy={busy} className="space-y-4">
+      <fieldset disabled={busy} className="space-y-4">
+        <div className="grid grid-cols-2 gap-3">
+          <Input type="date" label="Data inicial" value={from} required data-calendar-focus="" onChange={event => {
+            setFrom(event.target.value);
+            setExcluded([]);
+          }} />
+          <Input type="date" label="Data final" value={to} required onChange={event => {
+            setTo(event.target.value);
+            setExcluded([]);
+          }} />
+        </div>
+        {!validRange && <p className="text-sm text-[var(--color-danger)]">Informe um período válido de até 366 dias.</p>}
+        <fieldset>
+          <legend className="mb-2 text-sm font-medium">Dias da semana</legend>
+          <div className="flex flex-wrap gap-2">
+            {dayNames.map((name, index) => (
+              <label key={name} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-2 text-xs">
+                <input type="checkbox" checked={weekdays.includes(index + 1)} onChange={event => {
+                  setWeekdays(event.target.checked ? [...weekdays, index + 1] : weekdays.filter(value => value !== index + 1));
+                }} />
+                {name}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <p role="status" className="text-sm font-medium">{selected.length === 1 ? "1 dia selecionado" : `${selected.length} dias selecionados`}</p>
+        {eligible.length > 0 && (
+          <details className="rounded-lg border border-[var(--color-border)] px-3 py-2">
+            <summary className="cursor-pointer text-sm">Ajustar datas individuais</summary>
+            <div className="mt-2 grid max-h-48 grid-cols-2 gap-1 overflow-y-auto">
+              {eligible.map(day => (
+                <label key={day} className="flex min-h-9 items-center gap-1.5 text-sm">
+                  <input type="checkbox" checked={!excluded.includes(day)} onChange={event => {
+                    setExcluded(event.target.checked ? excluded.filter(value => value !== day) : [...excluded, day]);
+                  }} />
+                  {day.split("-").reverse().join("/")}
+                </label>
+              ))}
+            </div>
+          </details>
+        )}
+        <label className="block space-y-1.5 text-sm font-medium">
+          <span>Tipo de exceção</span>
+          <select className={fieldClass} value={kind} onChange={event => {
+            setKind(event.target.value === "special_hours" ? "special_hours" : "closure");
+          }}>
+            <option value="closure">Fechamento o dia inteiro</option>
+            <option value="special_hours">Horário especial</option>
+          </select>
+        </label>
+        <Input label="Título interno" value={title} onChange={event => setTitle(event.target.value)} maxLength={100} required />
+        <Input label="Título para alunos (opcional)" value={publicTitle} onChange={event => setPublicTitle(event.target.value)} maxLength={100} />
+        {kind === "special_hours" && <TimeWindowFields window={fields} onChange={setFields} />}
+      </fieldset>
+      <p className="text-xs text-[var(--color-text-subtle)]">As datas já configuradas são preservadas. Caso haja conflito, nenhum dia do lote será alterado.</p>
+      {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={busy || !selected.length} className={primaryActionStyle}>Aplicar aos dias selecionados</Button>
+        <Button variant="secondary" disabled={busy} onClick={onClose} className={actionStyle}>Cancelar</Button>
+      </div>
+    </form>
+  );
+}

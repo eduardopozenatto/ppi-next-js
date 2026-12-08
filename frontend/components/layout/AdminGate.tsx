@@ -8,14 +8,15 @@ import { cn } from "@/lib/utils";
 
 export interface AdminGateProps {
   children: ReactNode;
+  accessPath?: string;
 }
 
-export function AdminGate({ children }: AdminGateProps) {
+export function AdminGate({ children, accessPath }: AdminGateProps) {
   const { user, status } = useAuth();
   const router = useRouter();
 
   const path = usePathname();
-  const allowed = !!user && canOpenAdminPage(path, user);
+  const allowed = !!user && canOpenAdminPage(accessPath ?? path, user);
 
   useEffect(() => {
     if (status !== "authenticated" || !user) return;

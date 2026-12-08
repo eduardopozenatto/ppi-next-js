@@ -12,12 +12,20 @@
 export const BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
 
+export class ApiRequestError extends Error {
+  constructor(message: string, readonly statusCode: number, readonly errors?: Record<string, string[]>) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
+
 /* ────────────────────────────────────── helpers ─── */
 
 async function request<T>(
   method: string,
   path: string,
   body?: unknown,
+  options?: Pick<RequestInit, "cache">,
 ): Promise<T> {
   const url = `${BASE_URL}${path}`;
 
@@ -27,6 +35,7 @@ async function request<T>(
   }
 
   const res = await fetch(url, {
+    ...options,
     method,
     headers,
     credentials: "include",
@@ -39,7 +48,7 @@ async function request<T>(
   const data = await res.json();
 
   if (!res.ok) {
-    throw new Error(data.message || "Erro na requisição");
+    throw new ApiRequestError(data.message || "Erro na requisição", res.status, data.errors);
   }
 
   return data as T;
@@ -48,7 +57,7 @@ async function request<T>(
 /* ────────────────────────────────────── public API ─── */
 
 export const api = {
-  get: <T>(path: string) => request<T>("GET", path),
+  get: <T>(path: string, options?: Pick<RequestInit, "cache">) => request<T>("GET", path, undefined, options),
 
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, body),
 

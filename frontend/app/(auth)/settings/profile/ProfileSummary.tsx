@@ -8,13 +8,36 @@ import { useToast } from "@/components/shared/Toast";
 import { CollapsibleNotice } from "@/components/shared/CollapsibleNotice";
 import { api, BASE_URL } from "@/lib/api/client";
 import { getStaticUrl } from "@/lib/static-url";
-import type { ApiResponse } from "@/types/api";
+
+function phoneDigits(value: string) {
+  const digits = value.replace(/\D/g, "");
+  return /^55\d{10,11}$/.test(digits) ? digits.slice(2) : digits;
+}
 
 function formatPhone(value: string): string {
-  const digits = value.replace(/\D/g, "").slice(0, 11);
+  const digits = phoneDigits(value).slice(0, 11);
   if (digits.length <= 2) return digits.length ? `(${digits}` : "";
   if (digits.length <= 7) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
-  return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+  const split = digits.length === 11 ? 7 : 6;
+  return `(${digits.slice(0, 2)}) ${digits.slice(2, split)}-${digits.slice(split)}`;
+}
+
+function ContactStatus({ id, saved, verified, changed, pending, verificationAvailable = true }: {
+  id: string; saved: boolean; verified: boolean; changed: boolean; pending: boolean;
+  verificationAvailable?: boolean;
+}) {
+  const text = changed
+    ? (verificationAvailable ? "Novo contato a verificar" : "Alteração não salva")
+    : verified ? "Verificado"
+    : saved ? (verificationAvailable ? "Aguardando verificação" : "Não verificado")
+    : "Sem contato cadastrado";
+  return (
+    <span id={id} role="status" className={`ml-2 inline-flex rounded-md px-1.5 py-0.5 text-xs font-medium ${verified
+      ? "bg-emerald-700/10 text-emerald-800 [.dark_&]:text-emerald-300"
+      : "bg-[var(--color-bg-subtle)] text-[var(--color-text-subtle)]"}`}>
+      {pending ? "Verificando..." : text}
+    </span>
+  );
 }
 
 export function ProfileSummary() {
@@ -24,7 +47,7 @@ export function ProfileSummary() {
 
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
-  const [phone, setPhone] = useState(user?.phone ?? "");
+  const [phone, setPhone] = useState(formatPhone(user?.phone ?? ""));
   
   // Modais de verificação por código de 6 dígitos
   const [emailModalOpen, setEmailModalOpen] = useState(false);
@@ -42,9 +65,10 @@ export function ProfileSummary() {
   const [showPassword, setShowPassword] = useState(false);
 
   const [savingName, setSavingName] = useState(false);
+  const [nameFeedback, setNameFeedback] = useState<{ text: string; error?: boolean } | null>(null);
   const [requestingEmail, setRequestingEmail] = useState(false);
   const [confirmingEmail, setConfirmingEmail] = useState(false);
-  const [requestingPhone, setRequestingPhone] = useState(false);
+  const [savingPhone, setSavingPhone] = useState(false);
   const [confirmingPhone, setConfirmingPhone] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
@@ -52,23 +76,32 @@ export function ProfileSummary() {
 
   if (!user) return null;
 
+  const emailChanged = email.trim().toLowerCase() !== user.email.toLowerCase();
+  const phoneChanged = phoneDigits(phone) !== phoneDigits(user.phone ?? "");
+  const emailVerified = user.emailVerified === true && !emailChanged;
+  const phoneVerified = user.phoneVerified === true && !phoneChanged;
+  const phoneVerificationAvailable = user.phoneVerificationAvailable === true;
+
   // Uma conta é considerada institucional se possuir matrícula ou e-mail institucional
   const isInstitutional = Boolean(user.matricula || user.email?.includes("@iffarroupilha.edu.br"));
 
-  /* ─── Salvar Nome Completo ─────────────────────────── */
+  /* ─── Salvar nome Completo ─────────────────────────── */
   async function handleSaveName() {
-    if (!name.trim() || name.trim().length < 2) {
-      addToast({ variant: "error", title: "Nome inválido", message: "Informe um nome válido com no mínimo 2 caracteres." });
+    if (savingName) return;
+    if (name.trim().length < 2) {
+      setNameFeedback({ error: true, text: "Informe um nome válido com no mínimo 2 caracteres." });
+      document.getElementById("profile-name")?.focus();
       return;
     }
 
+    setNameFeedback(null);
     setSavingName(true);
     try {
       await api.patch("/auth/me", { name: name.trim() });
       await refreshUser();
-      addToast({ variant: "success", title: "Nome atualizado", message: "Seu nome foi alterado com sucesso." });
+      setNameFeedback({ text: "Nome atualizado." });
     } catch (err) {
-      addToast({ variant: "error", title: "Erro", message: err instanceof Error ? err.message : "Falha ao salvar nome" });
+      setNameFeedback({ error: true, text: err instanceof Error ? err.message : "Falha ao salvar nome." });
     } finally {
       setSavingName(false);
     }
@@ -76,6 +109,7 @@ export function ProfileSummary() {
 
   /* ─── Solicitar Troca de E-mail ───────────────────── */
   async function handleRequestEmailChange() {
+    if (requestingEmail || emailVerified) return;
     if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       addToast({ variant: "error", title: "E-mail inválido", message: "Informe um endereço de e-mail válido." });
       return;
@@ -120,35 +154,33 @@ export function ProfileSummary() {
     }
   }
 
-  /* ─── Solicitar Troca de Telefone ─────────────────── */
-  async function handleRequestPhoneChange() {
-    if (!phone.trim() || phone.replace(/\D/g, "").length < 8) {
+  async function handlePhoneAction() {
+    if (savingPhone || (phoneVerificationAvailable ? phoneVerified : !phoneChanged)) return;
+    const digits = phoneDigits(phone);
+    if (!/^\d{10,11}$/.test(digits) && (digits || phoneVerificationAvailable)) {
       addToast({ variant: "error", title: "Telefone inválido", message: "Informe um número de telefone com DDD válido." });
       return;
     }
 
-    if (phone.trim() === user?.phone) {
-      addToast({ variant: "info", title: "Sem alterações", message: "O número de telefone informado é o mesmo número atual." });
-      return;
-    }
-
-    setRequestingPhone(true);
+    setSavingPhone(true);
     try {
-      const res = await api.post<ApiResponse<{ devCode?: string }>>("/auth/request-phone-change", { newPhone: phone.trim() });
+      if (!phoneVerificationAvailable) {
+        await api.patch("/auth/me", { phone: digits });
+        await refreshUser();
+        addToast({ variant: "success", title: digits ? "Telefone de contato salvo" : "Telefone de contato removido" });
+        return;
+      }
+
+      await api.post("/auth/request-phone-change", { newPhone: phone.trim() });
       setPendingPhone(phone.trim());
       setPhoneCode("");
       setPhoneModalOpen(true);
-
-      const devCodeMessage = res.data?.devCode ? ` [Código SMS DEV: ${res.data.devCode}]` : "";
-      addToast({
-        variant: "info",
-        title: "Código SMS enviado",
-        message: `Código de verificação enviado para o número ${phone.trim()}.${devCodeMessage}`,
-      });
+      addToast({ variant: "info", title: "Código SMS enviado", message: `Código enviado para ${phone.trim()}.` });
     } catch (err) {
-      addToast({ variant: "error", title: "Erro", message: err instanceof Error ? err.message : "Falha ao enviar SMS" });
+      const fallback = phoneVerificationAvailable ? "Falha ao enviar SMS" : "Não foi possível salvar o telefone.";
+      addToast({ variant: "error", title: "Erro", message: err instanceof Error ? err.message : fallback });
     } finally {
-      setRequestingPhone(false);
+      setSavingPhone(false);
     }
   }
 
@@ -240,99 +272,69 @@ export function ProfileSummary() {
   const avatarSrc = getStaticUrl(user.avatarUrl);
 
   return (
-    <div className="w-full space-y-6">
-      {/* Photo */}
-      <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-6 shadow-sm">
-        <h3 className="mb-4 font-semibold text-[var(--color-text)]">Foto de perfil</h3>
-        <div className="flex items-center gap-5">
-          {avatarSrc && avatarSrc !== failedAvatarUrl ? (
-            <Image
-              src={avatarSrc}
-              width={80}
-              height={80}
-              alt={user.name}
-              onError={() => setFailedAvatarUrl(avatarSrc)}
-              className="h-20 w-20 shrink-0 rounded-full object-cover border-2 border-[var(--color-border)]"
-            />
-          ) : (
-            <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] text-2xl font-bold text-white shadow-sm">
-              {user.name.charAt(0).toUpperCase()}
-            </div>
-          )}
-          <div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              className="hidden"
-              onChange={handleAvatarChange}
-            />
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={uploadingAvatar}
-            >
-              {uploadingAvatar ? "Enviando..." : "Alterar foto"}
-            </Button>
-            <p className="mt-1.5 text-xs text-[var(--color-text-subtle)]">JPG, PNG ou WebP, máximo 2 MB</p>
-          </div>
-        </div>
-      </div>
-
+    <div className="grid w-full items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
       {/* Personal Info */}
-      <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-6 shadow-sm space-y-5">
+      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5 space-y-5">
         <div>
-          <h3 className="font-semibold text-[var(--color-text)]">Informações Pessoais</h3>
-          <p className="mt-0.5 text-sm text-[var(--color-text-subtle)]">Atualize seu nome completo e contatos</p>
+          <h2 className="font-semibold text-[var(--color-text)]">Dados pessoais</h2>
         </div>
 
-        {/* Nome */}
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-          <div className="flex-1">
-            <label htmlFor="profile-name" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
-              Nome completo *
-            </label>
-            <input
-              id="profile-name"
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-            />
+        <form className="space-y-2" onSubmit={event => { event.preventDefault(); void handleSaveName(); }}>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-0 flex-[1_1_13rem]">
+              <label htmlFor="profile-name" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
+                Nome completo
+              </label>
+              <input id="profile-name" type="text" autoComplete="name" value={name} disabled={savingName}
+                aria-describedby={nameFeedback ? "profile-name-feedback" : undefined}
+                onChange={event => { setName(event.target.value); setNameFeedback(null); }}
+                className="min-h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5 text-sm focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]" />
+            </div>
+            <Button type="submit" disabled={savingName} className="min-h-11 w-auto py-2 text-sm sm:min-w-0 [.dark_&]:text-slate-950">
+              {savingName ? "Salvando…" : "Salvar nome"}
+            </Button>
           </div>
-          <Button type="button" onClick={handleSaveName} disabled={savingName} className="sm:w-auto">
-            {savingName ? "Salvando..." : "Salvar Nome"}
-          </Button>
-        </div>
+          {nameFeedback && (
+            <p id="profile-name-feedback" role={nameFeedback.error ? "alert" : "status"}
+              className={`text-sm ${nameFeedback.error ? "text-[var(--color-danger)]" : "text-[var(--color-text-subtle)]"}`}>
+              {nameFeedback.text}
+            </p>
+          )}
+        </form>
 
         {/* E-mail */}
         <div className="flex flex-col gap-2 border-t border-[var(--color-border)] pt-4 sm:flex-row sm:items-end">
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
             <label htmlFor="profile-email" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
-              E-mail * <span className="text-xs font-normal text-[var(--color-text-subtle)]">(Requer código de verificação)</span>
+              E-mail
+              <ContactStatus id="profile-email-status" saved={Boolean(user.email)} verified={emailVerified}
+                changed={emailChanged} pending={confirmingEmail} />
             </label>
             <input
               id="profile-email"
+              aria-describedby="profile-email-status"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
             />
           </div>
-          <Button type="button" variant="secondary" onClick={handleRequestEmailChange} disabled={requestingEmail} className="sm:w-auto">
-            {requestingEmail ? "Enviando código..." : "Verificar e-mail"}
+          <Button type="button" variant="secondary" onClick={handleRequestEmailChange} disabled={requestingEmail || emailVerified || !email.trim()} className="sm:w-auto">
+            {requestingEmail ? "Enviando código..." : emailVerified ? "E-mail verificado" : "Verificar e-mail"}
           </Button>
         </div>
 
         {/* Telefone */}
         <div className="flex flex-col gap-2 border-t border-[var(--color-border)] pt-4 sm:flex-row sm:items-end">
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
             <label htmlFor="profile-phone" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
-              Telefone <span className="text-xs font-normal text-[var(--color-text-subtle)]">(Requer código SMS)</span>
+              Telefone
+              <ContactStatus id="profile-phone-status" saved={Boolean(user.phone)} verified={phoneVerified}
+                changed={phoneChanged} pending={confirmingPhone} verificationAvailable={phoneVerificationAvailable} />
             </label>
             <input
               id="profile-phone"
+              aria-describedby={phoneVerificationAvailable ? "profile-phone-status" : "profile-phone-status profile-phone-help"}
               type="tel"
               placeholder="(54) 99123-4567"
               value={phone}
@@ -340,84 +342,135 @@ export function ProfileSummary() {
               className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
             />
           </div>
-          <Button type="button" variant="secondary" onClick={handleRequestPhoneChange} disabled={requestingPhone} className="sm:w-auto">
-            {requestingPhone ? "Enviando SMS..." : "Validar Telefone"}
+          <Button type="button" variant="secondary" onClick={handlePhoneAction}
+            disabled={savingPhone || (phoneVerificationAvailable ? phoneVerified || !phone.trim() : !phoneChanged)}
+            className="sm:w-auto">
+            {phoneVerificationAvailable
+              ? savingPhone ? "Enviando SMS..." : phoneVerified ? "Telefone verificado" : "Verificar telefone"
+              : savingPhone ? "Salvando..." : "Salvar telefone"}
           </Button>
         </div>
+        {!phoneVerificationAvailable && (
+          <p id="profile-phone-help" className="text-sm text-[var(--color-text-subtle)]">
+            A verificação por SMS está indisponível. Para recuperar a senha, use seu e-mail verificado.
+          </p>
+        )}
       </div>
 
-      {/* Password Management */}
-      <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-6 shadow-sm">
-        <h3 className="mb-4 font-semibold text-[var(--color-text)]">Segurança e Senha</h3>
-
-        {isInstitutional ? (
-          <CollapsibleNotice title="Autenticação Institucional Ativa (SIGAA / LDAP)">
-            <p>
-              Sua conta utiliza as credenciais do portal do IFFarroupilha. Qualquer alteração de senha deve ser realizada diretamente no portal da instituição e será sincronizada automaticamente no seu próximo login no LabControl.
-            </p>
-          </CollapsibleNotice>
-        ) : (
-          <div className="space-y-4">
+      <div className="min-w-0 space-y-4">
+        {/* Photo */}
+        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5">
+          <h2 className="mb-3 font-semibold text-[var(--color-text)]">Foto de perfil</h2>
+          <div className="flex flex-wrap items-center gap-4">
+            {avatarSrc && avatarSrc !== failedAvatarUrl ? (
+              <Image
+                src={avatarSrc}
+                width={80}
+                height={80}
+                alt={user.name}
+                onError={() => setFailedAvatarUrl(avatarSrc)}
+                className="h-20 w-20 shrink-0 rounded-full object-cover border-2 border-[var(--color-border)]"
+              />
+            ) : (
+              <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] text-2xl font-bold text-white shadow-sm">
+                {user.name.charAt(0).toUpperCase()}
+              </div>
+            )}
             <div>
-              <label htmlFor="profile-current-pw" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
-                Insira sua senha atual
-              </label>
-              <div className="relative">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={handleAvatarChange}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploadingAvatar}
+              >
+                {uploadingAvatar ? "Enviando..." : "Alterar foto"}
+              </Button>
+              <p className="mt-1.5 text-xs text-[var(--color-text-subtle)]">JPG, PNG ou WebP, máximo 2 MB</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Password Management */}
+        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5">
+          <h2 className="mb-3 font-semibold text-[var(--color-text)]">Senha</h2>
+
+          {isInstitutional ? (
+            <CollapsibleNotice title="Autenticação Institucional Ativa (SIGAA / LDAP)">
+              <p>
+                Sua conta utiliza as credenciais do portal do IFFarroupilha. Qualquer alteração de senha deve ser realizada diretamente no portal da instituição e será sincronizada automaticamente no seu próximo login no LabControl.
+              </p>
+            </CollapsibleNotice>
+          ) : (
+            <div className="space-y-4">
+              <div>
+                <label htmlFor="profile-current-pw" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
+                  Insira sua senha atual
+                </label>
+                <div className="relative">
+                  <input
+                    id="profile-current-pw"
+                    type={showPassword ? "text" : "password"}
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
+                  />
+                  <button
+                    type="button"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"
+                    onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                  >
+                    {showPassword ? "Ocultar" : "Mostrar"}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="profile-new-pw" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
+                  Digite sua nova senha
+                </label>
                 <input
-                  id="profile-current-pw"
+                  id="profile-new-pw"
                   type={showPassword ? "text" : "password"}
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
                   className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
                 />
-                <button
-                  type="button"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"
-                  onClick={() => setShowPassword(!showPassword)}
-                  aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
-                >
-                  {showPassword ? "Ocultar" : "Mostrar"}
-                </button>
               </div>
-            </div>
 
-            <div>
-              <label htmlFor="profile-new-pw" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
-                Digite sua nova senha
-              </label>
-              <input
-                id="profile-new-pw"
-                type={showPassword ? "text" : "password"}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-              />
-            </div>
+              <div>
+                <label htmlFor="profile-confirm-pw" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
+                  Repita a nova senha
+                </label>
+                <input
+                  id="profile-confirm-pw"
+                  type={showPassword ? "text" : "password"}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
+                />
+              </div>
 
-            <div>
-              <label htmlFor="profile-confirm-pw" className="mb-1 block text-sm font-medium text-[var(--color-text)]">
-                Repita a nova senha
-              </label>
-              <input
-                id="profile-confirm-pw"
-                type={showPassword ? "text" : "password"}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-              />
+              <Button type="button" variant="secondary" onClick={handleChangeLocalPassword} disabled={changingPassword}>
+                {changingPassword ? "Alterando..." : "Alterar Senha Local"}
+              </Button>
             </div>
+          )}
+        </div>
 
-            <Button type="button" onClick={handleChangeLocalPassword} disabled={changingPassword}>
-              {changingPassword ? "Alterando..." : "Alterar Senha Local"}
-            </Button>
-          </div>
-        )}
       </div>
 
       {/* Modal de Confirmação de E-mail */}
       {emailModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-fade-in" onClick={() => setEmailModalOpen(false)}>
-          <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl animate-slide-up" onClick={(e) => e.stopPropagation()} role="dialog">
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-lg bg-[var(--color-bg)] p-6 shadow-xl animate-slide-up" onClick={(e) => e.stopPropagation()} role="dialog">
             <h3 className="text-lg font-bold text-[var(--color-text)]">Confirmar Alteração de E-mail</h3>
             <p className="mt-2 text-xs leading-relaxed text-[var(--color-text-subtle)]">
               Digite o código de 6 dígitos que enviamos para <strong className="text-[var(--color-text)]">{pendingEmail}</strong>:
@@ -447,7 +500,7 @@ export function ProfileSummary() {
       {/* Modal de Confirmação de Telefone (SMS) */}
       {phoneModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-fade-in" onClick={() => setPhoneModalOpen(false)}>
-          <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl animate-slide-up" onClick={(e) => e.stopPropagation()} role="dialog">
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-lg bg-[var(--color-bg)] p-6 shadow-xl animate-slide-up" onClick={(e) => e.stopPropagation()} role="dialog">
             <h3 className="text-lg font-bold text-[var(--color-text)]">Confirmar Número de Telefone</h3>
             <p className="mt-2 text-xs leading-relaxed text-[var(--color-text-subtle)]">
               Digite o código SMS de 6 dígitos enviado para <strong className="text-[var(--color-text)]">{pendingPhone}</strong>:

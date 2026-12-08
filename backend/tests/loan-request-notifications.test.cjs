@@ -14,12 +14,15 @@ test('pedido com dois itens notifica uma vez por aprovador efetivo', async t => 
     };
   }
   const tx = {
+    $queryRaw: async () => [],
+    loanRequestCalendar: { findUnique: async () => null },
+    loanRequestCalendarEvent: { findFirst: async () => null },
     inventoryItem: {
       findUnique: async ({ where }) => ({ ...where, isActive: true, availableQuantity: where.id === 'b' ? stock : 2 }),
-      update: async () => {},
+      updateMany: async () => ({ count: 1 }),
     },
     loan: { create: async () => ({ id: 'pedido' }) },
-    user: { findMany: async ({ where }) => {
+    user: { findUnique: async () => ({ id: "titular" }), findMany: async ({ where }) => {
       assert.equal(where.isActive, true);
       assert.equal(where.id.not, 'titular');
       return [
@@ -37,7 +40,7 @@ test('pedido com dois itens notifica uma vez por aprovador efetivo', async t => 
     let error;
     await createLoan({
       user: { id: 'titular' },
-      body: { dueDate: '2026-11-30T12:00:00Z', items: ['a', 'b'].map(id => ({ inventoryItemId: id, quantity: 1 })) },
+      body: { dueDate: '2026-12-01T12:00:00Z', items: ['a', 'b'].map(id => ({ inventoryItemId: id, quantity: 1 })) },
     }, { status() { return this; }, json() {} }, err => { error = err; });
     return error;
   }

@@ -34,12 +34,12 @@ export const changePasswordSchema = z.object({
 });
 
 export const forgotPasswordSchema = z.object({
-  email: z.string().email('E-mail inválido'),
+  email: z.string().trim().toLowerCase().email('E-mail inválido'),
 });
 
 export const resetPasswordSchema = z.object({
-  email: z.string().email('E-mail inválido'),
-  code: z.string().length(6, 'Código deve ter 6 dígitos'),
+  email: z.string().trim().toLowerCase().email('E-mail inválido'),
+  code: z.string().regex(/^\d{6}$/, 'Código deve ter 6 dígitos'),
   newPassword: z.string().min(6, 'Nova senha deve ter no mínimo 6 caracteres'),
 });
 
@@ -73,7 +73,7 @@ export const requestPhoneChangeSchema = z.object({
 
 export const confirmPhoneChangeSchema = z.object({
   newPhone: z.string().min(8, 'Número de telefone inválido'),
-  code: z.string().length(6, 'O código deve ter 6 dígitos'),
+  code: verificationCode,
 });
 
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;

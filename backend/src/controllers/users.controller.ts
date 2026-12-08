@@ -1,10 +1,40 @@
+import { randomInt, randomUUID } from 'node:crypto';
 import { Request, Response } from 'express';
 import { prisma } from '../config/database';
-import { sendPaginated } from '../utils/response';
+import { AppError } from '../middlewares/errorHandler';
+import { Prisma } from '../generated/prisma/client';
+import { notifySessionChanged } from '../services/loan-notifications';
+import { canAssignAccess, changeAdministrativeAccess, requireAssignableAccess } from '../services/access-administration';
+import { sendPaginated, sendSuccess } from '../utils/response';
 import { getParam } from '../utils/params';
-import { updateUserSchema, updatePermissionOverrideSchema, createUserSchema } from '../schemas/user.schema';
+import { searchUsersSchema, updateUserSchema, updateUserTagSchema, updatePermissionOverrideSchema, createUserSchema } from '../schemas/user.schema';
+import { canonicalGrants, effectivePermissions } from '../utils/permissions';
 import { hashPassword } from '../utils/crypto';
+import { institutionalMatriculas } from '../utils/cpf';
 import { sendNewAccountEmail } from '../utils/email';
+
+const directoryTag = { id: true, name: true, color: true } as const;
+const directoryAccess = {
+  id: true, name: true, email: true, tagId: true,
+  tag: { select: { ...directoryTag, permissions: true } },
+  permissionOverrides: { select: { userId: true, tagId: true, customOverrides: true } },
+} as const;
+
+export const getDirectoryTagOptions = async (req: Request, res: Response) => {
+  try {
+    const tags = await prisma.tag.findMany({
+      select: { ...directoryTag, permissions: true },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    });
+    const grants = req.user?.userPermissions ?? {};
+    sendSuccess(res, tags.map(({ id, name, color, permissions }) => ({
+      id, name, color, assignable: canAssignAccess(grants, canonicalGrants(permissions, true)),
+    })));
+  } catch (error) {
+    console.error('[getDirectoryTagOptions]', error);
+    res.status(500).json({ success: false, message: 'Não foi possível carregar as opções de tag.' });
+  }
+};
 
 export const getUsers = async (req: Request, res: Response) => {
   try {
@@ -13,7 +43,7 @@ export const getUsers = async (req: Request, res: Response) => {
     const name = getParam(req.query.name);
     const email = getParam(req.query.email);
 
-    const where: any = {};
+    const where: Prisma.UserWhereInput = { deletedAt: null };
     if (name) where.name = { contains: name, mode: 'insensitive' };
     if (email) where.email = { contains: email, mode: 'insensitive' };
 
@@ -23,8 +53,9 @@ export const getUsers = async (req: Request, res: Response) => {
       take: limit,
       orderBy: { createdAt: 'desc' },
       include: {
-        tag: true,
-        permissionOverrides: true,
+        tag: req.user?.userPermissions.gerenciar_acessos === true ? true : { select: directoryTag },
+        permissionOverrides: req.user?.userPermissions.gerenciar_acessos === true,
+        sigaaIdentity: { select: { provider: true } },
       },
     });
 
@@ -40,16 +71,96 @@ export const getUsers = async (req: Request, res: Response) => {
   }
 };
 
+export const searchUsers = async (req: Request, res: Response) => {
+  const parsed = searchUsersSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ success: false, message: 'Filtros inválidos.' });
+
+  const { search, tagId, origin, page } = parsed.data;
+  const canManageUsers = req.user?.userPermissions.gerenciar_usuarios === true;
+  const canManageAccess = req.user?.userPermissions.gerenciar_acessos === true;
+  const limit = 10;
+  const filters: Prisma.Sql[] = [Prisma.sql`u."deletedAt" IS NULL`];
+  if (search) {
+    const pattern = '%' + search.replace(/[\\%_]/g, '\\$&') + '%';
+    const matricula = canManageUsers ? Prisma.sql` OR u."matricula" ILIKE ${pattern}` : Prisma.empty;
+    filters.push(Prisma.sql`(u."name" ILIKE ${pattern} OR u."email" ILIKE ${pattern}${matricula})`);
+  }
+  if (tagId === null) filters.push(Prisma.sql`u."tagId" IS NULL`);
+  else if (tagId !== undefined) filters.push(Prisma.sql`u."tagId" = ${tagId}`);
+
+  if (origin && !canManageAccess) {
+    return res.status(403).json({ success: false, message: 'O filtro por ajustes individuais requer gestão de acessos.' });
+  }
+  if (origin) {
+    const hasCurrentOverrides = Prisma.sql`EXISTS (
+      SELECT 1 FROM "user_permission_overrides" overrides
+      WHERE overrides."userId" = u."id" AND overrides."tagId" = u."tagId"
+        AND jsonb_typeof(overrides."customOverrides") = 'object'
+        AND overrides."customOverrides" - 'gerenciar_permissoes' - 'gerenciar_itens' <> '{}'::jsonb
+    )`;
+    filters.push(origin === 'custom' ? hasCurrentOverrides : Prisma.sql`NOT ${hasCurrentOverrides}`);
+  }
+
+  const where = Prisma.sql`WHERE ${Prisma.join(filters, ' AND ')}`;
+  try {
+    const { users, total } = await prisma.$transaction(async tx => {
+      const [match] = await tx.$queryRaw<{ ids: string[]; total: number }[]>(Prisma.sql`
+        WITH matches AS (
+          SELECT u."id", u."createdAt" FROM "users" u ${where}
+        )
+        SELECT COUNT(*)::integer AS total,
+          ARRAY(SELECT "id" FROM matches ORDER BY "createdAt" DESC, "id" DESC
+            LIMIT ${limit} OFFSET ${(page - 1) * limit}) AS ids
+        FROM matches
+      `);
+      const query = {
+        where: { id: { in: match.ids } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      } satisfies Prisma.UserFindManyArgs;
+      const users = canManageUsers
+        ? await tx.user.findMany({
+          ...query,
+          include: {
+            tag: canManageAccess ? directoryAccess.tag : { select: directoryTag },
+            permissionOverrides: canManageAccess ? directoryAccess.permissionOverrides : false,
+            sigaaIdentity: { select: { provider: true } },
+          },
+          omit: { password: true },
+        })
+        : await tx.user.findMany({ ...query, select: directoryAccess });
+      return {
+        users: users.map(user => ({
+          ...user,
+          ...('permissionOverrides' in user && {
+            permissionOverrides: user.permissionOverrides
+              .filter(override => override.tagId === user.tagId)
+              .map(override => ({ ...override, customOverrides: canonicalGrants(override.customOverrides) })),
+          }),
+          tag: user.tag && ('permissions' in user.tag
+            ? { ...user.tag, permissions: canonicalGrants(user.tag.permissions, true) }
+            : user.tag),
+        })),
+        total: match.total,
+      };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+
+    return sendPaginated(res, users, total, page, limit);
+  } catch {
+    return res.status(500).json({ success: false, message: 'Não foi possível buscar os usuários.' });
+  }
+};
+
 export const getUserById = async (req: Request, res: Response) => {
   try {
     const id = getParam(req.params.id);
     if (!id) return res.status(400).json({ success: false, message: 'ID não fornecido' });
 
     const user = await prisma.user.findUnique({
-      where: { id },
+      where: { id, deletedAt: null },
       include: {
-        tag: true,
-        permissionOverrides: true,
+        tag: req.user?.userPermissions.gerenciar_acessos === true ? true : { select: directoryTag },
+        permissionOverrides: req.user?.userPermissions.gerenciar_acessos === true,
+        sigaaIdentity: { select: { provider: true } },
       },
     });
 
@@ -111,21 +222,49 @@ export const updateUser = async (req: Request, res: Response) => {
       validatedData.matricula = normalizedMatricula;
     }
 
-    const { email, ...changes } = validatedData;
-    const update = prisma.user.update({ where: { id }, data: changes, include: { tag: true } });
-    const user = email
-      ? (await prisma.$transaction([
-          prisma.user.updateMany({
-            where: { id, email: { not: email } },
-            data: { email, emailVerifiedAt: null },
-          }),
-          update,
-        ]))[1]
-      : await update;
+    const { email, phone, ...changes } = validatedData;
+    const write = async (tx: Prisma.TransactionClient, permissions: Record<string, boolean>) => {
+      if (changes.role || changes.tagId) {
+        const current = await tx.user.findUniqueOrThrow({
+          where: { id, deletedAt: null }, select: { tagId: true, permissionOverrides: true },
+        });
+        const tagId = changes.tagId;
+        const tag = tagId && tagId !== current.tagId
+          ? await tx.tag.findUnique({ where: { id: tagId }, select: { permissions: true } })
+          : null;
+        requireAssignableAccess(permissions, canonicalGrants(tag?.permissions, true), changes.role);
+        if (tagId && tag) {
+          const targetGrants = effectivePermissions({ ...current, tagId, tag });
+          requireAssignableAccess(permissions, targetGrants);
+        }
+      }
+      if (email) {
+        await tx.user.updateMany({
+          where: { id, deletedAt: null, email: { not: email } },
+          data: { email, emailVerifiedAt: null },
+        });
+      }
+      if (phone !== undefined) {
+        await tx.user.updateMany({
+          where: { id, deletedAt: null, OR: [{ phone: null }, { phone: { not: phone } }] },
+          data: { phone, phoneVerifiedAt: null },
+        });
+      }
+      return tx.user.update({
+        where: { id, deletedAt: null }, data: changes,
+        include: { tag: permissions.gerenciar_acessos === true ? true : { select: directoryTag } },
+      });
+    };
+    const changesAccess = changes.tagId !== undefined || changes.isActive !== undefined || changes.role !== undefined;
+    const user = changesAccess
+      ? await changeAdministrativeAccess(req.user?.id, 'gerenciar_usuarios', write)
+      : await prisma.$transaction(tx => write(tx, req.user?.userPermissions ?? {}));
 
     const { password, ...sanitizedUser } = user;
+    notifySessionChanged(id);
     return res.json({ success: true, message: 'Usuário atualizado com sucesso', data: sanitizedUser });
   } catch (error: any) {
+    if (error instanceof AppError) return res.status(error.statusCode).json({ success: false, message: error.message });
     if (error.code === 'P2025') {
       return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
     }
@@ -140,72 +279,108 @@ export const updateUser = async (req: Request, res: Response) => {
   }
 };
 
-export const createUser = async (req: Request, res: Response) => {
+export const updateUserTag = async (req: Request, res: Response) => {
+  const id = getParam(req.params.id);
+  const result = updateUserTagSchema.safeParse(req.body);
+  if (!id || !result.success) {
+    return res.status(400).json({ success: false, message: 'Informe uma tag válida.' });
+  }
+  const { tagId } = result.data;
   try {
-    const validatedData = createUserSchema.parse(req.body);
-    const normalizedEmail = validatedData.email.trim().toLowerCase();
-    const normalizedMatricula = validatedData.matricula ? validatedData.matricula.trim() : '';
-
-    // 1. Check if email is in use
-    const existingEmail = await prisma.user.findFirst({
-      where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
-    });
-    if (existingEmail) {
-      return res.status(400).json({ success: false, message: 'Este e-mail já está em uso por outro usuário' });
-    }
-
-    // 2. Check if matricula is in use
-    if (normalizedMatricula) {
-      const existingMatricula = await prisma.user.findFirst({
-        where: { matricula: { equals: normalizedMatricula, mode: 'insensitive' } },
-      });
-      if (existingMatricula) {
-        return res.status(400).json({ success: false, message: 'Matrícula já está em uso por outro usuário' });
+    await changeAdministrativeAccess(req.user?.id, 'gerenciar_acessos', async tx => {
+      if (tagId && !await tx.tag.findUnique({ where: { id: tagId }, select: { id: true } })) {
+        throw new AppError('Tag não encontrada.', 404);
       }
+      await tx.user.update({ where: { id, deletedAt: null }, data: { tagId }, select: { id: true } });
+    });
+    notifySessionChanged(id);
+    return res.status(204).end();
+  } catch (error) {
+    if (error instanceof AppError) return res.status(error.statusCode).json({ success: false, message: error.message });
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      return res.status(404).json({ success: false, message: 'Usuário não encontrado.' });
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+      return res.status(404).json({ success: false, message: 'Tag não encontrada.' });
+    }
+    console.error('[updateUserTag]', error);
+    return res.status(500).json({ success: false, message: 'Não foi possível alterar a tag.' });
+  }
+};
+
+export const createUser = async (req: Request, res: Response) => {
+  const parsed = createUserSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ success: false, message: parsed.error.issues[0].message, errors: parsed.error.flatten().fieldErrors });
+  }
+
+  const input = parsed.data;
+  const provider = input.accessType === 'sigaa' || input.accessType === 'ldap' ? input.accessType : null;
+  const cpf = provider && input.cpf ? input.cpf.replace(/[.-]/g, '') : undefined;
+  const matricula = input.matricula || null;
+  const email = input.email ?? `${randomUUID()}@primeiro-acesso.invalid`;
+  const cpfConflict = 'Este CPF já está vinculado ou pertence a um cadastro legado. Revise a conta existente.';
+
+  try {
+    const requestedTag = await prisma.tag.findUnique({ where: { id: input.tagId }, select: { permissions: true } });
+    if (!requestedTag) throw new AppError('Selecione uma tag válida.', 400, { tagId: ['Selecione uma tag válida.'] });
+    requireAssignableAccess(req.user?.userPermissions ?? {}, canonicalGrants(requestedTag.permissions, true), input.role);
+
+    if (cpf) {
+      const [identity, legacy] = await Promise.all([
+        prisma.sigaaIdentity.findUnique({ where: { cpf }, select: { userId: true } }),
+        prisma.user.findFirst({ where: { matricula: { in: institutionalMatriculas(cpf) } }, select: { id: true } }),
+      ]);
+      if (identity || legacy) throw new AppError(cpfConflict, 409, { cpf: [cpfConflict] });
+    }
+    if (input.email && await prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true },
+    })) throw new AppError('Este e-mail já está em uso por outro usuário.', 409, { email: ['Este e-mail já está em uso por outro usuário.'] });
+    if (matricula && await prisma.user.findFirst({
+      where: { matricula: { equals: matricula, mode: 'insensitive' } }, select: { id: true },
+    })) throw new AppError('Matrícula já está em uso por outro usuário.', 409);
+
+    const tempPassword = provider ? undefined : randomInt(100000, 1000000).toString();
+    const password = await hashPassword(tempPassword ?? randomUUID());
+    const user = await changeAdministrativeAccess(req.user?.id, 'gerenciar_usuarios', async (tx, permissions) => {
+      const tag = await tx.tag.findUnique({ where: { id: input.tagId }, select: { permissions: true } });
+      if (!tag) throw new AppError('Selecione uma tag válida.', 400, { tagId: ['Selecione uma tag válida.'] });
+      requireAssignableAccess(permissions, canonicalGrants(tag.permissions, true), input.role);
+      return tx.user.create({
+        data: {
+          name: input.name, email, matricula, tagId: input.tagId, role: input.role ?? 'user',
+          isActive: input.isActive ?? true, password,
+          mustChangePassword: !provider, mustCompleteProfile: Boolean(provider),
+          ...(cpf && provider && { sigaaIdentity: { create: { cpf, provider } } }),
+        },
+        omit: { password: true },
+        include: { tag: permissions.gerenciar_acessos === true ? true : { select: directoryTag } },
+      });
+    });
+
+    if (tempPassword) {
+      sendNewAccountEmail(email, input.name, tempPassword).catch(() => {
+        console.error('[createUser] Não foi possível enviar o e-mail de boas-vindas.');
+      });
     }
 
-    // 3. Gerar senha provisória aleatória de 6 dígitos
-    const tempPassword = Math.floor(100000 + Math.random() * 900000).toString();
-    const hashedPassword = await hashPassword(tempPassword);
-
-    // 4. Create user
-    const user = await prisma.user.create({
-      data: {
-        name: validatedData.name,
-        email: normalizedEmail,
-        matricula: normalizedMatricula || null,
-        tagId: validatedData.tagId,
-        role: validatedData.role || 'user',
-        isActive: validatedData.isActive !== undefined ? validatedData.isActive : true,
-        password: hashedPassword,
-        mustChangePassword: true,
-      },
-      include: { tag: true },
-    });
-
-    // Tenta enviar e-mail de boas-vindas em segundo plano
-    sendNewAccountEmail(normalizedEmail, validatedData.name, tempPassword).catch((err) => {
-      console.error('[sendNewAccountEmail error]', err);
-    });
-
-    const { password, ...sanitizedUser } = user;
     return res.status(201).json({
-      success: true,
-      message: 'Usuário criado com sucesso',
-      data: {
-        ...sanitizedUser,
-        tempPassword,
-      },
+      success: true, message: 'Usuário criado com sucesso',
+      data: { ...user, accessType: provider ?? 'local', ...(tempPassword && { tempPassword }) },
     });
-  } catch (error: any) {
-    if (error.code === 'P2002') {
-      return res.status(400).json({ success: false, message: 'Este e-mail ou matrícula já está em uso por outro usuário' });
+  } catch (error) {
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({ success: false, message: error.message, ...(error.errors && { errors: error.errors }) });
     }
-    if (error.name === 'ZodError') {
-      return res.status(400).json({ success: false, message: 'Dados inválidos', errors: error.errors });
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const conflict = cpf && await prisma.sigaaIdentity.findUnique({ where: { cpf }, select: { userId: true } });
+      return res.status(409).json({
+        success: false, message: conflict ? cpfConflict : 'Este e-mail ou matrícula já está em uso por outro usuário.',
+        ...(conflict && { errors: { cpf: [cpfConflict] } }),
+      });
     }
-    console.error('[createUser]', error);
-    return res.status(500).json({ success: false, message: 'Erro interno ao criar usuário', errors: [String(error)] });
+    console.error('[createUser]', error instanceof Error ? error.name : 'Erro');
+    return res.status(500).json({ success: false, message: 'Erro interno ao criar usuário.' });
   }
 };
 
@@ -219,73 +394,58 @@ export const deleteUser = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Você não pode excluir sua própria conta' });
     }
 
-    // Deletar em transação para garantir atomicidade
-    await prisma.$transaction(async (tx) => {
-      // 1. Restabelecer estoque de empréstimos pendentes ou ativos do usuário
-      const activeOrPendingLoans = await tx.loan.findMany({
-        where: {
-          borrowerId: id,
-          status: { in: ['pending', 'active', 'overdue'] },
-        },
-        include: { items: true },
-      });
+    const retainedHistory = await changeAdministrativeAccess(req.user?.id, 'gerenciar_usuarios', async tx => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${id} FOR UPDATE`;
+      const account = await tx.user.findUnique({ where: { id, deletedAt: null }, select: { isActive: true } });
+      if (!account) throw new AppError('Usuário não encontrado.', 404);
 
-      for (const loan of activeOrPendingLoans) {
-        if (loan.status === 'pending') {
-          for (const item of loan.items) {
-            await tx.inventoryItem.update({
-              where: { id: item.inventoryItemId },
-              data: { availableQuantity: { increment: item.quantity } },
-            });
-          }
-        } else if (loan.status === 'active' || loan.status === 'overdue') {
-          for (const item of loan.items) {
-            await tx.inventoryItem.update({
-              where: { id: item.inventoryItemId },
-              data: {
-                availableQuantity: { increment: item.quantity },
-                loanedQuantity: { decrement: item.quantity },
-              },
-            });
-          }
-        }
+      const loan = await tx.loan.findFirst({ where: { borrowerId: id }, select: { id: true } });
+      if (!loan) {
+        await tx.user.delete({ where: { id } });
+        return false;
       }
 
-      // 2. Buscar IDs de todos os empréstimos do usuário
-      const allLoans = await tx.loan.findMany({
-        where: {
-          borrowerId: id,
-        },
-        select: { id: true },
+      const outstanding = await tx.loan.findFirst({
+        where: { borrowerId: id, status: { notIn: ['returned', 'cancelled'] } }, select: { id: true },
       });
-
-      const loanIds = allLoans.map((l) => l.id);
-
-      // 3. Deletar LoanItems desses empréstimos (deleteMany não faz cascade)
-      if (loanIds.length > 0) {
-        await tx.loanItem.deleteMany({
-          where: { loanId: { in: loanIds } },
-        });
-
-        // 4. Deletar os empréstimos
-        await tx.loan.deleteMany({
-          where: { id: { in: loanIds } },
-        });
+      if (outstanding) {
+        throw new AppError('Finalize os empréstimos em aberto antes de excluir esta conta.', 409);
+      }
+      if (account.isActive) {
+        throw new AppError('Desative a conta antes de excluir. Os empréstimos encerrados serão preservados sem identificação.', 409);
       }
 
-      // 4. Hard delete do usuário — cascata em notifications, permissionOverrides, passwordResetCodes
-      await tx.user.delete({
+      await tx.user.update({
         where: { id },
+        data: {
+          deletedAt: new Date(), isActive: false, name: 'Conta excluída',
+          email: `${randomUUID()}@conta-excluida.invalid`, password: '', matricula: null,
+          phone: null, avatarUrl: null, tagId: null, role: 'user',
+          emailVerifiedAt: null, phoneVerifiedAt: null, mustChangePassword: false, mustCompleteProfile: false,
+        },
       });
+      await tx.sigaaIdentity.deleteMany({ where: { userId: id } });
+      await tx.notification.deleteMany({ where: { userId: id } });
+      await tx.userPermissionOverride.deleteMany({ where: { userId: id } });
+      await tx.emailVerification.deleteMany({ where: { userId: id } });
+      await tx.phoneVerification.deleteMany({ where: { userId: id } });
+      await tx.passwordRecovery.deleteMany({ where: { userId: id } });
+      await tx.passwordResetCode.deleteMany({ where: { userId: id } });
+      return true;
     });
 
-    return res.json({ success: true, message: 'Usuário excluído permanentemente' });
+    notifySessionChanged(id);
+    const message = retainedHistory ? 'Conta excluída. Os empréstimos encerrados foram preservados sem identificação.' : 'Usuário excluído permanentemente.';
+    return res.json({ success: true, message });
   } catch (error: any) {
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({ success: false, message: error.message });
+    }
     if (error.code === 'P2025') {
       return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
     }
     if (error.code === 'P2003') {
-      return res.status(400).json({ success: false, message: 'Não é possível excluir: existem registros vinculados ao usuário. Verifique empréstimos e tente novamente.' });
+      return res.status(409).json({ success: false, message: 'Um registro vinculado impediu a exclusão. Atualize a lista e verifique os empréstimos da conta.' });
     }
     console.error('[deleteUser]', error);
     return res.status(500).json({ success: false, message: 'Erro interno ao excluir usuário', errors: [String(error)] });
@@ -301,25 +461,22 @@ export const updateUserPermissionOverride = async (req: Request, res: Response) 
 
     const validatedData = updatePermissionOverrideSchema.parse(req.body);
 
-    const override = await prisma.userPermissionOverride.upsert({
-      where: {
-        userId_tagId: {
-          userId,
-          tagId,
-        },
-      },
-      update: {
-        customOverrides: validatedData.customOverrides as any,
-      },
-      create: {
-        userId,
-        tagId,
-        customOverrides: validatedData.customOverrides as any,
-      },
+    const customOverrides = canonicalGrants(validatedData.customOverrides);
+    const override = await changeAdministrativeAccess(req.user?.id, 'gerenciar_acessos', async tx => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+      await tx.user.findUniqueOrThrow({ where: { id: userId, deletedAt: null }, select: { id: true } });
+      return tx.userPermissionOverride.upsert({
+        where: { userId_tagId: { userId, tagId } },
+        update: { customOverrides },
+        create: { userId, tagId, customOverrides },
+      });
     });
 
+    notifySessionChanged(userId);
     return res.json({ success: true, message: 'Override de permissões atualizado', data: override });
   } catch (error: any) {
+    if (error instanceof AppError) return res.status(error.statusCode).json({ success: false, message: error.message });
+    if (error.code === 'P2025') return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
     if (error.name === 'ZodError') {
       return res.status(400).json({ success: false, message: 'Dados inválidos', errors: error.errors });
     }

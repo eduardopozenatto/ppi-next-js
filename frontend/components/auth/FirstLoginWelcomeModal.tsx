@@ -4,9 +4,10 @@ import { useState, type FormEvent, type ChangeEvent } from "react";
 import { Button } from "@/components/Button/Button";
 import { Input } from "@/components/Input/Input";
 import { FormCard } from "@/components/Body/FormCard";
-import { api, BASE_URL } from "@/lib/api/client";
+import { api, ApiRequestError, BASE_URL } from "@/lib/api/client";
 import { useToast } from "@/components/shared/Toast";
 import { useAuth } from "@/hooks/useAuth";
+import { getStaticUrl } from "@/lib/static-url";
 
 export function FirstLoginWelcomeModal() {
   const { user, refreshUser } = useAuth();
@@ -20,10 +21,9 @@ export function FirstLoginWelcomeModal() {
   const address = email.trim().toLowerCase();
   const [phone, setPhone] = useState(user?.phone || "");
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
-  const [avatarPreview, setAvatarPreview] = useState<string | null>(
-    user?.avatarUrl ? `${process.env.NEXT_PUBLIC_API_URL || "https://labcontrol-backend.onrender.com"}/${user.avatarUrl}` : null
-  );
+  const [avatarPreview, setAvatarPreview] = useState(getStaticUrl(user?.avatarUrl));
   const [loading, setLoading] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState("");
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
@@ -51,77 +51,83 @@ export function FirstLoginWelcomeModal() {
       setSentTo(address);
       setCode("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha ao enviar código.");
+      setError(err instanceof ApiRequestError ? err.message : "Não foi possível conectar ao servidor para enviar o código. Tente novamente.");
     } finally {
       setSending(false);
     }
   }
 
+  async function openSession() {
+    const current = await refreshUser();
+    if (current?.id === user?.id && current && !current.mustCompleteProfile) {
+      addToast({ variant: "success", title: "Perfil confirmado", message: "Boas-vindas ao LabControl!" });
+      return;
+    }
+    setError("Seu perfil foi confirmado. Tente carregar a sessão novamente para acessar o sistema.");
+  }
+
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (loading || sending) return;
     setError("");
 
-    if (!name.trim()) {
+    if (!confirmed && !name.trim()) {
       setError("Por favor, informe seu nome completo.");
       return;
     }
 
-    if (address !== sentTo || !/^\d{6}$/.test(code)) {
+    if (!confirmed && (address !== sentTo || !/^\d{6}$/.test(code))) {
       setError("Solicite o código para este e-mail e informe os 6 dígitos recebidos.");
       return;
     }
 
     setLoading(true);
-
     try {
-      // 1. Se um arquivo de foto de perfil foi selecionado, faz o upload do avatar
+      if (confirmed) {
+        await openSession();
+        return;
+      }
+
+      try {
+        await api.post("/auth/complete-profile", { name: name.trim(), email: address, code, phone: phone.trim() });
+      } catch (err) {
+        // A confirmação pode ter sido gravada mesmo se a resposta não chegou ao navegador.
+        const current = await refreshUser();
+        if (current?.id === user?.id && current && !current.mustCompleteProfile && current.email === address) {
+          addToast({ variant: "success", title: "Perfil confirmado", message: "Boas-vindas ao LabControl!" });
+          return;
+        }
+        setError(err instanceof ApiRequestError
+          ? err.message
+          : "Não foi possível confirmar o perfil. Verifique a conexão e tente novamente com o mesmo código.");
+        return;
+      }
+      setConfirmed(true);
+
       if (avatarFile) {
-        const formData = new FormData();
-        formData.append("avatar", avatarFile);
-        const res = await fetch(`${BASE_URL}/auth/avatar`, {
-          method: "POST",
-          credentials: "include",
-          body: formData,
-        });
-        if (!res.ok) {
-          const data = await res.json();
-          throw new Error(data.message || "Falha ao enviar a foto de perfil.");
+        try {
+          const photo = new FormData();
+          photo.append("avatar", avatarFile);
+          const response = await fetch(`${BASE_URL}/auth/avatar`, { method: "POST", credentials: "include", body: photo });
+          if (!response.ok) throw new Error("Falha no envio da foto.");
+        } catch {
+          addToast({ variant: "info", title: "Foto de perfil não enviada", message: "Você pode adicioná-la depois em Configurações." });
         }
       }
 
-      // 2. Atualiza os dados de contato e desativa mustCompleteProfile
-      await api.post("/auth/complete-profile", {
-        name: name.trim(),
-        email: address,
-        code,
-        phone: phone.trim(),
-      });
-
-      addToast({
-        variant: "success",
-        title: "Perfil Confirmado!",
-        message: "Seus dados foram salvos com sucesso. Seja bem-vindo(a) ao LabControl!",
-      });
-
-      // 3. Atualiza a sessão para limpar o modal
-      await refreshUser();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Falha ao salvar as informações do perfil.");
+      await openSession();
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="fixed inset-0 z-[999] flex items-start justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm sm:p-6">
-      <FormCard className="my-8 w-full max-w-lg shadow-2xl transition-all">
+    <div className="fixed inset-0 z-[999] flex items-start justify-center overflow-y-auto bg-black/60 p-4 sm:p-6">
+      <FormCard className="my-auto w-full max-w-lg">
         <div className="flex w-full flex-col gap-6">
           <div className="text-center">
-            <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--color-primary)]/10 text-2xl text-[var(--color-primary)]">
-              👋
-            </span>
             <h2 className="mt-3 text-2xl font-bold tracking-tight text-[var(--color-text)]">
-              Boas-vindas ao LabControl!
+              Complete seu perfil
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-subtle)]">
               Sua conta foi criada automaticamente via login institucional (SIGAA/LDAP). Confirme ou atualize suas informações abaixo para facilitar o contato sobre empréstimos e retiradas no laboratório.
@@ -130,7 +136,7 @@ export function FirstLoginWelcomeModal() {
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             {error && (
-              <div className="rounded-xl bg-[var(--color-danger)]/10 p-3 text-sm text-[var(--color-danger)]">
+              <div role="alert" className="rounded-xl bg-[var(--color-danger)]/10 p-3 text-sm text-[var(--color-danger)]">
                 {error}
               </div>
             )}
@@ -145,14 +151,14 @@ export function FirstLoginWelcomeModal() {
                   <span>{name.trim().charAt(0).toUpperCase() || "U"}</span>
                 )}
               </div>
-              <label className="cursor-pointer rounded-lg bg-[var(--color-bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-border)]">
+              <label className="focus-within:outline-2 cursor-pointer rounded-lg bg-[var(--color-bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-border)]">
                 {avatarFile ? "Alterar foto selecionada" : "Adicionar foto de perfil"}
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   onChange={handleFileChange}
-                  className="hidden"
-                  disabled={loading}
+                  className="sr-only"
+                  disabled={loading || confirmed}
                 />
               </label>
             </div>
@@ -164,7 +170,7 @@ export function FirstLoginWelcomeModal() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               required
-              disabled={loading}
+              disabled={loading || confirmed}
             />
 
             <Input
@@ -174,16 +180,16 @@ export function FirstLoginWelcomeModal() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
-              disabled={loading}
+              disabled={loading || confirmed}
             />
 
-            <Button type="button" variant="secondary" disabled={sending || loading} onClick={requestCode}>
+            <Button type="button" variant="secondary" disabled={sending || loading || confirmed} onClick={requestCode}>
               {sending ? "Enviando..." : sentTo && sentTo === address ? "Reenviar código" : "Enviar código por e-mail"}
             </Button>
             {sentTo && sentTo === address && (
               <Input label="Código recebido por e-mail" inputMode="numeric" autoComplete="one-time-code"
                 maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ""))}
-                required disabled={loading || sending} />
+                required disabled={loading || sending || confirmed} />
             )}
 
             <Input
@@ -192,11 +198,11 @@ export function FirstLoginWelcomeModal() {
               placeholder="(55) 99999-9999"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              disabled={loading}
+              disabled={loading || confirmed}
             />
 
-            <Button type="submit" className="mt-2 w-full py-3" disabled={loading || sending || !sentTo || sentTo !== address || code.length !== 6}>
-              {loading ? "Salvando perfil..." : "Concluir e Acessar o LabControl"}
+            <Button type="submit" className="mt-2 w-full py-3" disabled={loading || sending || (!confirmed && (!sentTo || sentTo !== address || code.length !== 6))}>
+              {loading ? "Salvando perfil..." : confirmed ? "Tentar acessar novamente" : "Concluir e Acessar o LabControl"}
             </Button>
           </form>
         </div>

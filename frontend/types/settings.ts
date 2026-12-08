@@ -4,12 +4,13 @@ export interface TagPermissions {
   ver_notificacoes: boolean;
   manipular_estoque: boolean;
   gerar_relatorios: boolean;
+  consultar_dashboard_operacional?: boolean;
+  consultar_atrasos: boolean;
   aprovar_emprestimos: boolean;
-  gerenciar_itens: boolean;
+  gerenciar_calendario: boolean;
   gerenciar_usuarios: boolean;
-  gerenciar_roles: boolean;
+  gerenciar_acessos: boolean;
   gerenciar_categorias: boolean;
-  gerenciar_permissoes: boolean;
 }
 
 export interface Tag {

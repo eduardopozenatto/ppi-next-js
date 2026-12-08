@@ -3,11 +3,15 @@ import type { LabSessionUser } from "@/types/lab-session";
 export type NavItemId =
   | "items"
   | "loans"
+  | "calendar"
   | "notifications"
   | "storage"
   | "aprovations"
+  | "manageCalendar"
   | "users"
   | "reports"
+  | "operationalDashboard"
+  | "lateFees"
   | "config"
   | "carshop";
 
@@ -39,6 +43,21 @@ export const NAV_ITEMS: NavItemConfig[] = [
     section: "main",
   },
   {
+    id: "calendar",
+    href: "/calendar",
+    label: "Calendário",
+    iconSrc: "/buttonIcons/calendar.svg",
+    section: "main",
+  },
+  {
+    id: "carshop",
+    href: "/cart",
+    label: "Carrinho",
+    iconSrc: "/buttonIcons/carshop.svg",
+    permission: "pedir_emprestimos",
+    section: "main",
+  },
+  {
     id: "notifications",
     href: "/notifications",
     label: "Notificações",
@@ -55,6 +74,14 @@ export const NAV_ITEMS: NavItemConfig[] = [
     section: "main",
   },
   {
+    id: "operationalDashboard",
+    href: "/admin/dashboard",
+    label: "Painel operacional",
+    iconSrc: "/buttonIcons/reports.svg",
+    permission: "consultar_dashboard_operacional",
+    section: "admin",
+  },
+  {
     id: "aprovations",
     href: "/approvals",
     label: "Aprovações",
@@ -63,11 +90,27 @@ export const NAV_ITEMS: NavItemConfig[] = [
     section: "admin",
   },
   {
+    id: "manageCalendar",
+    href: "/admin/calendar",
+    label: "Calendário de empréstimos",
+    iconSrc: "/buttonIcons/calendar.svg",
+    permission: "gerenciar_calendario",
+    section: "admin",
+  },
+  {
     id: "users",
     href: "/admin/users",
     label: "Usuários",
     iconSrc: "/buttonIcons/users.svg",
     permission: "gerenciar_usuarios",
+    section: "admin",
+  },
+  {
+    id: "lateFees",
+    href: "/admin/late-fees",
+    label: "Atrasos",
+    iconSrc: "/buttonIcons/calendar.svg",
+    permission: "consultar_atrasos",
     section: "admin",
   },
   {
@@ -85,13 +128,6 @@ export const NAV_ITEMS: NavItemConfig[] = [
     iconSrc: "/buttonIcons/settings.svg",
     section: "footer",
   },
-  {
-    id: "carshop",
-    href: "/cart",
-    label: "Carrinho",
-    iconSrc: "/buttonIcons/carshop.svg",
-    section: "footer",
-  },
 ];
 
 export function navVisible(item: NavItemConfig, user: LabSessionUser): boolean {
@@ -102,11 +138,10 @@ export function canOpenAdminPage(path: string, user: LabSessionUser): boolean {
   const permissions = user.userPermissions;
   switch (path) {
     case "/admin/settings/categories": return permissions.gerenciar_categorias === true;
-    case "/admin/settings/tags": return permissions.gerenciar_roles === true;
-    case "/admin/settings/permissions":
-      return permissions.gerenciar_roles === true && permissions.gerenciar_usuarios === true;
+    case "/admin/settings/tags":
+    case "/admin/settings/permissions": return permissions.gerenciar_acessos === true;
     case "/admin/settings":
-      return permissions.gerenciar_categorias === true || permissions.gerenciar_roles === true;
+      return permissions.gerenciar_categorias === true || permissions.gerenciar_acessos === true;
     default:
       return NAV_ITEMS.some(item => item.section === "admin" && item.href === path && navVisible(item, user));
   }

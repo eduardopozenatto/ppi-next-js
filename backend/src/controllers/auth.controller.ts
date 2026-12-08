@@ -4,6 +4,7 @@ import { prisma } from '../config/database';
 import { AppError } from '../middlewares/errorHandler';
 import { sendCreated, sendSuccess } from '../utils/response';
 import { hashPassword, comparePassword } from '../utils/crypto';
+import { institutionalMatriculas } from '../utils/cpf';
 import { signToken } from '../utils/jwt';
 import {
   completeProfileSchema,
@@ -18,10 +19,9 @@ import {
   requestPhoneChangeSchema,
   confirmPhoneChangeSchema,
 } from '../schemas/auth.schema';
-import { sendResetCodeEmail } from '../utils/email';
-import { sendSmsCode } from '../utils/sms';
+import { confirmPasswordRecovery, requestPasswordRecovery } from '../services/password-recovery';
+import { canSendPhoneVerification, confirmPhoneCode, normalizePhone, requestPhoneCode } from '../services/phone-verification';
 import { z } from 'zod';
-import { env } from '../config/env';
 import { confirmContactEmail, requestContactCode } from '../services/email-verification';
 import { storageService } from '../services/storage.service';
 
@@ -144,17 +144,26 @@ async function authenticateInstitutional(
 }
 
 async function resolveInstitutionalUser(userIdentifier: string, tipo: 'S' | 'L') {
-  const identity = await prisma.sigaaIdentity.findUnique({ where: { cpf: userIdentifier }, include: { user: true } });
-  if (identity) return identity.user;
+  const provider = tipo === 'S' ? 'sigaa' : 'ldap';
+
+  async function linkedUser() {
+    const identity = await prisma.sigaaIdentity.findUnique({ where: { cpf: userIdentifier }, include: { user: true } });
+    if (identity?.provider && identity.provider !== provider) {
+      throw new AppError('Use a opção de acesso institucional vinculada à sua conta.', 409);
+    }
+    return identity?.user;
+  }
+
+  const existing = await linkedUser();
+  if (existing) return existing;
   const conflict = 'O vínculo institucional precisa ser confirmado pelo laboratório.';
-  const formattedCpf = userIdentifier.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
   const legacy = await prisma.user.findFirst({
-    where: { matricula: { in: [userIdentifier, formattedCpf] } },
+    where: { matricula: { in: institutionalMatriculas(userIdentifier) } },
     select: { id: true },
   });
   if (legacy) {
-    const linked = await prisma.sigaaIdentity.findUnique({ where: { cpf: userIdentifier }, include: { user: true } });
-    if (linked) return linked.user;
+    const linked = await linkedUser();
+    if (linked) return linked;
     throw new AppError(conflict, 409);
   }
   const tagName = tipo === 'S' ? 'Aluno' : 'Professor';
@@ -168,13 +177,13 @@ async function resolveInstitutionalUser(userIdentifier: string, tipo: 'S' | 'L')
       email: `${randomUUID()}@primeiro-acesso.invalid`,
       password: await hashPassword(randomUUID()),
       tagId: tag?.id, mustCompleteProfile: true,
-      sigaaIdentity: { create: { cpf: userIdentifier } },
+      sigaaIdentity: { create: { cpf: userIdentifier, provider } },
     } });
   } catch (err) {
     if (!(err && typeof err === 'object' && 'code' in err && err.code === 'P2002')) throw err;
-    const winner = await prisma.sigaaIdentity.findUnique({ where: { cpf: userIdentifier }, include: { user: true } });
+    const winner = await linkedUser();
     if (!winner) throw new AppError(conflict, 409);
-    return winner.user;
+    return winner;
   }
 }
 
@@ -255,6 +264,7 @@ export async function getMe(
   res: Response,
   _next: NextFunction
 ): Promise<void> {
+  res.set('Cache-Control', 'no-store');
   // A tipagem vem injetada no req.user pelo *requireAuth*
   if (!req.user) {
     throw new AppError('Falha ao obter sessão do usuário', 401);
@@ -268,10 +278,16 @@ export async function getMe(
       name: req.user.name,
       email: req.user.email,
       phone: req.user.phone,
+      emailVerified: req.user.emailVerified,
+      phoneVerified: req.user.phoneVerified,
+      phoneVerificationAvailable: canSendPhoneVerification(),
       matricula: req.user.matricula,
       avatarUrl: req.user.avatarUrl,
       tag: req.user.tag,
-      userPermissions: req.user.userPermissions,
+      userPermissions: {
+        ...req.user.userPermissions,
+        gerenciar_roles: req.user.userPermissions.gerenciar_acessos,
+      },
       mustChangePassword: req.user.mustChangePassword,
       mustCompleteProfile: req.user.mustCompleteProfile,
     },
@@ -386,55 +402,8 @@ export async function forgotPassword(
   try {
     const data = forgotPasswordSchema.parse(req.body);
 
-    // Buscar user — se não encontrado, retorna sucesso mesmo assim (segurança)
-    const user = await prisma.user.findUnique({
-      where: { email: data.email },
-    });
-    console.log('[DEBUG] forgotPassword user lookup:', data.email, user ? user.id : 'NOT_FOUND');
-
-    let devCode: string | undefined;
-
-    if (user) {
-      // Invalidar códigos anteriores
-      await prisma.passwordResetCode.updateMany({
-        where: { userId: user.id, used: false },
-        data: { used: true },
-      });
-
-      // Gerar código de 6 dígitos
-      const code = Math.floor(100000 + Math.random() * 900000).toString();
-      devCode = code;
-
-      // Criar registro
-      await prisma.passwordResetCode.create({
-        data: {
-          code,
-          userId: user.id,
-          expiresAt: new Date(Date.now() + 15 * 60 * 1000), // 15 minutos
-        },
-      });
-
-      // Enviar email
-      try {
-        await sendResetCodeEmail(user.email, code);
-      } catch (emailErr) {
-        console.error('[forgotPassword] Falha ao enviar email:', emailErr);
-        // Log do código para debug em dev quando SMTP não está configurado
-        console.log(`[forgotPassword] Código de reset para ${user.email}: ${code}`);
-      }
-    }
-
-    // Se não houver SMTP configurado ou não estiver em produção, mas o SMTP não estiver ativo,
-    // consideramos como ambiente de teste/local para retornar o devCode no toast.
-    // Se o desenvolvedor configurar SMTP_USER e SMTP_PASS, ele quer testar o fluxo real de email,
-    // então isTestEnv será false para ocultar o código do response e forçar o envio e recebimento real.
-    const isTestEnv = env.NODE_ENV !== 'production' && (!env.SMTP_PASS || !env.SMTP_USER);
-
-    sendSuccess(
-      res,
-      isTestEnv && devCode ? { devCode } : null,
-      'Se o email existir, um código foi enviado'
-    );
+    await requestPasswordRecovery(data.email);
+    sendSuccess(res, null, 'Se a conta estiver apta à recuperação, você receberá um código.');
   } catch (err) {
     if (err instanceof z.ZodError) {
       next(
@@ -456,42 +425,7 @@ export async function resetPassword(
   try {
     const data = resetPasswordSchema.parse(req.body);
 
-    const user = await prisma.user.findUnique({
-      where: { email: data.email },
-    });
-
-    if (!user) {
-      throw new AppError('Código inválido ou expirado', 400);
-    }
-
-    const resetCode = await prisma.passwordResetCode.findFirst({
-      where: {
-        code: data.code,
-        userId: user.id,
-        used: false,
-        expiresAt: { gte: new Date() },
-      },
-    });
-
-    if (!resetCode) {
-      throw new AppError('Código inválido ou expirado', 400);
-    }
-
-    // Marcar como usado
-    await prisma.passwordResetCode.update({
-      where: { id: resetCode.id },
-      data: { used: true },
-    });
-
-    // Atualizar senha
-    const hashedNew = await hashPassword(data.newPassword);
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        password: hashedNew,
-        mustChangePassword: false,
-      },
-    });
+    await confirmPasswordRecovery(data.email, data.code, data.newPassword);
 
     sendSuccess(res, null, 'Senha redefinida com sucesso');
   } catch (err) {
@@ -523,7 +457,7 @@ export async function updateProfile(
       where: { id: req.user.id },
       data: {
         ...(data.name ? { name: data.name } : {}),
-        ...(data.phone !== undefined ? { phone: data.phone } : {}),
+        ...(data.phone !== undefined ? { phone: data.phone, phoneVerifiedAt: null } : {}),
       },
     });
 
@@ -604,30 +538,10 @@ export async function requestPhoneChange(
 
     const data = requestPhoneChangeSchema.parse(req.body);
 
-    await prisma.passwordResetCode.updateMany({
-      where: { userId: req.user.id, used: false },
-      data: { used: true },
-    });
-
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
-
-    await prisma.passwordResetCode.create({
-      data: {
-        code,
-        userId: req.user.id,
-        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
-      },
-    });
-
-    await sendSmsCode(data.newPhone, code);
-
-    const isTestEnv = env.NODE_ENV !== 'production' && (!env.TWILIO_ACCOUNT_SID || !env.TWILIO_AUTH_TOKEN);
-
-    sendSuccess(
-      res,
-      isTestEnv ? { devCode: code } : {},
-      'Código de verificação enviado via SMS para o novo número'
-    );
+    const phone = normalizePhone(data.newPhone);
+    if (!/^\d{10,11}$/.test(phone)) throw new AppError('Informe um telefone brasileiro com DDD.', 400);
+    await requestPhoneCode(req.user.id, phone);
+    sendSuccess(res, null, 'Código de verificação enviado por SMS');
   } catch (err) {
     if (err instanceof z.ZodError) {
       next(new AppError('Dados inválidos', 400, err.flatten().fieldErrors as any));
@@ -649,34 +563,10 @@ export async function confirmPhoneChange(
 
     const data = confirmPhoneChangeSchema.parse(req.body);
 
-    const resetCode = await prisma.passwordResetCode.findFirst({
-      where: {
-        code: data.code,
-        userId: req.user.id,
-        used: false,
-        expiresAt: { gte: new Date() },
-      },
-    });
-
-    if (!resetCode) {
-      throw new AppError('Código inválido ou expirado', 400);
-    }
-
-    await prisma.passwordResetCode.update({
-      where: { id: resetCode.id },
-      data: { used: true },
-    });
-
-    const updatedUser = await prisma.user.update({
-      where: { id: req.user.id },
-      data: { phone: data.newPhone },
-    });
-
-    sendSuccess(
-      res,
-      { phone: updatedUser.phone },
-      'Telefone alterado e verificado com sucesso'
-    );
+    const phone = normalizePhone(data.newPhone);
+    if (!/^\d{10,11}$/.test(phone)) throw new AppError('Informe um telefone brasileiro com DDD.', 400);
+    const updated = await confirmPhoneCode(req.user.id, phone, data.code);
+    sendSuccess(res, updated, 'Telefone verificado com sucesso');
   } catch (err) {
     if (err instanceof z.ZodError) {
       next(new AppError('Dados inválidos', 400, err.flatten().fieldErrors as any));

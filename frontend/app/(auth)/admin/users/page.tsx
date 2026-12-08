@@ -1,21 +1,28 @@
 "use client";
 
+import { Input } from "@/components/Input/Input";
 import Image from "next/image";
-import { useCallback, useEffect, useState, Suspense } from "react";
+import { useRef, useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
+import { AdminGate } from "@/components/layout/AdminGate";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/Button/Button";
+import { UserAccessDialog } from "@/components/admin/settings/UserAccessDialog";
 import { formatDate } from "@/lib/utils";
-import { api } from "@/lib/api/client";
+import { api, ApiRequestError } from "@/lib/api/client";
 import { useToast } from "@/components/shared/Toast";
 import type { ApiResponse } from "@/types/api";
-import type { User } from "@/types/user";
-import type { Tag } from "@/types/settings";
+import type { User, UserAccessType } from "@/types/user";
+import { useUserDirectory } from "@/hooks/useUserDirectory";
+import { Pagination } from "@/components/shared/Pagination";
+import { validCpf } from "@/lib/validations/cpf";
 import { getStaticUrl } from "@/lib/static-url";
 
 const EMPTY_USER: Omit<User, "id" | "createdAt"> = {
   name: "", email: "", role: "user", matricula: "", tagId: "", isActive: true,
 };
+
+const ACCESS_LABELS: Record<UserAccessType, string> = { local: "Conta local", sigaa: "SIGAA", ldap: "LDAP" };
 
 function UserAvatarCell({ name, avatarUrl }: { name: string; avatarUrl?: string | null }) {
   const [imgError, setImgError] = useState(false);
@@ -43,84 +50,105 @@ function UserAvatarCell({ name, avatarUrl }: { name: string; avatarUrl?: string 
 
 function AdminUsersContent() {
   const searchParams = useSearchParams();
-  const tagParam = searchParams.get("tag");
-  const [users, setUsers] = useState<User[]>([]);
-  const [tags, setTags] = useState<Tag[]>([]);
-  const [loading, setLoading] = useState(true);
+  const filterTag = searchParams.get("tag") || "all";
   const [search, setSearch] = useState("");
-  const [previousTagParam, setPreviousTagParam] = useState(tagParam);
-  const [filterTag, setFilterTag] = useState(tagParam || "all");
-  const [formModal, setFormModal] = useState<{ mode: "create" | "edit"; user: Omit<User, "id" | "createdAt"> & { id?: string } } | null>(null);
+  const { users, tags, page, total, totalPages, loading, loadError, tagError, tagsReady, retryTags, setPage, refresh, retry } =
+    useUserDirectory<User>(search, filterTag);
+  const results = useRef<HTMLDivElement>(null);
+  const [saving, setSaving] = useState(false);
+  const [dialogError, setDialogError] = useState("");
+  const writing = useRef(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const editorTrigger = useRef<HTMLButtonElement>(null);
+  const [formModal, setFormModal] = useState<{ mode: "create" | "edit"; initialTagId?: string; user: Omit<User, "id" | "createdAt"> & { id?: string } } | null>(null);
   const [deleteModal, setDeleteModal] = useState<User | null>(null);
   const [createdTempPasswordModal, setCreatedTempPasswordModal] = useState<{ name: string; email: string; tempPassword: string } | null>(null);
+  const [accessType, setAccessType] = useState<UserAccessType>("local");
+  const [cpf, setCpf] = useState("");
+  const institutional = formModal?.mode === "create" && accessType !== "local";
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { addToast } = useToast();
 
-  if (tagParam !== previousTagParam) {
-    setPreviousTagParam(tagParam);
-    if (tagParam) setFilterTag(tagParam);
+  function changeTagFilter(tag: string) {
+    const url = new URL(window.location.href);
+    if (tag === "all") url.searchParams.delete("tag");
+    else url.searchParams.set("tag", tag);
+    window.history.replaceState(null, "", url.pathname + url.search);
   }
 
-  const fetchUsersAndTags = useCallback(() => (
-    Promise.all([
-      api.get<ApiResponse<User[]>>("/users"),
-      api.get<ApiResponse<Tag[]>>("/tags"),
-    ])
-      .then(([usersRes, tagsRes]) => {
-        setUsers(usersRes.data ?? []);
-        setTags(tagsRes.data ?? []);
-      })
-      .catch(() => {
-        addToast({ title: "Erro", message: "Falha ao carregar usuários e perfis", variant: "error" });
-      })
-      .finally(() => setLoading(false))
-  ), [addToast]);
-
-  useEffect(() => {
-    void fetchUsersAndTags();
-  }, [fetchUsersAndTags]);
-
-  const filtered = users.filter((u) => {
-    const matchSearch = u.name.toLowerCase().includes(search.toLowerCase()) || u.email.toLowerCase().includes(search.toLowerCase()) || (u.matricula ?? "").includes(search);
-    const matchTag = filterTag === "all" ? true : filterTag === "none" ? !u.tagId : u.tagId === filterTag;
-    return matchSearch && matchTag;
-  });
-
-  function getTagName(tagId?: string) {
-    return tags.find((t) => t.id === tagId)?.name ?? "—";
+  function restoreListFocus() {
+    window.requestAnimationFrame(() => {
+      if (editorTrigger.current?.isConnected) editorTrigger.current.focus();
+      else searchInput.current?.focus();
+    });
   }
-  function getTagColor(tagId?: string) {
-    return tags.find((t) => t.id === tagId)?.color ?? "#888";
+
+  function closeForm() {
+    setFormModal(null);
+    setErrors({});
+    setDialogError("");
+    restoreListFocus();
+  }
+
+  function closeDelete() {
+    setDeleteModal(null);
+    setDialogError("");
+    restoreListFocus();
+  }
+
+  function closeTemporaryPassword() {
+    setCreatedTempPasswordModal(null);
+    restoreListFocus();
+  }
+
+  function tagName(user: Pick<User, "tagId" | "tag">) {
+    if (!user.tagId) return "Sem tag";
+    return user.tag?.name ?? tags.find(tag => tag.id === user.tagId)?.name ?? "Tag indisponível";
   }
 
   async function toggleStatus(user: User) {
     try {
       await api.put(`/users/${user.id}`, { isActive: !user.isActive });
-      setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, isActive: !user.isActive } : u)));
+      refresh();
       addToast({ title: "Status alterado", message: `Usuário ${!user.isActive ? "ativado" : "desativado"} com sucesso.`, variant: "success" });
-    } catch {
-      addToast({ title: "Erro", message: "Não foi possível alterar o status", variant: "error" });
+    } catch (error) {
+      addToast({ title: "Erro", message: error instanceof Error ? error.message : "Não foi possível alterar o status.", variant: "error" });
     }
   }
 
   function validateForm() {
     const newErrors: Record<string, string> = {};
-    if (!formModal?.user.name.trim()) newErrors.name = "Nome é obrigatório";
-    if (!formModal?.user.email.trim()) newErrors.email = "E-mail é obrigatório";
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formModal.user.email)) newErrors.email = "E-mail inválido";
-    if (!formModal?.user.tagId) newErrors.tagId = "Perfil é obrigatório";
-    setErrors(newErrors);
+    if (!formModal) return false;
+    if (formModal.user.name.trim().length < 2) newErrors.name = "Informe um nome com pelo menos 2 caracteres.";
+    if (institutional && !validCpf(cpf)) newErrors.cpf = "Informe um CPF válido.";
+    const email = formModal.user.email.trim();
+    if (!institutional && !email) newErrors.email = "E-mail é obrigatório.";
+    else if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) newErrors.email = "E-mail inválido.";
+    if (formModal.mode === "create" && !formModal.user.tagId) newErrors.tagId = "Selecione uma tag.";
+    showFieldErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   }
 
+  function showFieldErrors(fields: Record<string, string>) {
+    setErrors(fields);
+    const firstInvalid = Object.keys(fields)[0];
+    if (firstInvalid) requestAnimationFrame(() => {
+      document.getElementById(firstInvalid === "tagId" ? "user-tag" : `user-${firstInvalid}`)?.focus();
+    });
+  }
+
   async function handleSave() {
-    if (!validateForm() || !formModal) return;
+    if (writing.current || !formModal || !validateForm()) return;
+    writing.current = true;
+    setSaving(true);
+    setDialogError("");
     try {
       if (formModal.mode === "create") {
         const res = await api.post<ApiResponse<User & { tempPassword?: string }>>("/users", {
-          name: formModal.user.name,
-          email: formModal.user.email,
-          matricula: formModal.user.matricula,
+          accessType,
+          name: formModal.user.name.trim(),
+          email: formModal.user.email.trim() || undefined,
+          ...(institutional && { cpf }),
           tagId: formModal.user.tagId,
           role: formModal.user.role,
           isActive: formModal.user.isActive,
@@ -133,35 +161,47 @@ function AdminUsersContent() {
             tempPassword: res.data.tempPassword,
           });
         } else {
-          addToast({ title: "Criado", message: "Usuário cadastrado com sucesso", variant: "success" });
+          addToast({ title: "Usuário cadastrado", message: `O primeiro acesso será pelo ${ACCESS_LABELS[accessType]}.`, variant: "success" });
         }
       } else if (formModal.user.id) {
         await api.put(`/users/${formModal.user.id}`, {
           name: formModal.user.name.trim(),
           email: formModal.user.email.trim().toLowerCase(),
           matricula: formModal.user.matricula?.trim() || null,
-          tagId: formModal.user.tagId || null,
+          ...(formModal.user.tagId !== formModal.initialTagId && { tagId: formModal.user.tagId || null }),
           isActive: formModal.user.isActive,
         });
         addToast({ title: "Atualizado", message: "Usuário salvo com sucesso", variant: "success" });
       }
-      setFormModal(null);
-      setErrors({});
-      await fetchUsersAndTags();
-    } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao salvar usuário", variant: "error" });
+      refresh();
+      closeForm();
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.errors && Object.keys(error.errors).length) {
+        showFieldErrors(Object.fromEntries(Object.entries(error.errors).map(([field, messages]) => [field, messages[0]])));
+      } else {
+        setDialogError(error instanceof Error ? error.message : "Falha ao salvar usuário.");
+      }
+    } finally {
+      writing.current = false;
+      setSaving(false);
     }
   }
 
   async function handleDelete() {
-    if (!deleteModal) return;
+    if (writing.current || !deleteModal) return;
+    writing.current = true;
+    setSaving(true);
+    setDialogError("");
     try {
-      await api.del(`/users/${deleteModal.id}`);
-      addToast({ title: "Excluído", message: "Usuário excluído permanentemente", variant: "success" });
-      setDeleteModal(null);
-      await fetchUsersAndTags();
-    } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao excluir", variant: "error" });
+      const response = await api.del<ApiResponse<null>>(`/users/${deleteModal.id}`);
+      addToast({ title: "Excluído", message: response.message, variant: "success" });
+      refresh();
+      closeDelete();
+    } catch (error) {
+      setDialogError(error instanceof Error ? error.message : "Falha ao excluir usuário.");
+    } finally {
+      writing.current = false;
+      setSaving(false);
     }
   }
 
@@ -172,47 +212,68 @@ function AdminUsersContent() {
 
   return (
     <div>
-      <PageHeader
-        title="Usuários"
-        description="Gerencie as contas com acesso ao LabControl."
-        actions={<Button type="button" onClick={() => setFormModal({ mode: "create", user: { ...EMPTY_USER } })}>+ Novo Usuário</Button>}
-      />
+      <PageHeader title="Usuários" />
 
-      {/* Search & Filter */}
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row">
-        <input type="search" placeholder="Buscar por nome, e-mail ou matrícula..." value={search} onChange={(e) => setSearch(e.target.value)}
-          className="flex-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-2 text-sm text-[var(--color-text)] placeholder-[var(--color-text-subtle)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-        />
-        <select value={filterTag} onChange={(e) => setFilterTag(e.target.value)}
-          className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
-        >
-          <option value="all">Todos os perfis</option>
-          <option value="none">Sem perfil / Sem tag</option>
-          {tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </select>
+      <div role="search" aria-label="Busca de usuários" className="mb-4 flex flex-wrap items-end gap-3 border-b border-[var(--color-border)] pb-3">
+        <div className="min-w-0 flex-[1_1_16rem]">
+          <Input ref={searchInput} label="Buscar por nome, e-mail ou matrícula" type="search" maxLength={254} value={search}
+            onChange={event => setSearch(event.target.value)} />
+        </div>
+        <label className="flex min-w-0 flex-[1_1_11rem] flex-col gap-1.5 text-sm font-medium xl:flex-[0_1_13rem]">
+          Tag
+          <select value={filterTag} disabled={!tagsReady} onChange={event => changeTagFilter(event.target.value)}
+            className="min-h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+            <option value="all">Todas as tags</option>
+            <option value="none">Sem tag</option>
+            {tags.map(tag => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
+          </select>
+        </label>
       </div>
-
-      {/* Table */}
-      <div className="overflow-x-auto rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-sm">
-        <table className="w-full min-w-[50rem] text-left text-sm">
-          <thead className="border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)] text-xs font-semibold uppercase tracking-wide text-[var(--color-text-subtle)]">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p role="status" className="text-sm text-[var(--color-text-subtle)]">
+          {!loading && !loadError && `${total} ${total === 1 ? "usuário encontrado" : "usuários encontrados"}`}
+        </p>
+        <Button className="w-auto py-2.5 text-sm sm:min-w-0 [.dark_&]:text-slate-950"
+          aria-haspopup="dialog" disabled={!tagsReady || !tags.some(tag => tag.assignable)} onClick={event => {
+            editorTrigger.current = event.currentTarget;
+            setAccessType("local");
+            setCpf("");
+            setFormModal({ mode: "create", user: { ...EMPTY_USER } });
+          }}>Novo usuário</Button>
+      </div>
+      {loadError && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-[var(--color-danger)]">Não foi possível carregar os usuários.</p>
+          <Button variant="secondary" onClick={retry}>Tentar novamente</Button>
+        </div>
+      )}
+      {tagError && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-[var(--color-danger)]">Não foi possível carregar as opções de tag.</p>
+          <Button variant="secondary" onClick={retryTags}>Recarregar tags</Button>
+        </div>
+      )}
+      <div ref={results} role="region" aria-label="Resultados da busca de usuários" tabIndex={-1}
+        className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+        <table role="table" aria-label="Usuários cadastrados" className="block w-full text-left text-sm xl:table">
+          <thead role="rowgroup" className="sr-only xl:not-sr-only xl:table-header-group border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)]">
             <tr>
               <th className="px-4 py-3">Usuário</th>
               <th className="px-4 py-3">Matrícula</th>
-              <th className="px-4 py-3">Perfil</th>
+              <th className="px-4 py-3">Tag</th>
               <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3 hidden md:table-cell">Desde</th>
+              <th className="px-4 py-3">Desde</th>
               <th className="px-4 py-3 text-right">Ações</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[var(--color-border)]">
+          <tbody role="rowgroup" className="block xl:table-row-group divide-y divide-[var(--color-border)]">
             {loading ? (
-               <tr><td colSpan={6} className="px-4 py-4 text-center text-[var(--color-text-subtle)]">Carregando...</td></tr>
-            ) : filtered.length === 0 ? (
-               <tr><td colSpan={6} className="px-4 py-4 text-center text-[var(--color-text-subtle)]">Nenhum usuário encontrado.</td></tr>
-            ) : filtered.map((u) => (
-              <tr key={u.id} className="hover:bg-[var(--color-bg-subtle)]/50">
-                <td className="px-4 py-3">
+               <tr className="block xl:table-row"><td colSpan={6} className="block p-4 text-center xl:table-cell"><span role="status">Carregando…</span></td></tr>
+            ) : users.length === 0 && !loadError ? (
+               <tr className="block xl:table-row"><td colSpan={6} className="block p-4 text-center xl:table-cell">Nenhum usuário encontrado.</td></tr>
+            ) : users.map((u) => (
+              <tr key={u.id} role="row" className="grid grid-cols-2 items-center gap-2 p-3 hover:bg-[var(--color-bg-subtle)]/50 xl:table-row">
+                <td role="cell" className="col-span-2 min-w-0 break-words xl:px-3 xl:py-2.5">
                   <div className="flex items-center gap-3">
                     <UserAvatarCell name={u.name} avatarUrl={u.avatarUrl} />
                     <div>
@@ -221,26 +282,36 @@ function AdminUsersContent() {
                     </div>
                   </div>
                 </td>
-                <td className="px-4 py-3 font-mono text-xs text-[var(--color-text-subtle)]">{u.matricula ?? "—"}</td>
-                <td className="px-4 py-3">
-                  <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold" style={{ backgroundColor: getTagColor(u.tagId) + "20", color: getTagColor(u.tagId) }}>
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: getTagColor(u.tagId) }} />
-                    {getTagName(u.tagId)}
+                <td role="cell" className="min-w-0 break-words text-xs tabular-nums text-[var(--color-text-subtle)] xl:px-3 xl:py-2.5"><span aria-hidden="true" className="mr-1 xl:hidden">Matrícula</span>{u.matricula ?? "—"}</td>
+                <td role="cell" className="min-w-0 break-words xl:px-3 xl:py-2.5">
+                  <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-2.5 py-1 text-xs font-semibold">
+                    {u.tagId && <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: u.tag?.color ?? tags.find(tag => tag.id === u.tagId)?.color }} />}
+                    {tagName(u)}
                   </span>
                 </td>
-                <td className="px-4 py-3">
-                  <button type="button" onClick={() => toggleStatus(u)} aria-label={u.isActive ? "Desativar" : "Ativar"}
+                <td role="cell" className="whitespace-nowrap xl:px-3 xl:py-2.5">
+                  <button type="button" onClick={() => toggleStatus(u)} aria-label={`${u.isActive ? "Desativar" : "Ativar"} ${u.name} (${u.email})`}
                     className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${u.isActive ? "bg-[var(--color-primary)]" : "bg-[var(--color-border-strong)]"}`}
                   >
                     <span className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-lg transition ${u.isActive ? "translate-x-5" : "translate-x-0"}`} />
                   </button>
                   <span className="ml-2 text-xs text-[var(--color-text-subtle)]">{u.isActive ? "Ativo" : "Inativo"}</span>
                 </td>
-                <td className="hidden px-4 py-3 text-[var(--color-text-subtle)] md:table-cell">{formatDate(u.createdAt)}</td>
-                <td className="px-4 py-3 text-right">
+                <td role="cell" className="text-xs tabular-nums text-[var(--color-text-subtle)] xl:px-3 xl:py-2.5"><span aria-hidden="true" className="mr-1 xl:hidden">Desde</span>{formatDate(u.createdAt)}</td>
+                <td role="cell" className="col-span-2 xl:px-3 xl:py-2.5">
                   <div className="flex justify-end gap-1">
-                    <button type="button" onClick={() => setFormModal({ mode: "edit", user: { ...u } })} className="rounded px-2 py-1 text-xs font-medium text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]">Editar</button>
-                    <button type="button" onClick={() => setDeleteModal(u)} className="rounded px-2 py-1 text-xs font-medium text-[var(--color-danger)] hover:bg-red-50 dark:hover:bg-red-950/30">Excluir</button>
+                    <button type="button" aria-haspopup="dialog" aria-label={`Editar ${u.name} (${u.email})`}
+                      onClick={event => {
+                        editorTrigger.current = event.currentTarget;
+                        setFormModal({ mode: "edit", initialTagId: u.tagId ?? "", user: { ...u, tagId: u.tagId ?? "" } });
+                      }}
+                      className="min-h-10 rounded px-2 py-1 text-sm font-medium text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]">Editar</button>
+                    <button type="button" aria-haspopup="dialog" aria-label={`Excluir ${u.name} (${u.email})`}
+                      onClick={event => {
+                        editorTrigger.current = event.currentTarget;
+                        setDeleteModal(u);
+                      }}
+                      className="min-h-10 rounded px-2 py-1 text-sm font-medium text-[var(--color-danger)] hover:bg-red-50 dark:hover:bg-red-950/30">Excluir</button>
                   </div>
                 </td>
               </tr>
@@ -248,108 +319,147 @@ function AdminUsersContent() {
           </tbody>
         </table>
       </div>
+      <Pagination label="Páginas de usuários" page={page} totalPages={totalPages}
+        onPageChange={next => { results.current?.focus(); setPage(next); }} />
 
-      {/* Create/Edit Modal */}
       {formModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setFormModal(null)}>
-          <div className="w-full max-w-lg rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h2 className="text-lg font-semibold text-[var(--color-text)]">{formModal.mode === "create" ? "Novo Usuário" : "Editar Usuário"}</h2>
-            <div className="mt-4 space-y-4">
+        <UserAccessDialog title={formModal.mode === "create" ? "Novo usuário" : "Editar usuário"} busy={saving} onClose={closeForm}>
+          {formModal.mode === "edit" && (
+            <div className="mt-2 break-words border-b border-[var(--color-border)] pb-3 text-sm text-[var(--color-text-subtle)]">
+              {formModal.user.sigaaIdentity
+                ? (formModal.user.sigaaIdentity.provider ? ACCESS_LABELS[formModal.user.sigaaIdentity.provider] : "Conta institucional")
+                : "Conta local"}
+            </div>
+          )}
+          <form noValidate onSubmit={event => { event.preventDefault(); void handleSave(); }}>
+            <fieldset disabled={saving} className="mt-4 min-w-0 space-y-4">
+              {formModal.mode === "create" && (
+                <fieldset>
+                  <legend className="mb-2 text-sm font-medium">Tipo de acesso</legend>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(Object.keys(ACCESS_LABELS) as UserAccessType[]).map(type => (
+                      <label key={type} className="flex min-h-11 cursor-pointer items-center justify-center gap-1 rounded-lg border border-[var(--color-border)] px-1 text-center text-xs font-medium has-checked:border-[var(--color-primary)] has-checked:bg-[var(--color-bg-subtle)] sm:text-sm">
+                        <input type="radio" name="user-access-type" value={type} checked={accessType === type}
+                          aria-describedby="user-access-help" onChange={() => {
+                            setAccessType(type);
+                            setErrors({});
+                            setDialogError("");
+                          }} />
+                        {ACCESS_LABELS[type]}
+                      </label>
+                    ))}
+                  </div>
+                  <p id="user-access-help" className="mt-2 text-xs text-[var(--color-text-subtle)]">
+                    {institutional ? "O usuário entra com CPF e senha institucional e confirma o e-mail no primeiro acesso."
+                      : "O usuário entra com o e-mail e troca a senha provisória no primeiro acesso."}
+                  </p>
+                </fieldset>
+              )}
               <div>
                 <label htmlFor="user-name" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Nome Completo *</label>
-                <input id="user-name" type="text" value={formModal.user.name} onChange={(e) => setFormModal({ ...formModal, user: { ...formModal.user, name: e.target.value } })} className={inputClass("name")} />
-                {errors.name && <p className="mt-1 text-xs text-[var(--color-danger)]">{errors.name}</p>}
+                <input id="user-name" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? "user-name-error" : undefined} type="text" value={formModal.user.name} onChange={(e) => setFormModal({ ...formModal, user: { ...formModal.user, name: e.target.value } })} className={inputClass("name")} />
+                {errors.name && <p id="user-name-error" className="mt-1 text-xs text-[var(--color-danger)]">{errors.name}</p>}
               </div>
               <div>
-                <label htmlFor="user-email" className="mb-1 block text-sm font-medium text-[var(--color-text)]">E-mail *</label>
-                <input id="user-email" type="email" value={formModal.user.email} onChange={(e) => setFormModal({ ...formModal, user: { ...formModal.user, email: e.target.value } })} className={inputClass("email")} />
-                {errors.email && <p className="mt-1 text-xs text-[var(--color-danger)]">{errors.email}</p>}
+                <label htmlFor="user-email" className="mb-1 block text-sm font-medium text-[var(--color-text)]">{institutional ? "E-mail de contato (opcional)" : "E-mail *"}</label>
+                <input id="user-email" aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? "user-email-error" : undefined} type="email" value={formModal.user.email} onChange={(e) => setFormModal({ ...formModal, user: { ...formModal.user, email: e.target.value } })} className={inputClass("email")} />
+                {errors.email && <p id="user-email-error" className="mt-1 text-xs text-[var(--color-danger)]">{errors.email}</p>}
               </div>
+              {institutional && (
+                <div>
+                  <label htmlFor="user-cpf" className="mb-1 block text-sm font-medium">CPF *</label>
+                  <input id="user-cpf" type="text" inputMode="numeric" maxLength={14} value={cpf}
+                    aria-invalid={Boolean(errors.cpf)} aria-describedby={errors.cpf ? "user-cpf-error" : undefined}
+                    onChange={event => setCpf(event.target.value)} className={inputClass("cpf")} />
+                  {errors.cpf && <p id="user-cpf-error" className="mt-1 text-xs text-[var(--color-danger)]">{errors.cpf}</p>}
+                </div>
+              )}
+              {formModal.mode === "edit" && (
+                <div>
+                  <label htmlFor="user-matricula" className="mb-1 block text-sm font-medium">Matrícula (opcional)</label>
+                  <input id="user-matricula" type="text" value={formModal.user.matricula ?? ""} onChange={event => setFormModal({ ...formModal, user: { ...formModal.user, matricula: event.target.value } })} className={inputClass("matricula")} />
+                </div>
+              )}
               <div>
-                <label htmlFor="user-matricula" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Matrícula *</label>
-                <input id="user-matricula" type="text" value={formModal.user.matricula ?? ""} onChange={(e) => setFormModal({ ...formModal, user: { ...formModal.user, matricula: e.target.value } })} className={inputClass("matricula")} />
-                {errors.matricula && <p className="mt-1 text-xs text-[var(--color-danger)]">{errors.matricula}</p>}
-              </div>
-              <div>
-                <label htmlFor="user-tag" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Perfil *</label>
-                <select id="user-tag" value={formModal.user.tagId ?? ""} onChange={(e) => setFormModal({ ...formModal, user: { ...formModal.user, tagId: e.target.value } })}
+                <label htmlFor="user-tag" className="mb-1 block text-sm font-medium text-[var(--color-text)]">{formModal.mode === "create" ? "Tag *" : "Tag"}</label>
+                <select id="user-tag" disabled={!tagsReady} aria-invalid={Boolean(errors.tagId)} aria-describedby={errors.tagId ? "user-tag-error" : undefined} value={formModal.user.tagId ?? ""} onChange={(e) => setFormModal({ ...formModal, user: { ...formModal.user, tagId: e.target.value } })}
                   className={inputClass("tagId")}
                 >
-                  <option value="" disabled>Selecione um perfil...</option>
-                  {tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  <option value="" disabled={formModal.mode === "create"}>{formModal.mode === "create" ? "Selecione uma tag" : "Sem tag"}</option>
+                  {formModal.initialTagId && !tags.some(tag => tag.id === formModal.initialTagId) && (
+                    <option value={formModal.initialTagId}>{tagName(formModal.user)}</option>
+                  )}
+                  {tags.map(tag => <option key={tag.id} value={tag.id} disabled={!tag.assignable && tag.id !== formModal.initialTagId}>
+                    {tag.name}{!tag.assignable && tag.id !== formModal.initialTagId ? " (fora do seu acesso)" : ""}
+                  </option>)}
                 </select>
-                {errors.tagId && <p className="mt-1 text-xs text-[var(--color-danger)]">{errors.tagId}</p>}
+                {errors.tagId && <p id="user-tag-error" className="mt-1 text-xs text-[var(--color-danger)]">{errors.tagId}</p>}
               </div>
-            </div>
-            <div className="mt-6 flex justify-end gap-3">
-              <Button type="button" variant="secondary" onClick={() => { setFormModal(null); setErrors({}); }}>Cancelar</Button>
-              <Button type="button" onClick={handleSave}>{formModal.mode === "create" ? "Cadastrar" : "Salvar"}</Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal de Senha Provisória Gerada */}
-      {createdTempPasswordModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-fade-in" onClick={() => setCreatedTempPasswordModal(null)}>
-          <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl space-y-4 animate-slide-up" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <div>
-              <h2 className="text-lg font-bold text-[var(--color-text)]">Usuário Cadastrado com Sucesso!</h2>
-              <p className="mt-1 text-xs text-[var(--color-text-subtle)]">{createdTempPasswordModal.name} ({createdTempPasswordModal.email})</p>
-            </div>
-
-            <div className="rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] p-4 text-center">
-              <p className="text-xs font-semibold text-[var(--color-text-subtle)]">Senha Provisória Gerada (6 dígitos):</p>
-              <div className="mt-2 flex items-center justify-center gap-3">
-                <span className="font-mono text-2xl font-extrabold tracking-widest text-[var(--color-primary)]">
-                  {createdTempPasswordModal.tempPassword}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(createdTempPasswordModal.tempPassword);
-                    addToast({ title: "Copiado!", message: "Senha copiada para a área de transferência", variant: "success" });
-                  }}
-                  className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--color-text)] transition-all hover:bg-[var(--color-bg-subtle)] active:scale-95"
-                >
-                  Copiar
-                </button>
-              </div>
-            </div>
-
-            <p className="text-xs leading-relaxed text-[var(--color-warning)] font-medium bg-amber-500/10 p-3 rounded-xl border border-amber-500/20">
-              Aviso: Esta senha de 6 dígitos só é exibida <strong>uma única vez nesta tela</strong>. Forneça-a ao usuário para que ele possa realizar a troca obrigatória no primeiro acesso.
-            </p>
-
-            <div className="flex justify-end pt-2">
-              <Button type="button" onClick={() => setCreatedTempPasswordModal(null)}>
-                Entendido
+            </fieldset>
+            {dialogError && <p role="alert" className="mt-3 text-sm text-[var(--color-danger)]">{dialogError}</p>}
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <Button variant="secondary" disabled={saving} onClick={closeForm}>Cancelar</Button>
+              <Button type="submit" disabled={saving} className="[.dark_&]:text-slate-950">
+                {saving ? "Salvando…" : formModal.mode === "create" ? "Cadastrar" : "Salvar"}
               </Button>
             </div>
-          </div>
-        </div>
+          </form>
+        </UserAccessDialog>
       )}
 
-      {/* Delete Modal */}
-      {deleteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setDeleteModal(null)}>
-          <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h2 className="text-lg font-semibold text-[var(--color-text)]">
-              Confirmar Exclusão Permanente
-            </h2>
-            <p className="mt-2 text-sm text-[var(--color-text-subtle)]">
-              Tem certeza que deseja excluir permanentemente o usuário &quot;{deleteModal.name}&quot;?
-              Todos os dados associados (notificações, permissões) serão removidos.
-            </p>
-            <p className="mt-2 text-sm font-semibold text-[var(--color-danger)]">
-              Esta ação NÃO pode ser desfeita.
-            </p>
-            <div className="mt-6 flex justify-end gap-3">
-              <Button type="button" variant="secondary" onClick={() => setDeleteModal(null)}>Cancelar</Button>
-              <button type="button" onClick={handleDelete} className="rounded-xl bg-[var(--color-danger)] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-700">Excluir Permanentemente</button>
+      {createdTempPasswordModal && !formModal && (
+        <UserAccessDialog title="Usuário cadastrado" onClose={closeTemporaryPassword}>
+          <p className="my-3 break-words text-sm text-[var(--color-text-subtle)]">{createdTempPasswordModal.name} ({createdTempPasswordModal.email})</p>
+
+          <div className="rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] p-4 text-center">
+            <p className="text-xs font-semibold text-[var(--color-text-subtle)]">Senha Provisória Gerada (6 dígitos):</p>
+            <div className="mt-2 flex items-center justify-center gap-3">
+              <span className="font-mono text-2xl font-extrabold tracking-widest text-[var(--color-primary)]">
+                {createdTempPasswordModal.tempPassword}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(createdTempPasswordModal.tempPassword);
+                  addToast({ title: "Copiado!", message: "Senha copiada para a área de transferência", variant: "success" });
+                }}
+                className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--color-text)] transition-all hover:bg-[var(--color-bg-subtle)] active:scale-95"
+              >
+                Copiar
+              </button>
             </div>
           </div>
-        </div>
+
+          <p className="mt-3 text-xs leading-relaxed text-[var(--color-text)] font-medium bg-amber-500/10 p-3 rounded-xl border border-amber-500/20">
+            Aviso: Esta senha de 6 dígitos só é exibida <strong>uma única vez nesta tela</strong>. Forneça-a ao usuário para que ele possa realizar a troca obrigatória no primeiro acesso.
+          </p>
+
+          <div className="flex justify-end pt-2">
+            <Button type="button" onClick={closeTemporaryPassword}>
+              Entendido
+            </Button>
+          </div>
+        </UserAccessDialog>
+      )}
+
+      {deleteModal && (
+        <UserAccessDialog title="Excluir usuário" busy={saving} onClose={closeDelete}>
+          <div className="my-3 break-words text-sm">
+            <p className="font-semibold">{deleteModal.name}</p>
+            <p className="text-[var(--color-text-subtle)]">{deleteModal.email}</p>
+          </div>
+          <p className="text-sm text-[var(--color-text-subtle)]">Para excluir uma conta com histórico, desative-a e finalize todos os empréstimos em aberto. O sistema remove os dados da conta e preserva os empréstimos encerrados.</p>
+          <p className="mt-2 text-sm font-semibold text-[var(--color-danger)]">
+            A exclusão é permanente.
+          </p>
+          {dialogError && <p role="alert" className="mt-3 text-sm text-[var(--color-danger)]">{dialogError}</p>}
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <Button variant="secondary" disabled={saving} onClick={closeDelete}>Cancelar</Button>
+            <Button variant="ghost" disabled={saving} onClick={() => void handleDelete()} className="text-[var(--color-danger)]">
+              {saving ? "Excluindo…" : "Excluir permanentemente"}
+            </Button>
+          </div>
+        </UserAccessDialog>
       )}
     </div>
   );
@@ -357,8 +467,10 @@ function AdminUsersContent() {
 
 export default function AdminUsersPage() {
   return (
-    <Suspense fallback={<div className="p-6 text-sm text-[var(--color-text-subtle)]">Carregando usuários...</div>}>
-      <AdminUsersContent />
-    </Suspense>
+    <AdminGate>
+      <Suspense fallback={<div className="p-6 text-sm text-[var(--color-text-subtle)]">Carregando usuários...</div>}>
+        <AdminUsersContent />
+      </Suspense>
+    </AdminGate>
   );
 }

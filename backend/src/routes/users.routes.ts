@@ -1,10 +1,12 @@
 import { Router, type Router as RouterType } from 'express';
-import { requireAuth } from '../middlewares/auth';
-import { requirePermission } from '../middlewares/auth';
+import { requireAuth, requirePermission } from '../middlewares/auth';
 import {
   getUsers,
+  getDirectoryTagOptions,
+  searchUsers,
   getUserById,
   updateUser,
+  updateUserTag,
   createUser,
   deleteUser,
   updateUserPermissionOverride,
@@ -13,16 +15,18 @@ import {
 const router: RouterType = Router();
 
 router.use(requireAuth);
-// Admin ou 'gerenciar_usuarios'
-router.use(requirePermission('gerenciar_usuarios'));
+const manageUsers = requirePermission('gerenciar_usuarios');
+const manageAccess = requirePermission('gerenciar_acessos');
+const readDirectory = requirePermission('gerenciar_usuarios', 'gerenciar_acessos');
 
-router.get('/', getUsers);
-router.post('/', createUser);
-router.get('/:id', getUserById);
-router.put('/:id', updateUser);
-router.delete('/:id', deleteUser);
-
-// Rota específica para override de permissão
-router.put('/:id/permissions/:tagId', updateUserPermissionOverride);
+router.get('/', manageUsers, getUsers);
+router.post('/', manageUsers, createUser);
+router.post('/search', readDirectory, searchUsers);
+router.get('/tag-options', readDirectory, getDirectoryTagOptions);
+router.get('/:id', manageUsers, getUserById);
+router.put('/:id', manageUsers, updateUser);
+router.delete('/:id', manageUsers, deleteUser);
+router.put('/:id/tag', manageAccess, updateUserTag);
+router.put('/:id/permissions/:tagId', manageAccess, updateUserPermissionOverride);
 
 export default router;

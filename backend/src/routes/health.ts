@@ -1,43 +1,50 @@
-import { Router, type Router as RouterType } from 'express';
+import { Router, type Router as RouterType, type Response } from 'express';
 import { prisma } from '../config/database';
 import { sendSuccess } from '../utils/response';
 
 const router: RouterType = Router();
 
-/**
- * GET /api/health
- * Reports database connectivity and readiness to read user onboarding flags.
- */
+function unavailable(res: Response, database: 'connected' | 'disconnected', component?: string) {
+  res.status(503).json({
+    success: false,
+    message: 'API ainda indisponível.',
+    data: { status: 'degraded', database, readiness: 'not_ready', ...(component && { component }) },
+  });
+}
+
 router.get('/', async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
   try {
     await prisma.$queryRaw`SELECT 1`;
   } catch {
-    sendSuccess(
-      res,
-      { status: 'degraded', database: 'disconnected', readiness: 'not_ready' },
-      'Server running but database unavailable'
-    );
-    return;
+    return unavailable(res, 'disconnected');
   }
 
+  let component = 'users';
   try {
     await prisma.user.findFirst({
-      select: { mustChangePassword: true, mustCompleteProfile: true },
+      select: { mustChangePassword: true, mustCompleteProfile: true, phoneVerifiedAt: true, deletedAt: true },
     });
+    component = 'institutional-identity';
+    await prisma.sigaaIdentity.findFirst({ select: { provider: true } });
+    component = 'loans';
+    await prisma.loan.findFirst({
+      where: { status: 'in_review' },
+      select: { returnCondition: true, returnObservation: true },
+    });
+    component = 'inventory';
+    await prisma.inventoryItem.findFirst({
+      select: { availableQuantity: true, quarantinedQuantity: true },
+    });
+    component = 'loan-request-calendar';
+    await prisma.loanRequestCalendar.findFirst({ select: { id: true } });
+    component = 'loan-request-calendar-events';
+    await prisma.loanRequestCalendarEvent.findFirst();
   } catch {
-    sendSuccess(
-      res,
-      { status: 'ok', database: 'connected', readiness: 'not_ready' },
-      'Server running but user data unavailable'
-    );
-    return;
+    return unavailable(res, 'connected', component);
   }
 
-  sendSuccess(
-    res,
-    { status: 'ok', database: 'connected', readiness: 'ready' },
-    'Server is healthy'
-  );
+  sendSuccess(res, { status: 'ok', database: 'connected', readiness: 'ready' }, 'Server is healthy');
 });
 
 export default router;

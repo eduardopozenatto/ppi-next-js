@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { effectivePermissions } from '../utils/permissions';
-import { notifyLoanDecision } from '../services/loan-notifications';
+import { notifyLoanDecision, notifyLoansChanged, notifyNotificationsChanged } from '../services/loan-notifications';
 import { prisma } from '../config/database';
 import { AppError } from '../middlewares/errorHandler';
 import { sendPaginated, sendSuccess, sendCreated } from '../utils/response';
@@ -8,19 +8,26 @@ import {
   createLoanSchema,
   isWeekdayDueDate,
   loanCalendarDay,
+  LOAN_CAMPUS_TIME_ZONE,
   updateLoanStatusSchema,
   updateOwnLoanSchema,
   loanQuerySchema,
+  ownLoanQuerySchema,
   loanSearchSchema,
 } from '../schemas/loan.schema';
-import type { Prisma } from '../generated/prisma/client';
+import { Prisma } from '../generated/prisma/client';
 import { z } from 'zod';
 import { LoanStatus } from '../generated/prisma/enums';
+import { returnScheduleWindow } from '../utils/loan-calendar-sql';
+import { awaitingDecision } from '../utils/loan-status';
+import { businessDaysBetween } from '../utils/business-days';
+import { ensureLoanRequestsOpen } from '../services/loan-request-calendar';
+import { isQuarantineBalanceConflict, restoreReturnedStock } from '../services/inventory-quarantine';
 
-const campusDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' });
+const campusDay = new Intl.DateTimeFormat('en-CA', { timeZone: LOAN_CAMPUS_TIME_ZONE });
 
 function pastDue(dueDate: Date, now: Date): boolean {
-  return loanCalendarDay(dueDate) < campusDay.format(now);
+  return businessDaysBetween(loanCalendarDay(dueDate), campusDay.format(now)) > 0;
 }
 
 /**
@@ -31,17 +38,129 @@ function getParam(value: string | string[] | undefined): string {
   return value ?? '';
 }
 
-export async function listLoans(
+export const loanDetails = {
+  borrower: { select: { name: true, email: true } },
+  items: true,
+} satisfies Prisma.LoanInclude;
+
+export function formatLoan(l: Prisma.LoanGetPayload<{ include: typeof loanDetails }>) {
+  return {
+    id: l.id,
+    borrowerId: l.borrowerId,
+    borrowerName: l.borrower.name,
+    borrowerEmail: l.borrower.email,
+    items: l.items.map((i) => ({
+      id: i.id,
+      inventoryItemId: i.inventoryItemId,
+      inventoryItemName: i.inventoryItemName,
+      quantity: i.quantity,
+      damagedQuantity: i.damagedQuantity,
+    })),
+    status: l.status,
+    loanDate: l.loanDate.toISOString(),
+    dueDate: l.dueDate.toISOString(),
+    returnedDate: l.returnedDate?.toISOString(),
+    notes: l.notes,
+    labObservation: l.labObservation,
+    returnedLate: l.returnedDate ? pastDue(l.dueDate, l.returnedDate) : l.returnedLate,
+    returnCondition: l.returnCondition,
+    returnObservation: l.returnObservation,
+    pastDue: l.status === LoanStatus.active && pastDue(l.dueDate, new Date()),
+    createdAt: l.createdAt.toISOString(),
+    updatedAt: l.updatedAt.toISOString(),
+  };
+}
+
+export function getOwnLoan(req: Request, res: Response, next: NextFunction) {
+  return getLoan(req, res, next, true);
+}
+
+export function getQueueLoan(req: Request, res: Response, next: NextFunction) {
+  return getLoan(req, res, next, false);
+}
+
+async function getLoan(req: Request, res: Response, next: NextFunction, own: boolean) {
+  try {
+    if (!req.user) throw new AppError('Usuário não autenticado', 401);
+    const loan = await prisma.loan.findFirst({
+      where: { id: getParam(req.params.id), ...(own && { borrowerId: req.user.id }) },
+      include: loanDetails,
+    });
+    if (!loan) throw new AppError('Empréstimo não encontrado', 404);
+    sendSuccess(res, formatLoan(loan));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export function listOwnLoans(req: Request, res: Response, next: NextFunction) {
+  return listLoans(req, res, next, 'own');
+}
+
+export function listAdministrativeLoans(req: Request, res: Response, next: NextFunction) {
+  return listLoans(req, res, next, 'administrative');
+}
+
+const returnScheduleQuery = z.object({
+  group: z.enum(['overdue', 'today', 'upcoming']).default('today'),
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+});
+const schedulePageSize = 10;
+
+export async function listReturnSchedule(req: Request, res: Response, next: NextFunction) {
+  try {
+    const parsed = returnScheduleQuery.safeParse(req.query);
+    if (!parsed.success) throw new AppError('Grupo ou página inválidos.', 400);
+    const { group, page } = parsed.data;
+    const { openLoans, conditions } = returnScheduleWindow(campusDay.format(new Date()));
+
+    const { loans, total } = await prisma.$transaction(async tx => {
+      const [selection] = await tx.$queryRaw<{ ids: string[]; total: number }[]>(Prisma.sql`
+        WITH open_loans AS (${openLoans}),
+        matching AS (
+          SELECT id, due_day
+          FROM open_loans
+          WHERE ${conditions[group]}
+        )
+        SELECT count(*)::int AS total,
+          ARRAY(SELECT id FROM matching ORDER BY due_day, id
+                LIMIT ${schedulePageSize} OFFSET ${(page - 1) * schedulePageSize}) AS ids
+        FROM matching
+      `);
+      const rows = selection.ids.length ? await tx.loan.findMany({
+        where: { id: { in: selection.ids } },
+        include: loanDetails,
+      }) : [];
+      const byId = new Map(rows.map(row => [row.id, row]));
+      const loans = selection.ids.flatMap(id => {
+        const row = byId.get(id);
+        return row ? [formatLoan(row)] : [];
+      });
+      return { loans, total: selection.total };
+    }, { isolationLevel: 'RepeatableRead' });
+
+    sendPaginated(res, loans, total, page, schedulePageSize);
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function listLoans(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
+  scope: 'own' | 'administrative'
 ): Promise<void> {
   try {
-    const searchInput = req.method === 'POST' ? loanSearchSchema.parse(req.body) : undefined;
-    const { status, page, limit } = loanQuerySchema.parse(searchInput ?? req.query);
+    if (!req.user) throw new AppError('Usuário não autenticado', 401);
+    const searchInput = scope === 'administrative' && req.method === 'POST' ? loanSearchSchema.parse(req.body) : undefined;
+    const query = searchInput
+      ? { ...searchInput, limit: 10 }
+      : (scope === 'own' ? ownLoanQuerySchema : loanQuerySchema).parse(req.query);
+    const { status, page, limit } = query;
     const whereClause: Prisma.LoanWhereInput = {};
-    if (searchInput) {
-      const term = searchInput.search;
+    const term = searchInput?.search;
+    if (term) {
       if (/^(?:\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/.test(term)) {
         whereClause.borrower = { sigaaIdentity: { cpf: term.replace(/[.-]/g, '') } };
       } else {
@@ -53,56 +172,30 @@ export async function listLoans(
       }
     }
 
-    // Se o usuário não tem permissão para gerenciar empréstimos de todos, ele só vê os dele.
-    if (
-      !req.user?.userPermissions.aprovar_emprestimos &&
-      !req.user?.userPermissions.gerenciar_itens
-    ) {
-      whereClause.borrowerId = req.user?.id;
+    if (scope === 'own') whereClause.borrowerId = req.user.id;
+    else if (searchInput?.borrowerId) {
+      whereClause.borrowerId = searchInput.borrowerId;
+      if (searchInput.excludeLoanId) whereClause.id = { not: searchInput.excludeLoanId };
     }
 
     if (status) {
-      whereClause.status = status;
+      if (status === 'in_progress') whereClause.status = { in: [LoanStatus.active, LoanStatus.overdue] };
+      else if (status === 'awaiting_decision') whereClause.status = { in: awaitingDecision };
+      else if (status === 'open') whereClause.status = { in: ['pending', 'in_review', 'active', 'overdue'] };
+      else if (status === 'history') whereClause.status = { in: ['returned', 'cancelled'] };
+      else whereClause.status = status;
     }
 
     const total = await prisma.loan.count({ where: whereClause });
     const loans = await prisma.loan.findMany({
       where: whereClause,
-      include: {
-        borrower: {
-          select: { name: true, email: true },
-        },
-        items: true,
-      },
+      include: loanDetails,
       skip: (page - 1) * limit,
       take: limit,
       orderBy: [{ loanDate: 'desc' }, { id: 'desc' }],
     });
 
-    // Formatar de acordo com Loan no Frontend (O frontend espera arrays de `items`, `borrowerName` string root).
-    const formattedLoans = loans.map((l) => ({
-      id: l.id,
-      borrowerId: l.borrowerId,
-      borrowerName: l.borrower.name,
-      borrowerEmail: l.borrower.email,
-      items: l.items.map((i) => ({
-        inventoryItemId: i.inventoryItemId,
-        inventoryItemName: i.inventoryItemName,
-        quantity: i.quantity,
-      })),
-      status: l.status,
-      loanDate: l.loanDate.toISOString(),
-      dueDate: l.dueDate.toISOString(),
-      returnedDate: l.returnedDate?.toISOString(),
-      notes: l.notes,
-      labObservation: l.labObservation,
-      returnedLate: l.returnedLate,
-      pastDue: l.status === LoanStatus.active && pastDue(l.dueDate, new Date()),
-      createdAt: l.createdAt.toISOString(),
-      updatedAt: l.updatedAt.toISOString(),
-    }));
-
-    sendPaginated(res, formattedLoans, total, page, limit);
+    sendPaginated(res, loans.map(formatLoan), total, page, limit);
   } catch (err) {
     if (err instanceof z.ZodError) {
       next(
@@ -112,6 +205,14 @@ export async function listLoans(
       next(err);
     }
   }
+}
+
+async function reserveStock(tx: Prisma.TransactionClient, itemId: string, quantity: number) {
+  const { count } = await tx.inventoryItem.updateMany({
+    where: { id: itemId, isActive: true, availableQuantity: { gte: quantity } },
+    data: { availableQuantity: { decrement: quantity } },
+  });
+  if (count !== 1) throw new AppError('A disponibilidade de um item mudou. Confira o estoque e tente novamente.', 409);
 }
 
 export async function createLoan(
@@ -153,10 +254,15 @@ export async function createLoan(
 
     // Cria a transação pois os dados devem ser decrementados da availableQuantity de cada Item
     const result = await prisma.$transaction(async (tx) => {
+      await ensureLoanRequestsOpen(tx);
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${borrowerId} FOR KEY SHARE`;
+      const borrower = await tx.user.findUnique({ where: { id: borrowerId, deletedAt: null }, select: { id: true } });
+      if (!borrower) throw new AppError('A conta do solicitante foi excluída.', 409);
+
       // Confirma e captura todos os items solicitados
       const itensComDetalhes = [];
 
-      for (const loanReq of data.items) {
+      for (const loanReq of [...data.items].sort((a, b) => a.inventoryItemId.localeCompare(b.inventoryItemId))) {
         const itemDb = await tx.inventoryItem.findUnique({
           where: { id: loanReq.inventoryItemId },
         });
@@ -195,13 +301,7 @@ export async function createLoan(
           requestedQty: loanReq.quantity,
         });
 
-        // Deduz da available Quantity (como uma Reserva)
-        await tx.inventoryItem.update({
-          where: { id: itemDb.id },
-          data: {
-            availableQuantity: { decrement: loanReq.quantity },
-          },
-        });
+        await reserveStock(tx, itemDb.id, loanReq.quantity);
       }
 
       // Se tudo ocorreu bem, cria e atrela
@@ -248,10 +348,12 @@ export async function createLoan(
           })),
         });
       }
-      return newLoan;
+      return { loan: newLoan, notified: approvers.map(user => user.id) };
     });
 
-    sendCreated(res, result, 'Pedido de empréstimo realizado');
+    for (const id of result.notified) notifyNotificationsChanged(id);
+    notifyLoansChanged(borrowerId);
+    sendCreated(res, result.loan, 'Pedido de empréstimo realizado');
   } catch (err) {
     if (err instanceof z.ZodError) {
       next(
@@ -275,31 +377,78 @@ async function releaseReservation(
   }
 }
 
-async function changeOwnPendingLoan(req: Request, data: Prisma.LoanUpdateManyMutationInput) {
+async function replaceReservedItems(
+  tx: Prisma.TransactionClient,
+  loanId: string,
+  requested: { inventoryItemId: string; quantity: number }[],
+) {
+  const previous = await tx.loanItem.findMany({ where: { loanId } });
+  const previousQuantities = new Map<string, number>();
+  const previousNames = new Map<string, string>();
+  for (const item of previous) {
+    previousQuantities.set(item.inventoryItemId, (previousQuantities.get(item.inventoryItemId) ?? 0) + item.quantity);
+    previousNames.set(item.inventoryItemId, item.inventoryItemName);
+  }
+  const requestedQuantities = new Map(requested.map(item => [item.inventoryItemId, item.quantity]));
+  const itemIds = [...new Set([...previousQuantities.keys(), ...requestedQuantities.keys()])]
+    .sort((a, b) => a.localeCompare(b));
+  for (const itemId of itemIds) {
+    const difference = (requestedQuantities.get(itemId) ?? 0) - (previousQuantities.get(itemId) ?? 0);
+    if (difference > 0) await reserveStock(tx, itemId, difference);
+    if (difference < 0) await releaseReservation(tx, [{ inventoryItemId: itemId, quantity: -difference }]);
+  }
+
+  const added = requested.filter(item => !previousNames.has(item.inventoryItemId));
+  const addedNames = await tx.inventoryItem.findMany({
+    where: { id: { in: added.map(item => item.inventoryItemId) } },
+    select: { id: true, name: true },
+  });
+  for (const item of addedNames) previousNames.set(item.id, item.name);
+
+  await tx.loanItem.deleteMany({ where: { loanId } });
+  await tx.loanItem.createMany({
+    data: requested.map(item => ({
+      ...item, loanId, inventoryItemName: previousNames.get(item.inventoryItemId)!,
+    })),
+  });
+}
+
+async function changeOwnPendingLoan(
+  req: Request,
+  data: Prisma.LoanUpdateManyMutationInput,
+  items?: { inventoryItemId: string; quantity: number }[],
+) {
   const borrowerId = req.user?.id;
   if (!borrowerId) throw new AppError('Usuário não autenticado', 401);
 
   const where = { id: getParam(req.params.id), borrowerId };
   await prisma.$transaction(async (tx) => {
+    const cancelling = data.status === LoanStatus.cancelled;
     const { count } = await tx.loan.updateMany({
-      where: { ...where, status: LoanStatus.pending },
-      data,
+      where: { ...where, status: { in: cancelling ? awaitingDecision : [LoanStatus.pending] } },
+      data: { ...data, updatedAt: new Date() },
     });
 
     if (!count) {
       const ownLoan = await tx.loan.findFirst({ where, select: { id: true } });
       if (!ownLoan) throw new AppError('Empréstimo não encontrado', 404);
-      throw new AppError('Este empréstimo não está mais pendente', 409);
+      throw new AppError(cancelling
+        ? 'Este empréstimo já recebeu uma decisão'
+        : 'Somente pedidos pendentes podem ser editados.', 409);
     }
 
-    if (data.status === LoanStatus.cancelled) {
+    if (items) await replaceReservedItems(tx, where.id, items);
+
+    if (cancelling) {
       const items = await tx.loanItem.findMany({
         where: { loanId: where.id },
         select: { inventoryItemId: true, quantity: true },
+        orderBy: { inventoryItemId: 'asc' },
       });
       await releaseReservation(tx, items);
     }
   });
+  notifyLoansChanged(borrowerId);
 }
 
 export async function editOwnPendingLoan(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -309,7 +458,8 @@ export async function editOwnPendingLoan(req: Request, res: Response, next: Next
     return;
   }
   try {
-    await changeOwnPendingLoan(req, result.data);
+    const { items, notes } = result.data;
+    await changeOwnPendingLoan(req, { notes }, items);
     sendSuccess(res, null, 'Empréstimo atualizado');
   } catch (err) {
     next(err);
@@ -332,15 +482,17 @@ export async function updateLoanStatus(
 ): Promise<void> {
   try {
     const id = getParam(req.params.id);
-    const { status, labObservation, dueDate } = updateLoanStatusSchema.parse(req.body);
+    const { status, labObservation, dueDate, returnCondition, returnObservation, damagedItems, expectedUpdatedAt } =
+      updateLoanStatusSchema.parse(req.body);
 
-    const decision = await prisma.$transaction(async (tx) => {
-      const loan = await tx.loan.findUnique({
-        where: { id },
-        include: { items: true },
-      });
+    const result = await prisma.$transaction(async (tx) => {
+      const loan = await tx.loan.findUnique({ where: { id } });
 
       if (!loan) throw new AppError('Empréstimo não encontrado', 404);
+
+      if (expectedUpdatedAt && loan.updatedAt.toISOString() !== expectedUpdatedAt) {
+        throw new AppError('O pedido mudou. Confira os dados atualizados antes de tentar novamente.', 409);
+      }
 
       if (status === LoanStatus.active && loan.borrowerId === req.user?.id) {
         throw new AppError('Você não pode aprovar seu próprio empréstimo', 403);
@@ -355,7 +507,8 @@ export async function updateLoanStatus(
       }
 
       const transitions: Record<LoanStatus, LoanStatus[]> = {
-        pending: [LoanStatus.active, LoanStatus.cancelled],
+        pending: [LoanStatus.in_review, LoanStatus.active, LoanStatus.cancelled],
+        in_review: [LoanStatus.active, LoanStatus.cancelled],
         active: [LoanStatus.overdue, LoanStatus.returned],
         overdue: [LoanStatus.returned],
         returned: [],
@@ -365,7 +518,7 @@ export async function updateLoanStatus(
         throw new AppError('Transição inválida para este empréstimo.', 409);
       }
       if (status === LoanStatus.overdue && !pastDue(loan.dueDate, new Date())) {
-        throw new AppError('O prazo de devolução ainda não terminou.', 409);
+        throw new AppError('Ainda não passou um dia útil após o vencimento.', 409);
       }
 
       if (status === LoanStatus.active) {
@@ -374,16 +527,19 @@ export async function updateLoanStatus(
         if (day <= campusDay.format(new Date())) {
           throw new AppError('A data de devolução deve ser posterior a hoje. Escolha outra data.', 400);
         }
-        const daysFromRequest = (Date.parse(day) - Date.parse(campusDay.format(loan.loanDate))) / 86_400_000;
+        const daysFromRequest = businessDaysBetween(campusDay.format(loan.loanDate), day);
         if (daysFromRequest < 7) {
-          throw new AppError('A devolução deve ser pelo menos 7 dias após o pedido.', 400);
+          throw new AppError('A devolução deve ser pelo menos 7 dias úteis após o pedido.', 400);
         }
         if (!isWeekdayDueDate(effectiveDate)) {
           throw new AppError('Escolha uma data de devolução de segunda a sexta-feira', 400);
         }
       }
 
-      const updatePayload: Prisma.LoanUpdateManyMutationInput = { status, labObservation };
+      const wasAwaitingDecision = awaitingDecision.includes(loan.status);
+      const isDecision = status === LoanStatus.active || status === LoanStatus.cancelled;
+      const updatePayload: Prisma.LoanUpdateManyMutationInput = { status };
+      if (isDecision) updatePayload.labObservation = labObservation;
 
       // Se aprovando e dueDate fornecida pelo admin, atualizar a data de devolução
       if (status === LoanStatus.active && dueDate) {
@@ -397,49 +553,41 @@ export async function updateLoanStatus(
         const returnedDate = new Date();
         updatePayload.returnedDate = returnedDate;
         updatePayload.returnedLate = pastDue(loan.dueDate, returnedDate);
+        updatePayload.returnCondition = returnCondition;
+        updatePayload.returnObservation = returnObservation || undefined;
       }
 
       // Disputa a transição antes de movimentar o estoque, inclusive contra cancelamento pelo titular.
       const { count } = await tx.loan.updateMany({
-        where: { id, status: loan.status },
+        where: { id, status: loan.status, ...(expectedUpdatedAt && { updatedAt: new Date(expectedUpdatedAt) }) },
         data: updatePayload,
       });
       if (!count) throw new AppError('O estado do empréstimo mudou. Atualize e tente novamente.', 409);
 
-      // Regras de negócio de estoque:
-      if (loan.status === LoanStatus.pending) {
-        // Se pending -> active: aumenta o loanedQuantity
-        if (status === LoanStatus.active) {
-          for (const item of loan.items) {
+      // Read the current items after claiming the transition, so a preceding edit is visible.
+      if ((wasAwaitingDecision && isDecision) || status === LoanStatus.returned) {
+        const items = await tx.loanItem.findMany({
+          where: { loanId: id },
+          orderBy: { inventoryItemId: 'asc' },
+        });
+
+        if (status === LoanStatus.cancelled) {
+          await releaseReservation(tx, items);
+        } else if (status === LoanStatus.returned) {
+          await restoreReturnedStock(tx, items, damagedItems ?? []);
+        } else {
+          for (const item of items) {
             await tx.inventoryItem.update({
               where: { id: item.inventoryItemId },
               data: { loanedQuantity: { increment: item.quantity } },
             });
           }
         }
-        // Se pending -> rejected/cancelled: readiciona a availableQuantity retida (desmarca reserva)
-        else if (status === LoanStatus.cancelled) {
-          await releaseReservation(tx, loan.items);
-        }
-      } else if (loan.status === LoanStatus.active || loan.status === LoanStatus.overdue) {
-        // Se active -> returned: aumenta available, reduz loaned
-        if (status === LoanStatus.returned) {
-          for (const item of loan.items) {
-            await tx.inventoryItem.update({
-              where: { id: item.inventoryItemId },
-              data: {
-                availableQuantity: { increment: item.quantity },
-                loanedQuantity: { decrement: item.quantity },
-              },
-            });
-          }
-        }
-
       }
 
-      if (loan.status === LoanStatus.pending && (status === LoanStatus.active || status === LoanStatus.cancelled)) {
+      if (wasAwaitingDecision && isDecision) {
         const approved = status === LoanStatus.active;
-        return tx.notification.create({
+        const decision = await tx.notification.create({
           data: {
             title: approved ? 'Empréstimo Aprovado' : 'Empréstimo Rejeitado',
             body: approved
@@ -448,18 +596,24 @@ export async function updateLoanStatus(
             type: approved ? 'approval' : 'rejection',
             userId: loan.borrowerId,
           },
-          select: { userId: true, type: true },
+          select: { id: true, type: true },
         });
+        return { borrowerId: loan.borrowerId, decision };
       }
-      return null;
+      return { borrowerId: loan.borrowerId, decision: null };
     });
 
+    const { borrowerId, decision } = result;
     if (decision && (decision.type === 'approval' || decision.type === 'rejection')) {
-      notifyLoanDecision(decision.userId, decision.type);
+      notifyNotificationsChanged(borrowerId);
+      notifyLoanDecision(borrowerId, decision.type, decision.id);
     }
+    notifyLoansChanged(borrowerId);
     sendSuccess(res, null, 'Status do empréstimo atualizado');
   } catch (err) {
-    if (err instanceof z.ZodError) {
+    if (isQuarantineBalanceConflict(err)) {
+      next(new AppError('O saldo do item precisa ser conferido antes de registrar a devolução.', 409));
+    } else if (err instanceof z.ZodError) {
       next(
         new AppError('Status inválido', 400, err.flatten().fieldErrors as any)
       );

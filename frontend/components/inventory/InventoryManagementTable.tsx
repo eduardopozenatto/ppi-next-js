@@ -1,14 +1,18 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
-import { cn } from "@/lib/utils";
 import { api, BASE_URL } from "@/lib/api/client";
 import { getStaticUrl } from "@/lib/static-url";
 import { useToast } from "@/components/shared/Toast";
 import { Button } from "@/components/Button/Button";
-import type { ApiResponse } from "@/types/api";
+import { Input } from "@/components/Input/Input";
+import { InventoryLabelDialog } from "@/components/inventory/InventoryLabelDialog";
+import { QuarantineReleaseDialog } from "@/components/inventory/QuarantineReleaseDialog";
+import { inventoryLabelUrl } from "@/lib/inventory-links";
+import { useAuth } from "@/hooks/useAuth";
+import type { ApiResponse, PaginatedResponse } from "@/types/api";
 import type { LabInventoryListItem } from "@/types/lab-inventory";
 import type { Category } from "@/types/settings";
 
@@ -18,6 +22,10 @@ type EditableItem = {
   description: string;
   quantity: number;
   availableQuantity: number;
+  originalQuantity: number;
+  originalAvailableQuantity: number;
+  protectedQuantity: number;
+  updatedAt?: string;
   categoryId: string;
   image: string;
   isActive: boolean;
@@ -50,35 +58,84 @@ function ItemThumbnail({ name, image }: { name: string; image?: string | null })
 }
 
 export function InventoryManagementTable() {
-  const [rows, setRows] = useState<LabInventoryListItem[]>([]);
+  const { user } = useAuth();
+  const canManageStock = user?.userPermissions.manipular_estoque === true;
+  const [term, setTerm] = useState("");
+  const [search, setSearch] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [availableOnly, setAvailableOnly] = useState(false);
+  const [page, setPage] = useState(1);
+  const [revision, setRevision] = useState(0);
+  const [snapshot, setSnapshot] = useState<{
+    endpoint: string;
+    result: PaginatedResponse<LabInventoryListItem> | "error";
+  } | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
   const [editModal, setEditModal] = useState<EditableItem | null>(null);
   const [deleteModal, setDeleteModal] = useState<LabInventoryListItem | null>(null);
+  const [label, setLabel] = useState<{ id: string; name: string; url: string } | null>(null);
+  const [release, setRelease] = useState<{ id: string; name: string; quarantinedQuantity: number } | null>(null);
+  const labelTrigger = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const resultsRegion = useRef<HTMLDivElement>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { addToast } = useToast();
 
-  const fetchItems = useCallback(() => (
-    Promise.all([
-      api.get<ApiResponse<LabInventoryListItem[]>>("/inventory?limit=100&includeInactive=true"),
-      api.get<ApiResponse<Category[]>>("/categories"),
-    ])
-      .then(([invRes, catRes]) => {
-        setRows(invRes.data ?? []);
-        setCategories(catRes.data ?? []);
-      })
-      .catch(() => {
-        addToast({ title: "Erro", message: "Falha ao carregar estoque", variant: "error" });
-      })
-      .finally(() => setLoading(false))
-  ), [addToast]);
+  const params = new URLSearchParams({ limit: "20", page: String(page), includeInactive: "true" });
+  if (search) {
+    params.set("search", search);
+    params.set("searchDescription", "true");
+  }
+  if (categoryId) params.set("categoryId", categoryId);
+  if (availableOnly) params.set("availableOnly", "true");
+  const endpoint = `/inventory/management?${params}`;
+  const result = snapshot?.endpoint === endpoint ? snapshot.result : null;
+  const hasFilters = Boolean(search || categoryId || availableOnly);
 
   useEffect(() => {
-    void fetchItems();
-  }, [fetchItems]);
+    let current = true;
+    api.get<ApiResponse<Category[]>>("/categories")
+      .then(res => { if (current) setCategories(res.data ?? []); })
+      .catch(() => {
+        if (current) addToast({ title: "Erro", message: "Falha ao carregar categorias", variant: "error" });
+      });
+    return () => { current = false; };
+  }, [addToast]);
+
+  useEffect(() => {
+    let current = true;
+    api.get<PaginatedResponse<LabInventoryListItem>>(endpoint, { cache: "no-store" })
+      .then(data => {
+        if (!current) return;
+        const lastPage = Math.max(1, data.totalPages);
+        if (page > lastPage) setPage(lastPage);
+        else setSnapshot({ endpoint, result: data });
+      })
+      .catch(() => { if (current) setSnapshot({ endpoint, result: "error" }); });
+    return () => { current = false; };
+  }, [endpoint, page, revision]);
+
+  function refreshItems() {
+    setRevision(value => value + 1);
+  }
+
+  function changePage(nextPage: number) {
+    resultsRegion.current?.focus();
+    setPage(nextPage);
+  }
+
+  function openLabel(item: LabInventoryListItem, trigger: HTMLButtonElement) {
+    const url = inventoryLabelUrl(item.id, process.env.NEXT_PUBLIC_APP_URL || window.location.origin);
+    if (!url) {
+      addToast({ title: "Etiqueta indisponível", message: "Confira a URL pública do LabControl e a referência do item.", variant: "error" });
+      return;
+    }
+    labelTrigger.current = trigger;
+    setLabel({ id: item.id, name: item.name, url });
+  }
 
   function openEditModal(item: LabInventoryListItem) {
     const cat = categories.find((c) => c.name === item.category);
@@ -88,6 +145,10 @@ export function InventoryManagementTable() {
       description: item.description || "",
       quantity: item.quantity,
       availableQuantity: item.availableQuantity,
+      originalQuantity: item.quantity,
+      originalAvailableQuantity: item.availableQuantity,
+      protectedQuantity: (item.reservedQuantity ?? 0) + item.loanedQuantity + (item.quarantinedQuantity ?? 0),
+      updatedAt: item.updatedAt,
       categoryId: cat?.id ?? "",
       image: item.image,
       isActive: item.isActive,
@@ -107,18 +168,38 @@ export function InventoryManagementTable() {
     setImagePreview(URL.createObjectURL(file));
   }
 
+  const changesStock = editModal && (editModal.quantity !== editModal.originalQuantity ||
+    editModal.availableQuantity !== editModal.originalAvailableQuantity);
+  const invalidBalance = Boolean(editModal && changesStock && (
+    !Number.isInteger(editModal.quantity) || !Number.isInteger(editModal.availableQuantity) ||
+    editModal.quantity > 2_147_483_647 ||
+    editModal.availableQuantity < 0 ||
+    editModal.quantity < editModal.availableQuantity + editModal.protectedQuantity
+  ));
+
   async function handleSaveEdit() {
-    if (!editModal) return;
+    if (!editModal || saving || invalidBalance) return;
     setSaving(true);
     try {
       // 1. Update the item fields
-      await api.put(`/inventory/${editModal.id}`, {
+      const saved = await api.put<ApiResponse<{ updatedAt: string }>>(`/inventory/${editModal.id}`, {
         name: editModal.name,
         description: editModal.description,
-        quantity: editModal.quantity,
-        availableQuantity: editModal.availableQuantity,
+        ...(changesStock && {
+          quantity: editModal.quantity,
+          availableQuantity: editModal.availableQuantity,
+          expectedUpdatedAt: editModal.updatedAt,
+        }),
         categoryId: editModal.categoryId || undefined,
         isActive: editModal.isActive,
+      });
+
+      // If the upload fails, retry it without resubmitting the saved balance.
+      setEditModal({
+        ...editModal,
+        originalQuantity: editModal.quantity,
+        originalAvailableQuantity: editModal.availableQuantity,
+        updatedAt: saved.data?.updatedAt,
       });
 
       // 2. Upload image if one was selected
@@ -140,10 +221,10 @@ export function InventoryManagementTable() {
       setEditModal(null);
       setImageFile(null);
       setImagePreview(null);
-      await fetchItems();
     } catch (err) {
       addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao atualizar", variant: "error" });
     } finally {
+      refreshItems();
       setSaving(false);
     }
   }
@@ -152,7 +233,7 @@ export function InventoryManagementTable() {
     try {
       await api.put(`/inventory/${item.id}`, { isActive: !item.isActive });
       addToast({ title: "Atualizado", message: "Status do item alterado", variant: "success" });
-      await fetchItems();
+      refreshItems();
     } catch (err) {
       addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao alterar status", variant: "error" });
     }
@@ -164,7 +245,7 @@ export function InventoryManagementTable() {
       await api.del(`/inventory/${deleteModal.id}`);
       addToast({ title: "Excluído", message: "Item excluído com sucesso", variant: "success" });
       setDeleteModal(null);
-      await fetchItems();
+      refreshItems();
     } catch (err) {
       addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao excluir", variant: "error" });
     }
@@ -174,41 +255,97 @@ export function InventoryManagementTable() {
 
   return (
     <>
-      <div className={cn("overflow-x-auto rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] shadow-sm")}>
-        <table className="w-full min-w-[42rem] text-left text-sm">
-          <thead className="border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)] text-xs font-semibold uppercase tracking-wide text-[var(--color-text-subtle)]">
+      <form role="search" aria-label="Filtrar estoque" className="mb-3 flex flex-wrap items-end gap-3"
+        onSubmit={event => { event.preventDefault(); setSearch(term.trim()); setPage(1); }}>
+        <div className="min-w-0 flex-[1_1_16rem]">
+          <Input ref={searchInput} label="Buscar por nome ou descrição" type="search" value={term} maxLength={200}
+            onChange={event => setTerm(event.target.value)} />
+        </div>
+        <label className="flex min-w-0 flex-[1_1_12rem] flex-col gap-1.5 text-sm font-medium xl:flex-[0_1_13rem]">
+          Categoria
+          <select className="min-h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3"
+            value={categoryId} onChange={event => { setCategoryId(event.target.value); setPage(1); }}>
+            <option value="">Todas as categorias</option>
+            {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+          </select>
+        </label>
+        <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
+          <input type="checkbox" checked={availableOnly} className="size-4 accent-[var(--color-primary)]"
+            onChange={event => { setAvailableOnly(event.target.checked); setPage(1); }} />
+          Com saldo
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant="secondary" className="min-h-11 w-auto py-2 text-sm sm:min-w-0">Buscar</Button>
+          {hasFilters && (
+            <Button variant="ghost" className="min-h-11 w-auto py-2 text-sm sm:min-w-0" onClick={() => {
+              setTerm(""); setSearch(""); setCategoryId(""); setAvailableOnly(false); setPage(1);
+              searchInput.current?.focus();
+            }}>Limpar filtros</Button>
+          )}
+        </div>
+      </form>
+
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-3">
+        <p role="status" className="text-sm text-[var(--color-text-subtle)]">
+          {result && result !== "error" && `${result.total} ${result.total === 1 ? "item encontrado" : "itens encontrados"}`}
+        </p>
+        <Link href="/inventory/new"
+          className="inline-flex min-h-11 items-center rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] [.dark_&]:text-slate-950">
+          Adicionar item
+        </Link>
+      </div>
+
+      <div ref={resultsRegion} tabIndex={-1} aria-label="Resultados do estoque"
+        className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+        <table role="table" aria-label="Itens do estoque" className="block w-full text-left text-sm xl:table">
+          <thead role="rowgroup" className="sr-only xl:not-sr-only xl:table-header-group border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)] text-xs font-semibold uppercase tracking-wide text-[var(--color-text-subtle)]">
             <tr>
               <th className="px-4 py-3">Item</th>
               <th className="px-4 py-3">Categoria</th>
-              <th className="hidden px-4 py-3 sm:table-cell">Total</th>
-              <th className="px-4 py-3">Disponível</th>
-              <th className="px-4 py-3">Emprestados</th>
+              <th className="text-right tabular-nums px-4 py-3">Total</th>
+              <th className="text-right tabular-nums px-4 py-3">Disponível</th>
+              <th className="text-right tabular-nums px-4 py-3">Emprestados</th>
+              <th className="text-right tabular-nums px-4 py-3">Quarentena</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3 text-end">Ações</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[var(--color-border)]">
-            {loading ? (
-               <tr><td colSpan={6} className="px-4 py-4 text-center text-[var(--color-text-subtle)]">Carregando...</td></tr>
-            ) : rows.length === 0 ? (
-               <tr><td colSpan={6} className="px-4 py-4 text-center text-[var(--color-text-subtle)]">Nenhum item encontrado.</td></tr>
-            ) : rows.map((item) => (
-              <tr key={item.id} className="hover:bg-[var(--color-bg-subtle)]/60">
-                <td className="px-4 py-3">
+          <tbody role="rowgroup" className="block divide-y divide-[var(--color-border)] xl:table-row-group">
+            {result === null ? (
+              <tr className="block xl:table-row"><td colSpan={8} className="block p-4 text-center text-[var(--color-text-subtle)] xl:table-cell" role="cell"><span role="status">Carregando…</span></td></tr>
+            ) : result === "error" ? (
+              <tr className="block xl:table-row"><td colSpan={8} className="block space-y-2 p-4 text-center xl:table-cell" role="cell">
+                <p role="alert" className="text-sm text-[var(--color-danger)]">Falha ao carregar estoque.</p>
+                <Button variant="secondary" onClick={refreshItems}>Tentar novamente</Button>
+              </td></tr>
+            ) : result.data.length === 0 ? (
+              <tr className="block xl:table-row"><td colSpan={8} className="block p-4 text-center text-[var(--color-text-subtle)] xl:table-cell" role="cell">Nenhum item encontrado.</td></tr>
+            ) : result.data.map(item => (
+              <tr role="row" key={item.id} className="grid grid-cols-4 items-center gap-x-2 gap-y-1 p-3 hover:bg-[var(--color-bg-subtle)]/60 xl:table-row xl:p-0">
+                <td role="cell" className="col-span-4 min-w-0 xl:px-3 xl:py-2.5">
                   <div className="flex items-center gap-3">
                     <ItemThumbnail name={item.name} image={item.image} />
-                    <span className="font-medium text-[var(--color-text)]">{item.name}</span>
+                    <span className="min-w-0 break-words font-medium text-[var(--color-text)]">{item.name}</span>
                   </div>
                 </td>
-                <td className="px-4 py-3 text-[var(--color-text-subtle)]">{item.category}</td>
-                <td className="hidden px-4 py-3 sm:table-cell">{item.quantity}</td>
-                <td className="px-4 py-3">{item.availableQuantity}</td>
-                <td className="px-4 py-3">{item.loanedQuantity}</td>
-                <td className="px-4 py-3">
+                <td role="cell" className="col-span-4 min-w-0 break-words text-[var(--color-text-subtle)] xl:px-3 xl:py-2.5">{item.category}</td>
+                <td role="cell" className="min-w-0 py-1 tabular-nums xl:px-3 xl:py-2.5 xl:text-right">
+                  <span aria-hidden="true" className="block break-words text-xs text-[var(--color-text-subtle)] xl:hidden">Total</span>{item.quantity}
+                </td>
+                <td role="cell" className="min-w-0 py-1 tabular-nums xl:px-3 xl:py-2.5 xl:text-right">
+                  <span aria-hidden="true" className="block break-words text-xs text-[var(--color-text-subtle)] xl:hidden">Disponível</span>{item.availableQuantity}
+                </td>
+                <td role="cell" className="min-w-0 py-1 tabular-nums xl:px-3 xl:py-2.5 xl:text-right">
+                  <span aria-hidden="true" className="block break-words text-xs text-[var(--color-text-subtle)] xl:hidden">Em uso</span>{item.loanedQuantity}
+                </td>
+                <td role="cell" className="min-w-0 py-1 tabular-nums xl:px-3 xl:py-2.5 xl:text-right">
+                  <span aria-hidden="true" className="block break-words text-xs text-[var(--color-text-subtle)] xl:hidden">Quarentena</span>{item.quarantinedQuantity ?? 0}
+                </td>
+                <td role="cell" className="col-span-4 whitespace-nowrap xl:px-3 xl:py-2.5">
                   <button
                     type="button"
                     onClick={() => toggleItemStatus(item)}
-                    aria-label={item.isActive ? "Desativar" : "Ativar"}
+                    aria-label={`${item.isActive ? "Desativar" : "Ativar"} ${item.name}`}
                     className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
                       item.isActive ? "bg-[var(--color-primary)]" : "bg-gray-300"
                     }`}
@@ -223,21 +360,35 @@ export function InventoryManagementTable() {
                     {item.isActive ? "Ativo" : "Inativo"}
                   </span>
                 </td>
-                <td className="px-4 py-3 text-end">
-                  <div className="flex justify-end gap-1">
+                <td role="cell" className="col-span-4 xl:px-3 xl:py-2.5">
+                  <div className="flex flex-wrap items-center gap-1 xl:justify-end">
                     <Link
                       href={`/inventory/${item.id}`}
-                      className="rounded px-2 py-1 text-xs font-medium text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
+                      className="inline-flex min-h-8 items-center rounded px-2 py-1 text-xs font-medium text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
                     >Ver</Link>
                     <button
                       type="button"
                       onClick={() => openEditModal(item)}
-                      className="rounded px-2 py-1 text-xs font-medium text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
+                      className="inline-flex min-h-8 items-center rounded px-2 py-1 text-xs font-medium text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
                     >Editar</button>
+                    {canManageStock && item.isActive && (
+                      <button type="button" aria-haspopup="dialog"
+                        aria-label={`Imprimir etiqueta de ${item.name}`}
+                        onClick={event => openLabel(item, event.currentTarget)}
+                        className="inline-flex min-h-8 items-center rounded px-2 py-1 text-xs font-medium text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]"
+                      >Imprimir etiqueta</button>
+                    )}
+                    {canManageStock && (item.quarantinedQuantity ?? 0) > 0 && (
+                      <button type="button" aria-haspopup="dialog" aria-label={`Liberar unidades de ${item.name}`}
+                        onClick={() => setRelease({ id: item.id, name: item.name, quarantinedQuantity: item.quarantinedQuantity ?? 0 })}
+                        className="inline-flex min-h-8 items-center rounded px-2 py-1 text-xs font-medium text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]">
+                        Liberar
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setDeleteModal(item)}
-                      className="rounded px-2 py-1 text-xs font-medium text-[var(--color-danger)] hover:bg-red-50 dark:hover:bg-red-950/30"
+                      className="inline-flex min-h-8 items-center rounded px-2 py-1 text-xs font-medium text-[var(--color-danger)] hover:bg-red-50 dark:hover:bg-red-950/30"
                     >Excluir</button>
                   </div>
                 </td>
@@ -246,6 +397,33 @@ export function InventoryManagementTable() {
           </tbody>
         </table>
       </div>
+
+      {result && result !== "error" && result.totalPages > 1 && (
+        <nav aria-label="Páginas do estoque" className="mt-4 flex flex-wrap items-center gap-3">
+          <Button variant="secondary" disabled={page <= 1} className="w-auto py-2 text-sm sm:min-w-0"
+            onClick={() => changePage(page - 1)}>Anterior</Button>
+          <span className="text-sm tabular-nums">Página {page} de {result.totalPages}</span>
+          <Button variant="secondary" disabled={page >= result.totalPages} className="w-auto py-2 text-sm sm:min-w-0"
+            onClick={() => changePage(page + 1)}>Próxima</Button>
+        </nav>
+      )}
+
+      {canManageStock && label && (
+        <InventoryLabelDialog {...label} onClose={() => {
+          setLabel(null);
+          window.requestAnimationFrame(() => labelTrigger.current?.focus());
+        }} />
+      )}
+
+      {canManageStock && release && (
+        <QuarantineReleaseDialog item={release} onClose={() => {
+          setRelease(null);
+        }} onReleased={() => {
+          setRelease(null);
+          refreshItems();
+          addToast({ title: "Liberação registrada", variant: "success" });
+        }} />
+      )}
 
       {/* Edit Modal */}
       {editModal && (
@@ -272,14 +450,20 @@ export function InventoryManagementTable() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="mb-1 block text-sm font-medium text-[var(--color-text)]">Quantidade Total</label>
-                  <input type="number" min={0} value={editModal.quantity} onChange={(e) => setEditModal({ ...editModal, quantity: Number(e.target.value) })} className={inputClass} />
+                  <label htmlFor="edit-stock-total" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Quantidade total</label>
+                  <input id="edit-stock-total" type="number" min={editModal.protectedQuantity} aria-describedby="edit-stock-limit" aria-invalid={invalidBalance} value={editModal.quantity} onChange={(e) => setEditModal({ ...editModal, quantity: Number(e.target.value) })} className={inputClass} />
                 </div>
                 <div>
-                  <label className="mb-1 block text-sm font-medium text-[var(--color-text)]">Disponível</label>
-                  <input type="number" min={0} value={editModal.availableQuantity} onChange={(e) => setEditModal({ ...editModal, availableQuantity: Number(e.target.value) })} className={inputClass} />
+                  <label htmlFor="edit-stock-available" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Disponível</label>
+                  <input id="edit-stock-available" type="number" min={0} max={Math.max(0, editModal.quantity - editModal.protectedQuantity)} aria-describedby="edit-stock-limit" aria-invalid={invalidBalance} value={editModal.availableQuantity} onChange={(e) => setEditModal({ ...editModal, availableQuantity: Number(e.target.value) })} className={inputClass} />
                 </div>
               </div>
+
+              <p id="edit-stock-limit" className={invalidBalance ? "text-sm text-[var(--color-danger)]" : "text-sm text-[var(--color-text-subtle)]"}>
+                {invalidBalance
+                  ? "Informe quantidades inteiras e não negativas. O total deve comportar o disponível e as unidades já comprometidas."
+                  : `${editModal.protectedQuantity} unidade(s) entre reserva, empréstimo e quarentena.`}
+              </p>
 
               {/* Image upload */}
               <div>
@@ -334,7 +518,7 @@ export function InventoryManagementTable() {
             </div>
             <div className="mt-6 flex justify-end gap-3">
               <Button type="button" variant="secondary" onClick={() => { setEditModal(null); setImageFile(null); setImagePreview(null); }}>Cancelar</Button>
-              <Button type="button" onClick={handleSaveEdit} disabled={saving}>{saving ? "Salvando..." : "Salvar"}</Button>
+              <Button type="button" onClick={handleSaveEdit} disabled={saving || invalidBalance}>{saving ? "Salvando..." : "Salvar"}</Button>
             </div>
           </div>
         </div>

@@ -1,18 +1,20 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useRef, useState } from "react";
+import Link from "next/link";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/Button/Button";
 import { formatDate } from "@/lib/utils";
 import { api } from "@/lib/api/client";
+import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/components/shared/Toast";
+import { useNotificationList, useUnreadNotifications } from "@/contexts/NotificationsContext";
 import type { ApiResponse } from "@/types/api";
 import type { LabNotification, NotificationType } from "@/types/notification";
 
 type FilterTab = "all" | "unread" | "loans" | "system";
 
-/* ---------- SVG Notification Icons ---------- */
 function ApprovalIcon() {
   return (
     <svg className="h-5 w-5 text-emerald-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -53,316 +55,186 @@ function SystemIcon() {
   );
 }
 
-const TYPE_CONFIG: Record<
-  NotificationType,
-  {
-    Icon: () => React.JSX.Element;
-    borderColor: string;
-    iconBg: string;
-    label: string;
-  }
-> = {
-  loan_request: {
-    Icon: ReminderIcon,
-    borderColor: "border-l-blue-500",
-    iconBg: "bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800",
-    label: "Novo pedido",
-  },
-  approval: {
-    Icon: ApprovalIcon,
-    borderColor: "border-l-emerald-500",
-    iconBg: "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/40",
-    label: "Aprovação",
-  },
-  rejection: {
-    Icon: RejectionIcon,
-    borderColor: "border-l-red-500",
-    iconBg: "bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800/40",
-    label: "Rejeição",
-  },
-  reminder: {
-    Icon: ReminderIcon,
-    borderColor: "border-l-amber-500",
-    iconBg: "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/40",
-    label: "Lembrete",
-  },
-  overdue: {
-    Icon: OverdueIcon,
-    borderColor: "border-l-red-600",
-    iconBg: "bg-red-100 dark:bg-red-950/60 border-red-300 dark:border-red-800/60",
-    label: "Atraso",
-  },
-  new_item: {
-    Icon: SystemIcon,
-    borderColor: "border-l-[var(--color-primary)]",
-    iconBg: "bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800/40",
-    label: "Comunicado",
-  },
-};
+const TYPE_CONFIG = {
+  loan_request: { Icon: ReminderIcon, label: "Novo pedido" },
+  approval: { Icon: ApprovalIcon, label: "Aprovação" },
+  rejection: { Icon: RejectionIcon, label: "Rejeição" },
+  reminder: { Icon: ReminderIcon, label: "Lembrete" },
+  overdue: { Icon: OverdueIcon, label: "Atraso" },
+  new_item: { Icon: SystemIcon, label: "Comunicado" },
+} satisfies Record<NotificationType, { Icon: typeof SystemIcon; label: string }>;
+
+const FILTERS: { id: FilterTab; label: string; empty: string }[] = [
+  { id: "all", label: "Todas", empty: "Sem notificações" },
+  { id: "unread", label: "Não lidas", empty: "Nenhuma notificação não lida" },
+  { id: "loans", label: "Empréstimos e prazos", empty: "Nenhum aviso de empréstimo" },
+  { id: "system", label: "Comunicados", empty: "Nenhum comunicado do sistema" },
+];
+
+const rowButtonStyle = "w-auto px-2 py-1.5 text-sm sm:min-w-0";
+type NotificationAction = { kind: "read" | "delete"; id: string } | { kind: "readAll" };
 
 export default function NotificationsPage() {
-  const [notifications, setNotifications] = useState<LabNotification[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { user } = useAuth();
+  const permissions = user?.userPermissions;
+  const { data, error, retry, notifyChange } = useNotificationList();
+  const unread = useUnreadNotifications();
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
-  const [markingAll, setMarkingAll] = useState(false);
+  const [action, setAction] = useState<NotificationAction>();
+  const listRef = useRef<HTMLUListElement>(null);
+  const filtersRef = useRef<HTMLDivElement>(null);
   const { addToast } = useToast();
+  const unreadCount = unread.data ?? 0;
 
-  const fetchNotifications = useCallback(() => (
-    api.get<ApiResponse<LabNotification[]>>("/notifications?limit=100")
-      .then((res) => {
-        setNotifications(res.data ?? []);
-      })
-      .catch(() => {
-        addToast({ title: "Erro", message: "Falha ao carregar notificações", variant: "error" });
-      })
-      .finally(() => setLoading(false))
-  ), [addToast]);
-
-  useEffect(() => {
-    void fetchNotifications();
-  }, [fetchNotifications]);
-
-  const unreadCount = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
-
-  const filteredNotifications = useMemo(() => {
+  const filteredNotifications = (data ?? []).filter(notification => {
     switch (activeTab) {
-      case "unread":
-        return notifications.filter((n) => !n.read);
-      case "loans":
-        return notifications.filter((n) => ["loan_request", "approval", "rejection", "reminder", "overdue"].includes(n.type));
-      case "system":
-        return notifications.filter((n) => n.type === "new_item");
-      case "all":
-      default:
-        return notifications;
+      case "unread": return !notification.read;
+      case "loans": return notification.type !== "new_item";
+      case "system": return notification.type === "new_item";
+      default: return true;
     }
-  }, [notifications, activeTab]);
+  });
 
-  async function markAsRead(id: string) {
-    try {
-      await api.put(`/notifications/${id}/read`, { read: true });
-      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
-    } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao atualizar", variant: "error" });
+  function notificationLink(type: NotificationType) {
+    if (type === "loan_request") {
+      return permissions?.aprovar_emprestimos ? { href: "/approvals", label: "Ver aprovações" } : null;
     }
+    if (type === "new_item") {
+      return permissions?.ver_itens ? { href: "/items", label: "Ver catálogo" } : null;
+    }
+    return permissions?.pedir_emprestimos ? { href: "/loans", label: "Ver empréstimos" } : null;
   }
 
-  async function markAllAsRead() {
-    setMarkingAll(true);
+  async function runAction(next: NotificationAction, source: HTMLButtonElement) {
+    if (action || (next.kind === "readAll" && !unreadCount)) return;
+    setAction(next);
     try {
-      await api.put("/notifications/read-all", {});
-      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-      addToast({ title: "Sucesso", message: "Todas as notificações foram marcadas como lidas", variant: "success" });
+      if (next.kind === "readAll") {
+        await api.put("/notifications/read-all", {});
+        notifyChange();
+        addToast({ title: "Notificações marcadas como lidas", variant: "success" });
+      } else {
+        const path = `/notifications/${encodeURIComponent(next.id)}`;
+        let update: (list: LabNotification[]) => LabNotification[];
+        if (next.kind === "read") {
+          const { data: updated } = await api.put<ApiResponse<LabNotification>>(`${path}/read`, { read: true });
+          update = list => list.map(n => n.id === next.id ? { ...n, read: updated.read } : n);
+        } else {
+          await api.del(path);
+          update = list => list.filter(n => n.id !== next.id);
+          addToast({ title: "Notificação excluída", variant: "info" });
+        }
+
+        const row = source.closest("li");
+        const rows = Array.from(listRef.current?.children ?? []);
+        const index = row ? rows.indexOf(row) : -1;
+        const restoreFocus = document.activeElement === source;
+        notifyChange(update);
+        if (restoreFocus) {
+          requestAnimationFrame(() => {
+            if (source.isConnected || document.activeElement !== document.body) return;
+            const remaining = listRef.current?.children;
+            const target = remaining?.[index] ?? remaining?.[index - 1];
+            const control = row?.isConnected ? row : target;
+            (control?.querySelector<HTMLElement>("a, button")
+              ?? filtersRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]'))?.focus();
+          });
+        }
+      }
     } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao marcar notificações", variant: "error" });
+      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao atualizar notificações", variant: "error" });
     } finally {
-      setMarkingAll(false);
-    }
-  }
-
-  async function deleteNotification(id: string) {
-    try {
-      await api.del(`/notifications/${id}`);
-      setNotifications((prev) => prev.filter((n) => n.id !== id));
-      addToast({ title: "Excluída", message: "Notificação removida com sucesso", variant: "info" });
-    } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao excluir", variant: "error" });
+      setAction(undefined);
     }
   }
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Notificações"
-        description="Avisos sobre aprovações de empréstimos, prazos de devolução e comunicados do laboratório."
-        actions={
-          unreadCount > 0 ? (
-            <Button
+    <div>
+      <PageHeader title="Notificações" />
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--color-border)]">
+        <div ref={filtersRef} role="group" aria-label="Filtrar notificações" className="flex flex-wrap items-center gap-x-3">
+          {FILTERS.map(filter => (
+            <button
+              key={filter.id}
               type="button"
-              variant="secondary"
-              onClick={markAllAsRead}
-              disabled={markingAll}
-              className="flex items-center gap-2"
+              aria-pressed={activeTab === filter.id}
+              onClick={() => setActiveTab(filter.id)}
+              className="flex min-h-10 items-center gap-1.5 border-b-2 border-transparent px-1 text-sm text-[var(--color-text-subtle)] hover:text-[var(--color-text)] aria-pressed:border-[var(--color-primary)] aria-pressed:font-semibold aria-pressed:text-[var(--color-text)]"
             >
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7m-14 4l4 4L19 7" />
-              </svg>
-              {markingAll ? "Atualizando..." : "Marcar todas como lidas"}
-            </Button>
-          ) : undefined
-        }
-      />
-
-      {/* Tabs de Filtro */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] pb-3">
-        <button
-          type="button"
-          onClick={() => setActiveTab("all")}
-          className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
-            activeTab === "all"
-              ? "bg-[var(--color-primary)] text-white shadow-sm"
-              : "bg-[var(--color-bg)] text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
-          }`}
-        >
-          Todas
-          <span
-            className={`rounded-full px-2 py-0.5 text-xs font-bold ${
-              activeTab === "all" ? "bg-white/20 text-white" : "bg-[var(--color-bg-subtle)] text-[var(--color-text-subtle)]"
-            }`}
-          >
-            {notifications.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("unread")}
-          className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
-            activeTab === "unread"
-              ? "bg-[var(--color-primary)] text-white shadow-sm"
-              : "bg-[var(--color-bg)] text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
-          }`}
-        >
-          Não lidas
-          {unreadCount > 0 && (
-            <span
-              className={`rounded-full px-2 py-0.5 text-xs font-bold ${
-                activeTab === "unread" ? "bg-white/20 text-white" : "bg-[var(--color-primary)] text-white"
-              }`}
-            >
-              {unreadCount}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("loans")}
-          className={`rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
-            activeTab === "loans"
-              ? "bg-[var(--color-primary)] text-white shadow-sm"
-              : "bg-[var(--color-bg)] text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
-          }`}
-        >
-          Empréstimos & Prazos
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("system")}
-          className={`rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
-            activeTab === "system"
-              ? "bg-[var(--color-primary)] text-white shadow-sm"
-              : "bg-[var(--color-bg)] text-[var(--color-text-subtle)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]"
-          }`}
-        >
-          Avisos do Sistema
-        </button>
-      </div>
-
-      {/* Lista de Notificações */}
-      {loading ? (
-        <div className="space-y-3">
-          {[1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className="h-24 animate-pulse rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-subtle)]/50"
-            />
+              {filter.label}
+              {filter.id === "unread" && unreadCount > 0 && <span className="tabular-nums">({unreadCount})</span>}
+            </button>
           ))}
         </div>
-      ) : filteredNotifications.length === 0 ? (
-        <EmptyState
-          title={
-            activeTab === "unread"
-              ? "Nenhuma notificação não lida"
-              : activeTab === "loans"
-              ? "Nenhum aviso de empréstimo"
-              : activeTab === "system"
-              ? "Nenhum comunicado do sistema"
-              : "Sem notificações"
-          }
-          description={
-            activeTab === "unread"
-              ? "Você já leu todas as suas notificações."
-              : "Não há avisos nesta categoria no momento."
-          }
-        />
+        <Button
+          variant="ghost"
+          className={`mb-1 ${rowButtonStyle} aria-disabled:opacity-50`}
+          disabled={!unreadCount && !data?.length}
+          aria-disabled={!!action || !unreadCount}
+          onClick={event => void runAction({ kind: "readAll" }, event.currentTarget)}
+        >
+          {action?.kind === "readAll" ? "Atualizando…" : "Marcar todas como lidas"}
+        </Button>
+      </div>
+
+      {(error || unread.error) && (
+        <div className="flex flex-wrap items-center gap-2 py-3 text-sm">
+          <p role="status">Falha ao atualizar as notificações.</p>
+          <Button variant="secondary" className={rowButtonStyle} onClick={() => { retry(); unread.retry(); }}>
+            Tentar novamente
+          </Button>
+        </div>
+      )}
+      {data === undefined && !error && <p role="status" className="py-4 text-sm">Carregando notificações…</p>}
+      {data && (filteredNotifications.length === 0 ? (
+        <EmptyState title={FILTERS.find(filter => filter.id === activeTab)?.empty ?? "Sem notificações"} />
       ) : (
-        <ul className="space-y-3">
-          {filteredNotifications.map((n) => {
-            const config = TYPE_CONFIG[n.type] || TYPE_CONFIG.new_item;
-            const IconComponent = config.Icon;
+        <ul ref={listRef} className="divide-y divide-[var(--color-border)]">
+          {filteredNotifications.map(n => {
+            const { Icon, label } = TYPE_CONFIG[n.type] ?? TYPE_CONFIG.new_item;
+            const link = notificationLink(n.type);
 
             return (
-              <li
-                key={n.id}
-                className={`rounded-2xl border border-[var(--color-border)] border-l-4 ${config.borderColor} p-4 shadow-sm transition-all sm:p-5 ${
-                  n.read
-                    ? "bg-[var(--color-bg)]"
-                    : "bg-blue-50/60 dark:bg-[var(--color-surface-elevated)]"
-                }`}
-              >
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="flex items-start gap-3">
-                    <div
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${config.iconBg}`}
-                    >
-                      <IconComponent />
-                    </div>
-
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="font-bold text-[var(--color-text)]">{n.title}</h2>
-                        {!n.read && (
-                          <span className="rounded-full bg-[var(--color-primary)] px-2 py-0.5 text-[10px] font-extrabold text-white uppercase tracking-wider">
-                            Nova
-                          </span>
-                        )}
-                        <span className="rounded-full bg-[var(--color-bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-subtle)]">
-                          {config.label}
-                        </span>
-                      </div>
-                      <p className="mt-1.5 text-sm leading-relaxed text-[var(--color-text-subtle)]">{n.body}</p>
-                    </div>
-                  </div>
-
-                  <time className="shrink-0 text-xs font-medium text-[var(--color-text-subtle)]" dateTime={n.createdAt}>
-                    {formatDate(n.createdAt)}
-                  </time>
+              <li key={n.id} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+                <span aria-hidden="true" className="mt-0.5"><Icon /></span>
+                <div className="min-w-0 break-words">
+                  <p className="text-xs text-[var(--color-text-subtle)]">
+                    {label}{!n.read && <strong className="ml-2 font-semibold text-[var(--color-primary)]">Não lida</strong>}
+                  </p>
+                  <h2 className="mt-0.5 text-sm font-semibold">{n.title}</h2>
+                  <p className="mt-1 text-sm text-[var(--color-text-subtle)]">{n.body}</p>
                 </div>
-
-                {/* Ações */}
-                <div className="mt-4 flex items-center justify-end gap-2 border-t border-[var(--color-border)]/60 pt-3">
+                <time dateTime={n.createdAt} className="col-start-2 text-xs tabular-nums text-[var(--color-text-subtle)] sm:col-start-3 sm:text-right">
+                  {formatDate(n.createdAt)}
+                </time>
+                <div className="col-start-2 flex flex-wrap items-center gap-x-1 sm:col-span-2">
                   {!n.read && (
-                    <button
-                      type="button"
-                      onClick={() => markAsRead(n.id)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--color-primary)] transition-all hover:bg-[var(--color-bg-subtle)] active:scale-95 shadow-sm"
-                      title="Marcar como lida"
+                    <Button
+                      variant="ghost"
+                      className={`${rowButtonStyle} aria-disabled:opacity-50`}
+                      aria-label={`Marcar como lida: ${n.title}`}
+                      aria-disabled={!!action}
+                      onClick={event => void runAction({ kind: "read", id: n.id }, event.currentTarget)}
                     >
-                      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                      </svg>
                       Marcar como lida
-                    </button>
+                    </Button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => deleteNotification(n.id)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-transparent px-3 py-1.5 text-xs font-semibold text-[var(--color-danger)] transition-all hover:bg-red-50 dark:hover:bg-red-950/30 active:scale-95"
-                    title="Excluir notificação"
+                  {link && <Link href={link.href} className="px-2 py-1.5 text-sm font-semibold text-[var(--color-primary)] hover:underline">{link.label}</Link>}
+                  <Button
+                    variant="ghost"
+                    className={`${rowButtonStyle} text-[var(--color-danger)] aria-disabled:opacity-50`}
+                    aria-label={`Excluir notificação: ${n.title}`}
+                    aria-disabled={!!action}
+                    onClick={event => void runAction({ kind: "delete", id: n.id }, event.currentTarget)}
                   >
-                    <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                    </svg>
                     Excluir
-                  </button>
+                  </Button>
                 </div>
               </li>
             );
           })}
         </ul>
-      )}
+      ))}
     </div>
   );
 }

@@ -1,5 +1,9 @@
+import { changeAdministrativeAccess } from '../services/access-administration';
+import { canonicalGrants } from '../utils/permissions';
+import { AppError } from '../middlewares/errorHandler';
 import { Request, Response } from 'express';
 import { prisma } from '../config/database';
+import { notifyTagSessionsChanged } from '../services/loan-notifications';
 import { sendPaginated } from '../utils/response';
 import { getParam } from '../utils/params';
 import { createTagSchema, updateTagSchema } from '../schemas/tag.schema';
@@ -29,6 +33,7 @@ export const getTags = async (req: Request, res: Response) => {
     // Format the response to match the frontend expectations
     const formattedTags = tags.map((tag) => ({
       ...tag,
+      permissions: canonicalGrants(tag.permissions, true),
       userCount: tag._count.users,
     }));
 
@@ -55,7 +60,7 @@ export const getTagById = async (req: Request, res: Response) => {
 
     if (!tag) return res.status(404).json({ success: false, message: 'Tag não encontrada' });
 
-    const formattedTag = { ...tag, userCount: tag._count.users };
+    const formattedTag = { ...tag, permissions: canonicalGrants(tag.permissions, true), userCount: tag._count.users };
     return res.json({ success: true, message: 'Tag encontrada', data: formattedTag });
   } catch (error) {
     console.error('[getTagById]', error);
@@ -80,7 +85,7 @@ export const createTag = async (req: Request, res: Response) => {
         name: validatedData.name,
         color: validatedData.color,
         description: validatedData.description,
-        permissions: validatedData.permissions as any,
+        permissions: canonicalGrants(validatedData.permissions, true),
       },
     });
 
@@ -114,16 +119,23 @@ export const updateTag = async (req: Request, res: Response) => {
       }
     }
 
-    const tag = await prisma.tag.update({
-      where: { id },
-      data: {
-        ...validatedData,
-        permissions: validatedData.permissions ? (validatedData.permissions as any) : undefined,
-      },
-    });
+    const data = { ...validatedData };
+    const tag = data.permissions
+      ? await changeAdministrativeAccess(req.user?.id, 'gerenciar_acessos', async tx => {
+        const current = await tx.tag.findUniqueOrThrow({ where: { id }, select: { permissions: true } });
+        const previous = canonicalGrants(current.permissions, true);
+        const permissions = canonicalGrants(data.permissions);
+        // Older forms omit the independent calendar switch. Preserve its existing value.
+        permissions.gerenciar_calendario ??= previous.gerenciar_calendario ?? false;
+        permissions.gerenciar_acessos ??= previous.gerenciar_acessos ?? false;
+        return tx.tag.update({ where: { id }, data: { ...data, permissions } });
+      })
+      : await prisma.tag.update({ where: { id }, data });
 
+    notifyTagSessionsChanged(id);
     return res.json({ success: true, message: 'Tag atualizada com sucesso', data: tag });
   } catch (error: any) {
+    if (error instanceof AppError) return res.status(error.statusCode).json({ success: false, message: error.message });
     if (error.code === 'P2025') {
       return res.status(404).json({ success: false, message: 'Tag não encontrada' });
     }

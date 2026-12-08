@@ -6,7 +6,7 @@ import path from 'path';
 import { env } from './config/env';
 import { requestLogger } from './middlewares/requestLogger';
 import { notFoundHandler } from './middlewares/notFound';
-import { errorHandler } from './middlewares/errorHandler';
+import { AppError, errorHandler } from './middlewares/errorHandler';
 import apiRouter from './routes/index';
 
 const app: Express = express();
@@ -22,25 +22,32 @@ if (!fs.existsSync(avatarsDir)) {
 }
 
 // ─── Core middleware ──────────────────────────
-const allowedOrigins = env.CORS_ORIGIN.split(',').map((s) => s.trim());
+const allowedOrigins = new Set(env.CORS_ORIGIN.split(',').map(origin => origin.trim()).filter(Boolean));
+const readOnlyMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 app.use(
   cors({
-    origin: (origin, callback) => {
-      if (!origin) return callback(null, true);
-      if (
-        allowedOrigins.includes('*') ||
-        allowedOrigins.includes(origin) ||
-        origin.endsWith('.vercel.app') ||
-        origin.includes('localhost')
-      ) {
-        return callback(null, origin);
-      }
-      return callback(null, origin);
-    },
+    origin: (origin, callback) => callback(null, origin !== undefined && allowedOrigins.has(origin)),
     credentials: true,
   })
 );
+
+app.use('/api', (req, _res, next) => {
+  if (readOnlyMethods.has(req.method)) {
+    return next();
+  }
+
+  const origin = req.get('Origin');
+  const referer = req.get('Referer');
+  const source = origin ?? (referer && URL.canParse(referer) ? new URL(referer).origin : undefined);
+
+  // Calls from native clients and scripts may omit browser headers.
+  if (source !== undefined ? !allowedOrigins.has(source) : Boolean(referer) || req.get('Sec-Fetch-Site') === 'cross-site') {
+    return next(new AppError('Origem não autorizada.', 403));
+  }
+
+  next();
+});
 app.use(cookieParser());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));

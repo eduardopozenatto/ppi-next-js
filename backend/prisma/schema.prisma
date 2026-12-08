@@ -17,10 +17,16 @@ enum UserRole {
 
 enum LoanStatus {
   pending
+  in_review
   active
   overdue
   returned
   cancelled
+}
+
+enum LoanReturnCondition {
+  normal
+  damaged
 }
 
 enum NotificationType {
@@ -46,6 +52,7 @@ model User {
   phone     String?
   avatarUrl String?
   isActive  Boolean  @default(true)
+  deletedAt DateTime?
   mustChangePassword Boolean @default(false)
   mustCompleteProfile Boolean @default(false)
   createdAt DateTime @default(now())
@@ -56,16 +63,25 @@ model User {
 
   emailVerifiedAt     DateTime?
   emailVerification   EmailVerification?
+  phoneVerifiedAt     DateTime?
+  phoneVerification   PhoneVerification?
   sigaaIdentity       SigaaIdentity?
   loans               Loan[]
   notifications       Notification[]
   permissionOverrides UserPermissionOverride[]
   passwordResetCodes  PasswordResetCode[]
+  passwordRecovery    PasswordRecovery?
 
   @@map("users")
 }
 
+enum InstitutionalProvider {
+  sigaa
+  ldap
+}
+
 model SigaaIdentity {
+  provider InstitutionalProvider?
   cpf    String @id @db.VarChar(11)
   userId String @unique
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -113,6 +129,7 @@ model InventoryItem {
   quantity          Int      @default(0)
   availableQuantity Int      @default(0)
   loanedQuantity    Int      @default(0)
+  quarantinedQuantity Int    @default(0)
   image             String?
   isActive          Boolean  @default(true)
   createdAt         DateTime @default(now())
@@ -137,6 +154,8 @@ model Loan {
   returnedDate   DateTime?
   notes          String?
   labObservation String?
+  returnCondition   LoanReturnCondition?
+  returnObservation String?
   returnedLate   Boolean    @default(false)
   createdAt      DateTime   @default(now())
   updatedAt      DateTime   @updatedAt
@@ -154,6 +173,7 @@ model Loan {
 model LoanItem {
   id                String @id @default(cuid())
   quantity          Int
+  damagedQuantity   Int?
   inventoryItemName String
 
   loan   Loan   @relation(fields: [loanId], references: [id], onDelete: Cascade)
@@ -163,6 +183,17 @@ model LoanItem {
   inventoryItemId String
 
   @@map("loan_items")
+}
+
+model QuarantineRelease {
+  id              String   @id
+  inventoryItemId String
+  releasedById    String
+  quantity        Int
+  reason          String
+  createdAt       DateTime @default(now())
+
+  @@map("quarantine_releases")
 }
 
 /// User notification — maps to frontend/mocks/notifications.ts LabNotification
@@ -220,4 +251,60 @@ model EmailVerification {
   attempts  Int
 
   @@map("email_verifications")
+}
+
+model PhoneVerification {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  phone     String
+  digest    String
+  issuedAt  DateTime
+  expiresAt DateTime
+  attempts  Int
+
+  @@map("phone_verifications")
+}
+
+model PasswordRecovery {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  digest    String
+  issuedAt  DateTime
+  expiresAt DateTime
+  attempts  Int
+
+  @@map("password_recoveries")
+}
+
+model LoanRequestCalendar {
+  id           Int      @id
+  revision     Int
+  weekdays     Int[]
+  opening      Int
+  closing      Int
+  blockedDates String[]
+
+  @@map("loan_request_calendar")
+}
+
+enum LoanRequestCalendarEventType {
+  holiday
+  closure
+  special_hours
+  notice
+}
+
+model LoanRequestCalendarEvent {
+  id          String                       @id @default(uuid())
+  date        String
+  type        LoanRequestCalendarEventType
+  title       String
+  observation String?
+  publicTitle String?
+  opening     Int?
+  closing     Int?
+  revision    Int                          @default(1)
+
+  @@index([date])
+  @@map("loan_request_calendar_events")
 }

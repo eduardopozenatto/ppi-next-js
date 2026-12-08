@@ -1,7 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { streamLoanDecisions } = require('../src/services/loan-notifications.ts');
 
 test('envia a decisão apenas ao titular e somente após confirmar a transação', async t => {
   const loan = { id: 'pedido', borrowerId: 'aluno', items: [], status: 'pending',
@@ -9,6 +8,7 @@ test('envia a decisão apenas ao titular e somente após confirmar a transação
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-20T12:00:00Z') });
   const tx = {
     loan: { findUnique: async () => loan, updateMany: async () => ({ count: 1 }) },
+    loanItem: { findMany: async () => [] },
     notification: { create: async ({ data }) => data },
   };
   let failCommit = false;
@@ -19,6 +19,7 @@ test('envia a decisão apenas ao titular e somente após confirmar a transação
     if (failCommit) throw new Error('Transação revertida');
     return result;
   } };
+  const { streamLoanDecisions } = require('../src/services/loan-notifications.ts');
   const { updateLoanStatus } = require('../src/controllers/loans.controller.ts');
   function connect(id) {
     const response = new EventEmitter();

@@ -6,14 +6,15 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
-import { api } from "@/lib/api/client";
-import type { LabSessionUser, LabUserPermissions } from "@/types/lab-session";
+import { api, ApiRequestError } from "@/lib/api/client";
+import type { LabSessionUser } from "@/types/lab-session";
 import type { ApiResponse } from "@/types/api";
 
-type AuthStatus = "loading" | "guest" | "authenticated";
+type AuthStatus = "loading" | "unavailable" | "guest" | "authenticated";
 
 interface AuthContextValue {
   status: AuthStatus;
@@ -27,11 +28,7 @@ interface AuthContextValue {
   ) => Promise<string | null>;
   logout: () => Promise<void>;
   /** Re-fetcha o perfil do backend para atualizar dados em memória */
-  refreshUser: () => Promise<void>;
-  /** Atualiza as permissões do usuário logado (usado pelo admin ao editar permissões/tags) */
-  updateSessionPermissions: (permissions: LabUserPermissions) => void;
-  /** Atualiza o tag name do usuário logado */
-  updateSessionTag: (tagName: string, tagColorClass: string) => void;
+  refreshUser: () => Promise<LabSessionUser | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -39,35 +36,48 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [currentUser, setCurrentUser] = useState<LabSessionUser | null>(null);
+  const requestVersion = useRef(0);
+  const changingSession = useRef(false);
+  const canRefreshSession = useRef(true);
 
-  /* ─── Fetch session on mount ────────────────────── */
-  useEffect(() => {
-    let cancelled = false;
-
-    async function checkSession() {
-      try {
-        const res = await api.get<ApiResponse<LabSessionUser>>("/auth/me");
-        if (!cancelled) {
-          setCurrentUser(res.data);
-          setStatus("authenticated");
-        }
-      } catch {
-        // 401 or network error → not logged in (no toast)
-        if (!cancelled) {
+  const refreshUser = useCallback(async () => {
+    if (changingSession.current || !canRefreshSession.current) return null;
+    const version = ++requestVersion.current;
+    try {
+      const { data } = await api.get<ApiResponse<LabSessionUser>>("/auth/me", { cache: "no-store" });
+      if (version === requestVersion.current) {
+        setCurrentUser(previous => JSON.stringify(previous) === JSON.stringify(data) ? previous : data);
+        setStatus("authenticated");
+        return data;
+      }
+    } catch (error) {
+      if (version === requestVersion.current) {
+        if (error instanceof ApiRequestError && error.statusCode === 401) {
+          canRefreshSession.current = false;
+          setCurrentUser(null);
           setStatus("guest");
+        } else {
+          setStatus(previous => previous === "loading" ? "unavailable" : previous);
         }
       }
     }
-
-    checkSession();
-    return () => {
-      cancelled = true;
-    };
+    return null;
   }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void refreshUser(); }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      requestVersion.current += 1;
+    };
+  }, [refreshUser]);
 
   /* ─── Login ─────────────────────────────────────── */
   const login = useCallback(
     async (userIdentifier: string, password: string, tipo: "L" | "S" | "local" = "S"): Promise<string | null> => {
+      if (changingSession.current) return "Aguarde a operação de sessão em andamento.";
+      changingSession.current = true;
+      requestVersion.current += 1;
       try {
         await api.post<ApiResponse<{ id: number }>>("/auth/login", {
           user: userIdentifier,
@@ -78,7 +88,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
         // Fetch full profile after successful login
         const profile =
-          await api.get<ApiResponse<LabSessionUser>>("/auth/me");
+          await api.get<ApiResponse<LabSessionUser>>("/auth/me", { cache: "no-store" });
+        canRefreshSession.current = true;
         setCurrentUser(profile.data);
         setStatus("authenticated");
         return null; // success
@@ -86,6 +97,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return err instanceof Error
           ? err.message
           : "Erro ao fazer login. Tente novamente.";
+      } finally {
+        changingSession.current = false;
       }
     },
     [],
@@ -118,43 +131,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   /* ─── Logout ────────────────────────────────────── */
   const logout = useCallback(async () => {
+    if (changingSession.current) return;
+    changingSession.current = true;
+    canRefreshSession.current = false;
+    requestVersion.current += 1;
     try {
       await api.post("/auth/logout");
     } catch {
       // Best-effort — clear local state regardless
-    }
-    setStatus("guest");
-    setCurrentUser(null);
-  }, []);
-
-  /* ─── Session helpers ───────────────────────────── */
-  const updateSessionPermissions = useCallback(
-    (permissions: LabUserPermissions) => {
-      setCurrentUser((prev) => {
-        if (!prev) return prev;
-        return { ...prev, userPermissions: permissions };
-      });
-    },
-    [],
-  );
-
-  const updateSessionTag = useCallback(
-    (tagName: string, tagColorClass: string) => {
-      setCurrentUser((prev) => {
-        if (!prev) return prev;
-        return { ...prev, tag: { name: tagName, colorClass: tagColorClass } };
-      });
-    },
-    [],
-  );
-
-  /* ─── Refresh User ─────────────────────────────────── */
-  const refreshUser = useCallback(async () => {
-    try {
-      const res = await api.get<ApiResponse<LabSessionUser>>("/auth/me");
-      setCurrentUser(res.data);
-    } catch {
-      // silently ignore
+    } finally {
+      setStatus("guest");
+      setCurrentUser(null);
+      changingSession.current = false;
     }
   }, []);
 
@@ -166,8 +154,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       register,
       logout,
       refreshUser,
-      updateSessionPermissions,
-      updateSessionTag,
     }),
     [
       status,
@@ -176,8 +162,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       register,
       logout,
       refreshUser,
-      updateSessionPermissions,
-      updateSessionTag,
     ],
   );
 

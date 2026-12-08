@@ -1,239 +1,144 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { useLoanUpdate } from "@/contexts/LiveUpdatesContext";
 import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/Button/Button";
 import { formatDate } from "@/lib/utils";
+import { displayReturnDay, requestedReturnDay } from "@/lib/validations/loan";
 import { api } from "@/lib/api/client";
-import { useToast } from "@/components/shared/Toast";
-import { useAuth } from "@/hooks/useAuth";
-import type { ApiResponse } from "@/types/api";
+import { Pagination } from "@/components/shared/Pagination";
+import { personalLoansHref, personalLoansPage, personalLoansQuery } from "@/lib/personal-loans";
+import type { PaginatedResponse } from "@/types/api";
 import type { Loan } from "@/types/loan";
 
-type Tab = "active" | "history";
-
-const ACTIVE_STATUSES = ["active", "pending", "overdue"];
-const HISTORY_STATUSES = ["returned", "cancelled"];
+function LoansLoading() {
+  return <p role="status" className="text-sm text-[var(--color-text-subtle)]">Carregando empréstimos…</p>;
+}
 
 export default function LoansListPage() {
-  const [tab, setTab] = useState<Tab>("active");
-  const [loans, setLoans] = useState<Loan[]>([]);
-  const [loading, setLoading] = useState(true);
-  const { addToast } = useToast();
-  const { user } = useAuth();
-  const [editModal, setEditModal] = useState<Loan | null>(null);
-  const [cancelModal, setCancelModal] = useState<Loan | null>(null);
-  const [editMessage, setEditMessage] = useState("");
-
-  const fetchLoans = useCallback(() => (
-    api.get<ApiResponse<Loan[]>>("/loans")
-      .then((res) => {
-        setLoans(res.data ?? []);
-      })
-      .catch(() => {
-        addToast({ title: "Erro", message: "Falha ao carregar empréstimos", variant: "error" });
-      })
-      .finally(() => setLoading(false))
-  ), [addToast]);
-
-  useEffect(() => {
-    void fetchLoans();
-  }, [fetchLoans]);
-
-  const activeLoans = loans.filter((l) => ACTIVE_STATUSES.includes(l.status));
-  const historyLoans = loans.filter((l) => HISTORY_STATUSES.includes(l.status));
-  const currentLoans = tab === "active" ? activeLoans : historyLoans;
-
-  function handleEdit(loan: Loan) {
-    setEditMessage(loan.notes ?? "");
-    setEditModal(loan);
-  }
-
-  async function handleSaveEdit() {
-    if (!editModal) return;
-    try {
-      await api.patch(`/loans/${editModal.id}`, { notes: editMessage });
-      addToast({ title: "Salvo", message: "Empréstimo atualizado", variant: "success" });
-      setEditModal(null);
-      await fetchLoans();
-    } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao salvar", variant: "error" });
-    }
-  }
-
-  async function handleCancel() {
-    if (!cancelModal) return;
-    try {
-      await api.post(`/loans/${cancelModal.id}/cancel`);
-      addToast({ title: "Cancelado", message: "Empréstimo cancelado", variant: "info" });
-      setCancelModal(null);
-      await fetchLoans();
-    } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao cancelar", variant: "error" });
-    }
-  }
-
   return (
     <div>
-      <PageHeader
-        title="Meus Empréstimos"
-        description="Acompanhe seus empréstimos ativos e consulte o histórico."
-      />
-
-      {/* Tabs */}
-      <div className="mb-6 flex gap-1 rounded-xl bg-[var(--color-bg-subtle)] p-1">
-        <button
-          type="button"
-          onClick={() => setTab("active")}
-          className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
-            tab === "active"
-              ? "bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm"
-              : "text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"
-          }`}
-        >
-          Ativos ({activeLoans.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("history")}
-          className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
-            tab === "history"
-              ? "bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm"
-              : "text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"
-          }`}
-        >
-          Histórico ({historyLoans.length})
-        </button>
-      </div>
-
-      {/* Loan List */}
-      {loading ? (
-        <div className="p-8 text-center text-sm text-[var(--color-text-subtle)]">Carregando empréstimos...</div>
-      ) : currentLoans.length === 0 ? (
-        <EmptyState
-          title="Nenhum empréstimo encontrado"
-          description={tab === "active" ? "Você não possui empréstimos ativos." : "Nenhum empréstimo no histórico."}
-        />
-      ) : (
-        <div className="space-y-4">
-          {currentLoans.map((loan) => (
-            <article
-              key={loan.id}
-              className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-5 shadow-sm"
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-semibold text-[var(--color-text)]">
-                  {loan.items.map((i) => `${i.inventoryItemName} × ${i.quantity}`).join(", ")}
-                </h2>
-                <LoanStatusBadge status={loan.status} />
-                {loan.returnedLate && loan.status === "returned" && (
-                  <span className="rounded-full border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--color-warning)]">
-                    Com atraso
-                  </span>
-                )}
-              </div>
-
-              <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
-                {loan.loanDate && (
-                  <p className="text-[var(--color-text-subtle)]">
-                    <span className="font-medium text-[var(--color-text)]">Empréstimo:</span> {formatDate(loan.loanDate)}
-                  </p>
-                )}
-                {loan.dueDate && (
-                  <p className="text-[var(--color-text-subtle)]">
-                    <span className="font-medium text-[var(--color-text)]">Devolução:</span> {formatDate(loan.dueDate)}
-                  </p>
-                )}
-                {loan.returnedDate && (
-                  <p className={loan.returnedLate ? "text-[var(--color-warning)]" : "text-[var(--color-success)]"}>
-                    <span className="font-medium">Devolvido em:</span> {formatDate(loan.returnedDate)}
-                  </p>
-                )}
-              </div>
-
-              {/* Student message */}
-              {loan.notes && (
-                <div className="mt-3 rounded-lg border-l-4 border-l-[var(--color-primary)] bg-[var(--color-bg-subtle)] p-3 text-sm text-[var(--color-text)]">
-                  <p className="text-xs font-semibold text-[var(--color-text-subtle)]">Mensagem do aluno:</p>
-                  {loan.notes}
-                </div>
-              )}
-
-              {/* Lab observation */}
-              {loan.labObservation && (
-                <div className="mt-2 rounded-lg border-l-4 border-l-[var(--color-success)] bg-[var(--color-bg-subtle)] p-3 text-sm text-[var(--color-text)]">
-                  <p className="text-xs font-semibold text-[var(--color-text-subtle)]">Observação do laboratorista:</p>
-                  {loan.labObservation}
-                </div>
-              )}
-
-              {/* Overdue alert */}
-              {loan.status === "overdue" && (
-                <div className="mt-2 rounded-lg border-l-4 border-l-[var(--color-danger)] bg-[var(--color-bg-subtle)] p-3 text-sm text-[var(--color-danger)]">
-                  ⚠️ Este item está com a devolução atrasada. Regularize a situação o mais rápido possível.
-                </div>
-              )}
-
-              {/* Actions for Pending status */}
-              {loan.status === "pending" && user && String(loan.borrowerId) === String(user.id) && (
-                <div className="mt-4 flex gap-2">
-                  <Button type="button" variant="secondary" onClick={() => handleEdit(loan)}>
-                    ✎ Editar
-                  </Button>
-                  <button
-                    type="button"
-                    onClick={() => setCancelModal(loan)}
-                    className="rounded-xl border border-[var(--color-danger)] px-4 py-2 text-sm font-semibold text-[var(--color-danger)] transition-colors hover:bg-red-50"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              )}
-            </article>
-          ))}
-        </div>
-      )}
-
-      {/* Edit Modal */}
-      {editModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setEditModal(null)}>
-          <div className="w-full max-w-lg rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h2 className="text-lg font-semibold text-[var(--color-text)]">Editar empréstimo</h2>
-            <ul className="mt-3 space-y-1 text-sm text-[var(--color-text-subtle)]">
-              {editModal.items.map((i) => (<li key={i.inventoryItemId}>{i.inventoryItemName} × {i.quantity}</li>))}
-            </ul>
-            <div className="mt-4">
-              <label htmlFor="edit-msg" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Mensagem para o laboratorista</label>
-              <textarea id="edit-msg" rows={3} value={editMessage} onChange={(e) => setEditMessage(e.target.value)}
-                className="w-full rounded-lg border border-[var(--color-border)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-              />
-            </div>
-            <div className="mt-6 flex justify-end gap-3">
-              <Button type="button" variant="secondary" onClick={() => setEditModal(null)}>Cancelar</Button>
-              <Button type="button" onClick={handleSaveEdit}>Salvar</Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Cancel Modal */}
-      {cancelModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setCancelModal(null)}>
-          <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h2 className="text-lg font-semibold text-[var(--color-text)]">Cancelar empréstimo</h2>
-            <p className="mt-2 text-sm text-[var(--color-text-subtle)]">Deseja cancelar o empréstimo? Você poderá criar outro depois.</p>
-            <div className="mt-6 flex justify-end gap-3">
-              <Button type="button" variant="secondary" onClick={() => setCancelModal(null)}>Cancelar</Button>
-              <button type="button" onClick={handleCancel}
-                className="rounded-xl bg-[var(--color-danger)] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-700">
-                Cancelar empréstimo
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <PageHeader title="Meus Empréstimos" />
+      <Suspense fallback={<LoansLoading />}><LoansList /></Suspense>
     </div>
+  );
+}
+
+function LoansList() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const history = params.get("aba") === "historico";
+  const page = personalLoansPage(params.get("pagina"));
+  const key = personalLoansHref(history, page);
+  const [snapshot, setSnapshot] = useState<{ key: string; loans: PaginatedResponse<Loan>; otherTotal: number }>();
+  const [failedKey, setFailedKey] = useState<string>();
+  const [retry, setRetry] = useState(0);
+  const loanUpdate = useLoanUpdate("loans");
+  const results = useRef<HTMLElement>(null);
+  const data = snapshot?.key === key ? snapshot : undefined;
+  const error = failedKey === key;
+
+  useEffect(() => {
+    let current = true;
+    const status = history ? "history" : "open";
+    const otherStatus = history ? "open" : "history";
+    Promise.all([
+      api.get<PaginatedResponse<Loan>>(`/loans?status=${status}&page=${page}`, { cache: "no-store" }),
+      api.get<PaginatedResponse<Loan>>(`/loans?status=${otherStatus}&limit=1`, { cache: "no-store" }),
+    ]).then(([loans, other]) => {
+      if (!current) return;
+      const lastPage = Math.max(1, loans.totalPages);
+      if (page > lastPage) {
+        router.replace(personalLoansHref(history, lastPage), { scroll: false });
+        return;
+      }
+      setSnapshot({ key, loans, otherTotal: other.total });
+      setFailedKey(undefined);
+    }).catch(() => { if (current) setFailedKey(key); });
+    return () => { current = false; };
+  }, [history, key, loanUpdate, page, retry, router]);
+
+  const entries = data?.loans.data ?? [];
+  const openTotal = history ? data?.otherTotal : data?.loans.total;
+  const historyTotal = history ? data?.loans.total : data?.otherTotal;
+  const linkStyle = "inline-flex min-h-10 items-center rounded-md px-2 text-sm font-medium underline-offset-4 hover:underline";
+
+  return (
+    <>
+      <nav aria-label="Situação dos empréstimos" className="mb-4 flex flex-wrap border-b border-[var(--color-border)]">
+        {[{ isHistory: false, href: "/loans", label: "Em aberto", count: openTotal },
+          { isHistory: true, href: "/loans?aba=historico", label: "Histórico", count: historyTotal }
+        ].map(tab => (
+          <Link key={tab.href} href={tab.href} aria-current={history === tab.isHistory ? "page" : undefined}
+            className={`inline-flex min-h-11 items-center border-b-2 px-4 py-2 text-sm font-semibold ${history === tab.isHistory
+              ? "border-[var(--color-primary)]"
+              : "border-transparent text-[var(--color-text-subtle)] hover:text-[var(--color-text)]"}`}>
+            {tab.label}{tab.count !== undefined && ` (${tab.count})`}
+          </Link>
+        ))}
+      </nav>
+
+      <section ref={results} tabIndex={-1} aria-label="Resultados dos meus empréstimos"
+        className="rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+        {error && (
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <p role="alert" className="text-sm text-[var(--color-danger)]">Não foi possível carregar os empréstimos.</p>
+            <Button variant="secondary" className="w-auto py-2 text-sm sm:min-w-0" onClick={() => setRetry(value => value + 1)}>
+              Tentar novamente
+            </Button>
+          </div>
+        )}
+        {!data ? (error ? null : <LoansLoading />) : entries.length === 0 ? (
+          <EmptyState title={history ? "Nenhum empréstimo no histórico" : "Nenhum empréstimo em aberto"} />
+        ) : (
+          <ul aria-label={history ? "Histórico de empréstimos" : "Empréstimos em aberto"}
+            className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
+            {entries.map(loan => {
+              const pathname = `/loans/${encodeURIComponent(loan.id)}`;
+              function detailHref(action?: string) {
+                const query = personalLoansQuery(history, page);
+                if (action) query.set("acao", action);
+                return query.size ? `${pathname}?${query}` : pathname;
+              }
+              return (
+                <li key={loan.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2.5 text-sm md:grid-cols-[minmax(0,1fr)_10rem_7rem_15rem] md:px-4">
+                  <h2 className="min-w-0 break-words font-semibold">
+                    {loan.items.map(item => `${item.inventoryItemName} × ${item.quantity}`).join(", ")}
+                  </h2>
+                  <div className="col-start-1 row-start-2 text-xs tabular-nums text-[var(--color-text-subtle)] md:col-auto md:row-auto md:text-right">
+                    {loan.returnedDate ? <>Devolvido em {formatDate(loan.returnedDate)}{loan.returnedLate && " · com atraso"}</>
+                      : <>{loan.status === "cancelled" ? "Prazo solicitado: " : "Até "}{displayReturnDay(requestedReturnDay(loan.dueDate))}</>}
+                  </div>
+                  <div className="col-start-2 row-start-1 justify-self-end md:col-auto md:row-auto">
+                    <LoanStatusBadge status={loan.pastDue ? "overdue" : loan.status} />
+                  </div>
+                  <div className="col-span-2 flex flex-wrap justify-end gap-1 md:col-span-1">
+                    <Link href={detailHref()} className={linkStyle}>Ver pedido</Link>
+                    {loan.status === "pending" && (
+                      <Link href={detailHref("editar")} className={linkStyle}>Editar</Link>
+                    )}
+                    {loan.status === "in_review" && (
+                      <Link href={detailHref("cancelar")} className={linkStyle}>Cancelar pedido</Link>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {data && (
+          <Pagination label="Páginas dos meus empréstimos" page={page} totalPages={data.loans.totalPages}
+            onPageChange={next => {
+              results.current?.focus();
+              router.push(personalLoansHref(history, next), { scroll: false });
+            }} />
+        )}
+      </section>
+    </>
   );
 }

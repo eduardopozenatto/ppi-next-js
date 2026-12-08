@@ -10,3 +10,7 @@ export function validCpf(value: string): boolean {
   }
   return true;
 }
+
+export function institutionalMatriculas(cpf: string) {
+  return [cpf, cpf.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4')];
+}

@@ -1,111 +1,165 @@
-import { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { prisma } from '../config/database';
 import ExcelJS from 'exceljs';
 
-import { getParam } from '../utils/params';
+import { z } from 'zod';
+import type { Prisma } from '../generated/prisma/client';
+import { AppError } from '../middlewares/errorHandler';
+import { LOAN_CAMPUS_TIME_ZONE, loanCalendarDay, loanQuerySchema } from '../schemas/loan.schema';
+import { reportLoanPeriod } from '../schemas/report-period';
+import { loanReportActivity } from '../services/loan-report-activity';
+import { demandStatuses, inventoryDemand, inventoryLowStock, lowStockWhere, rankInventoryDemand } from '../services/inventory-demand';
+import { sendPaginated, sendSuccess } from '../utils/response';
+import { formatLoan, loanDetails } from './loans.controller';
 
-export const getInventoryReport = async (_req: Request, res: Response) => {
+const pagination = z.object({
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+});
+const categorySchema = z.object({ categoryId: z.string().trim().min(1).max(128).optional() });
+const loanFilters = loanQuerySchema.pick({ status: true }).extend({
+  event: z.enum(['requests', 'returns']).default('requests'),
+  itemId: z.string().trim().min(1).max(128).optional(),
+});
+const stockOrder = [{ name: 'asc' }, { id: 'asc' }] satisfies Prisma.InventoryItemOrderByWithRelationInput[];
+const campusDateLabel = new Intl.DateTimeFormat('pt-BR', { timeZone: LOAN_CAMPUS_TIME_ZONE });
+const displayDay = (day: string) => day.split('-').reverse().join('/');
+
+function reportLoanSelection(query: Request['query']) {
+  const { range, where: period } = reportLoanPeriod(query);
+  const parsed = loanFilters.safeParse(query);
+  if (!parsed.success) throw new AppError('Filtros de empréstimo inválidos.', 400);
+  const { status, event, itemId } = parsed.data;
+  const where: Prisma.LoanWhereInput = event === 'returns'
+    ? { returnedDate: { ...period.createdAt, not: null } }
+    : period;
+  if (status) where.status = status === 'awaiting_decision' ? { in: ['pending', 'in_review'] } : status;
+  if (itemId) {
+    where.AND = [{ status: { in: [...demandStatuses] } }];
+    where.items = { some: { inventoryItemId: itemId } };
+  }
+  const orderBy: Prisma.LoanOrderByWithRelationInput[] = [
+    event === 'returns' ? { returnedDate: 'desc' } : { createdAt: 'desc' }, { id: 'desc' },
+  ];
+  const include = { ...loanDetails, items: itemId ? { where: { inventoryItemId: itemId } } : true };
+  return { range, where, orderBy, include, event, itemId, status };
+}
+
+export const listReportLoans = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    // 1. Total items and available quantity
-    const totalItemsCount = await prisma.inventoryItem.count();
-    const sumAgg = await prisma.inventoryItem.aggregate({
-      _sum: {
-        availableQuantity: true,
-      },
-    });
-    const availableQuantity = sumAgg._sum.availableQuantity || 0;
+    const { where, orderBy, include } = reportLoanSelection(req.query);
+    const parsed = pagination.safeParse(req.query);
+    if (!parsed.success) throw new AppError('Parâmetros de listagem inválidos.', 400);
+    const { page, limit } = parsed.data;
 
-    // 2. Active users count
-    const totalUsers = await prisma.user.count();
-    const activeUsers = await prisma.user.count({
-      where: { isActive: true },
-    });
+    const [total, loans] = await prisma.$transaction([
+      prisma.loan.count({ where }),
+      prisma.loan.findMany({ where, include, skip: (page - 1) * limit, take: limit, orderBy }),
+    ], { isolationLevel: 'RepeatableRead' });
+    sendPaginated(res, loans.map(formatLoan), total, page, limit);
+  } catch (error) {
+    next(error);
+  }
+};
 
-    // 3. Items by category
-    const itemsByCategoryRaw = await prisma.inventoryItem.groupBy({
-      by: ['categoryId'],
-      _sum: {
-        quantity: true,
-        availableQuantity: true,
-      },
-      _count: {
-        _all: true,
-      },
-    });
+export const listReportInventory = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = categorySchema.extend({ ...pagination.shape, lowStock: z.enum(['true', 'false']).optional() }).safeParse(req.query);
+    if (!parsed.success) throw new AppError('Categoria ou página inválida.', 400);
+    const { categoryId, page, limit, lowStock } = parsed.data;
+    const where = lowStock === 'true' ? { categoryId, ...lowStockWhere } : { categoryId };
+    const orderBy = lowStock === 'true' ? [{ availableQuantity: 'asc' as const }, ...stockOrder] : stockOrder;
+    const [total, items] = await prisma.$transaction([
+      prisma.inventoryItem.count({ where }),
+      prisma.inventoryItem.findMany({
+        where, orderBy, skip: (page - 1) * limit, take: limit,
+        select: { id: true, name: true, quantity: true, availableQuantity: true, isActive: true, category: { select: { name: true } } },
+      }),
+    ], { isolationLevel: 'RepeatableRead' });
+    sendPaginated(res, items, total, page, limit);
+  } catch (error) {
+    next(error);
+  }
+};
 
-    // Get category names to format the result nicely
-    const categories = await prisma.category.findMany({
-      where: { id: { in: itemsByCategoryRaw.map((i) => i.categoryId) } },
-    });
-    
-    const itemsByCategory = itemsByCategoryRaw.map((group) => {
-      const category = categories.find((c) => c.id === group.categoryId);
-      return {
-        categoryName: category?.name || 'Unknown',
+export const getReportLoanActivity = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    sendSuccess(res, await loanReportActivity(reportLoanPeriod(req.query)));
+  } catch (error) {
+    next(error);
+  }
+};
+
+const inventoryDemandQuery = categorySchema.extend({ order: z.enum(['quantity', 'requests']).optional() });
+
+export const getInventoryDemand = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = inventoryDemandQuery.safeParse(req.query);
+    if (!parsed.success) throw new AppError('Categoria inválida.', 400);
+    sendSuccess(res, await inventoryDemand(reportLoanPeriod(req.query), parsed.data.categoryId, req.query.includeLowStock !== 'false', parsed.data.order));
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getInventoryReport = async (req: Request, res: Response) => {
+  try {
+    const snapshotAt = new Date().toISOString();
+    const data = await prisma.$transaction(async tx => {
+      const [groups, totalUsers, activeUsers, lowStock, ranked] = await Promise.all([
+        tx.inventoryItem.groupBy({
+          by: ['categoryId'],
+          _sum: { quantity: true, availableQuantity: true },
+          _count: { _all: true },
+        }),
+        tx.user.count(),
+        tx.user.count({ where: { isActive: true } }),
+        req.query.includeLowStock === 'true' || req.query.includeLowStock === 'counts'
+          ? inventoryLowStock(tx, req.query.includeLowStock === 'true')
+          : undefined,
+        req.query.includeDemand === 'false' ? [] : rankInventoryDemand(reportLoanPeriod({}), undefined, tx),
+      ]);
+      const categories = await tx.category.findMany({
+        where: { id: { in: groups.map(group => group.categoryId) } },
+      });
+      const names = new Map(categories.map(category => [category.id, category.name]));
+      const itemsByCategory = groups.map(group => ({
+        categoryId: group.categoryId,
+        categoryName: names.get(group.categoryId) ?? 'Sem categoria',
         totalItems: group._count._all,
-        totalQuantity: group._sum.quantity || 0,
-        availableQuantity: group._sum.availableQuantity || 0,
-      };
-    });
+        totalQuantity: group._sum.quantity ?? 0,
+        availableQuantity: group._sum.availableQuantity ?? 0,
+      }));
 
-    // 4. Most borrowed items
-    const mostBorrowedRaw = await prisma.loanItem.groupBy({
-      by: ['inventoryItemId'],
-      _sum: { quantity: true },
-      orderBy: { _sum: { quantity: 'desc' } },
-      take: 5,
-    });
-
-    const inventoryItems = await prisma.inventoryItem.findMany({
-      where: { id: { in: mostBorrowedRaw.map((i) => i.inventoryItemId) } },
-    });
-
-    const mostBorrowed = mostBorrowedRaw.map((group) => {
-      const item = inventoryItems.find((i) => i.id === group.inventoryItemId);
       return {
-        itemName: item?.name || 'Unknown',
-        borrowedQuantity: group._sum.quantity || 0,
-      };
-    });
-
-    return res.json({
-      success: true,
-      message: 'Relatório de inventário gerado',
-      data: {
+        snapshotAt,
         summary: {
-          totalItems: totalItemsCount,
-          availableQuantity,
+          totalItems: itemsByCategory.reduce((sum, group) => sum + group.totalItems, 0),
+          availableQuantity: itemsByCategory.reduce((sum, group) => sum + group.availableQuantity, 0),
           totalUsers,
           activeUsers,
         },
         itemsByCategory,
-        mostBorrowed,
-      }
-    });
+        mostBorrowed: ranked.map(({ itemName, borrowedQuantity }) => ({ itemName, borrowedQuantity })),
+        ...(lowStock && { lowStock }),
+      };
+    }, { isolationLevel: 'RepeatableRead' });
+    res.set('Cache-Control', 'no-store');
+    sendSuccess(res, data, 'Relatório de inventário gerado');
   } catch (error) {
     console.error('[getInventoryReport]', error);
-    return res.status(500).json({ success: false, message: 'Erro interno ao gerar relatório', errors: [String(error)] });
+    res.status(500).json({ success: false, message: 'Erro interno ao gerar relatório', errors: [String(error)] });
   }
 };
 
-export const getLoansReport = async (req: Request, res: Response) => {
+export const getLoansReport = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const period = getParam(req.query.period) || 'all'; // 7, 30, 90, all
-
-    let dateFilter = {};
-    if (period !== 'all') {
-      const days = parseInt(period, 10);
-      if (!isNaN(days)) {
-        const date = new Date();
-        date.setDate(date.getDate() - days);
-        dateFilter = { loanDate: { gte: date } };
-      }
-    }
+    const { range, where } = reportLoanPeriod(req.query);
 
     // Status counts
     const loansByStatus = await prisma.loan.groupBy({
       by: ['status'],
-      where: dateFilter,
+      where,
       _count: { _all: true },
     });
 
@@ -120,13 +174,14 @@ export const getLoansReport = async (req: Request, res: Response) => {
       if (group.status === 'active') activeLoans = group._count._all;
       if (group.status === 'overdue') overdueLoans = group._count._all;
       if (group.status === 'returned') returnedLoans = group._count._all;
-      if (group.status === 'pending') pendingLoans = group._count._all;
+      if (group.status === 'pending' || group.status === 'in_review') pendingLoans += group._count._all;
     });
 
-    return res.json({
+    res.json({
       success: true,
       message: 'Relatório de empréstimos gerado',
       data: {
+        range,
         summary: {
           totalLoans,
           activeLoans,
@@ -137,8 +192,7 @@ export const getLoansReport = async (req: Request, res: Response) => {
       }
     });
   } catch (error) {
-    console.error('[getLoansReport]', error);
-    return res.status(500).json({ success: false, message: 'Erro interno ao gerar relatório', errors: [String(error)] });
+    next(error);
   }
 };
 
@@ -146,24 +200,38 @@ export const getLoansReport = async (req: Request, res: Response) => {
 
 const STATUS_LABELS: Record<string, string> = {
   pending: 'Pendente',
+  in_review: 'Em análise',
   active: 'Ativo',
   overdue: 'Atrasado',
   returned: 'Devolvido',
   cancelled: 'Cancelado',
 };
 
-export const exportInventoryXlsx = async (_req: Request, res: Response) => {
+export const exportInventoryXlsx = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const items = await prisma.inventoryItem.findMany({
-      include: { category: true },
-      orderBy: { name: 'asc' },
-    });
+    const exportedAt = new Date();
+    const parsed = categorySchema.safeParse(req.query);
+    if (!parsed.success) throw new AppError('Categoria inválida.', 400);
+    const { categoryId } = parsed.data;
+    const [items, category] = await prisma.$transaction([
+      prisma.inventoryItem.findMany({ where: { categoryId }, include: { category: true }, orderBy: stockOrder }),
+      prisma.category.findUnique({ where: { id: categoryId ?? '' }, select: { name: true } }),
+    ], { isolationLevel: 'RepeatableRead' });
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'LabControl';
-    workbook.created = new Date();
+    workbook.created = exportedAt;
 
     const sheet = workbook.addWorksheet('Estoque');
+    const reference = workbook.addWorksheet('Posição');
+    reference.columns = [{ width: 22 }, { width: 44 }];
+    reference.addRow(['Escopo', categoryId ? 'Categoria selecionada, ativos e inativos' : 'Estoque completo, ativos e inativos']);
+    if (categoryId) reference.addRow(['Categoria', category?.name ?? categoryId]);
+    reference.addRow(['Referência', new Intl.DateTimeFormat('pt-BR', {
+      dateStyle: 'short', timeStyle: 'short', timeZone: LOAN_CAMPUS_TIME_ZONE,
+    }).format(workbook.created)]);
+    reference.addRow(['Fuso', LOAN_CAMPUS_TIME_ZONE]);
+
 
     sheet.columns = [
       { header: 'Nome', key: 'name', width: 30 },
@@ -204,39 +272,23 @@ export const exportInventoryXlsx = async (_req: Request, res: Response) => {
     totalRow.font = { bold: true };
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename=estoque-${new Date().toISOString().split('T')[0]}.xlsx`);
+    res.setHeader('Content-Disposition', `attachment; filename=estoque-${exportedAt.toISOString().split('T')[0]}.xlsx`);
 
     await workbook.xlsx.write(res);
     res.end();
     return;
   } catch (error) {
+    if (error instanceof AppError) return next(error);
     console.error('[exportInventoryXlsx]', error);
     return res.status(500).json({ success: false, message: 'Erro ao exportar relatório de estoque' });
   }
 };
 
-export const exportLoansXlsx = async (req: Request, res: Response) => {
+export const exportLoansXlsx = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const period = getParam(req.query.period) || 'all';
-
-    let dateFilter: any = {};
-    if (period !== 'all') {
-      const days = parseInt(period, 10);
-      if (!isNaN(days)) {
-        const date = new Date();
-        date.setDate(date.getDate() - days);
-        dateFilter = { loanDate: { gte: date } };
-      }
-    }
-
-    const loans = await prisma.loan.findMany({
-      where: dateFilter,
-      include: {
-        borrower: { select: { name: true, email: true } },
-        items: true,
-      },
-      orderBy: { loanDate: 'desc' },
-    });
+    const { range, where, orderBy, include, event, itemId, status } = reportLoanSelection(req.query);
+    const loans = await prisma.loan.findMany({ where, include, orderBy });
+    const item = itemId ? await prisma.inventoryItem.findUnique({ where: { id: itemId }, select: { name: true } }) : null;
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'LabControl';
@@ -249,7 +301,7 @@ export const exportLoansXlsx = async (req: Request, res: Response) => {
       { header: 'Email', key: 'email', width: 30 },
       { header: 'Itens', key: 'items', width: 40 },
       { header: 'Qtd Total', key: 'quantity', width: 12 },
-      { header: 'Data Empréstimo', key: 'loanDate', width: 18 },
+      { header: 'Data do pedido', key: 'createdAt', width: 18 },
       { header: 'Devolução Prevista', key: 'dueDate', width: 18 },
       { header: 'Devolvido em', key: 'returnedDate', width: 18 },
       { header: 'Status', key: 'status', width: 14 },
@@ -269,13 +321,31 @@ export const exportLoansXlsx = async (req: Request, res: Response) => {
         email: loan.borrower.email,
         items: loan.items.map((i) => i.inventoryItemName).join(', '),
         quantity: loan.items.reduce((sum, i) => sum + i.quantity, 0),
-        loanDate: loan.loanDate.toLocaleDateString('pt-BR'),
-        dueDate: loan.dueDate.toLocaleDateString('pt-BR'),
-        returnedDate: loan.returnedDate?.toLocaleDateString('pt-BR') || '—',
+        createdAt: campusDateLabel.format(loan.createdAt),
+        dueDate: displayDay(loanCalendarDay(loan.dueDate)),
+        returnedDate: loan.returnedDate ? campusDateLabel.format(loan.returnedDate) : '—',
         status: STATUS_LABELS[loan.status] || loan.status,
         notes: loan.notes || '',
       });
     });
+
+    const periodSheet = workbook.addWorksheet('Período');
+    periodSheet.getColumn(1).width = 24;
+    periodSheet.getColumn(2).width = 28;
+    periodSheet.addRow(['Referência', event === 'returns' ? 'Data efetiva da devolução' : 'Data de criação do pedido']);
+    periodSheet.addRow(['Fuso', LOAN_CAMPUS_TIME_ZONE]);
+    if (range) {
+      periodSheet.addRow(['Data inicial', displayDay(range.startDate)]);
+      periodSheet.addRow(['Data final', displayDay(range.endDate)]);
+    } else {
+      periodSheet.addRow(['Período', 'Histórico completo']);
+    }
+
+    if (itemId) {
+      periodSheet.addRow(['Equipamento', item?.name ?? itemId]);
+      periodSheet.addRow(['Situações elegíveis', 'Ativo, em atraso e devolvido']);
+    }
+    if (status) periodSheet.addRow(['Situação', status === 'awaiting_decision' ? 'Aguardando decisão' : STATUS_LABELS[status]]);
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename=emprestimos-${new Date().toISOString().split('T')[0]}.xlsx`);
@@ -284,7 +354,10 @@ export const exportLoansXlsx = async (req: Request, res: Response) => {
     res.end();
     return;
   } catch (error) {
-    console.error('[exportLoansXlsx]', error);
-    return res.status(500).json({ success: false, message: 'Erro ao exportar relatório de empréstimos' });
+    if (res.headersSent) {
+      res.destroy(error instanceof Error ? error : undefined);
+      return;
+    }
+    next(error);
   }
 };

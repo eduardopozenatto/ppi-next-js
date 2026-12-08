@@ -6,9 +6,12 @@ import {
   createInventorySchema,
   updateInventorySchema,
   inventoryQuerySchema,
+  quarantineReleaseSchema,
 } from '../schemas/inventory.schema';
 import { z } from 'zod';
+import { Prisma } from '../generated/prisma/client';
 import { storageService } from '../services/storage.service';
+import { isQuarantineBalanceConflict, releaseQuarantinedStock } from '../services/inventory-quarantine';
 
 /**
  * Helper to safely extract a single string param from Express 5 params.
@@ -25,34 +28,49 @@ export async function listItems(
   next: NextFunction
 ): Promise<void> {
   try {
-    const { search, category, page, limit, includeInactive } = inventoryQuerySchema.parse(
-      req.query
-    );
+    const { search, searchDescription, category, categoryId, availableOnly, page, limit, includeInactive } =
+      inventoryQuerySchema.parse(req.query);
 
-    const whereClause: any = {};
+    const whereClause: Prisma.InventoryItemWhereInput = {};
 
     if (search) {
-      whereClause.name = { contains: search, mode: 'insensitive' };
+      if (searchDescription === 'true') {
+        const literal = search.replace(/[\\%_]/g, '\\$&');
+        whereClause.OR = [
+          { name: { contains: literal, mode: 'insensitive' } },
+          { description: { contains: literal, mode: 'insensitive' } },
+        ];
+      } else {
+        whereClause.name = { contains: search, mode: 'insensitive' };
+      }
     }
 
+    if (categoryId) whereClause.categoryId = categoryId;
     if (category) {
-      // O front pode mandar id ou nome. Filtramos por nome se não for um CUID/UUID.
       whereClause.category = {
         name: { equals: category, mode: 'insensitive' },
       };
     }
 
+    if (availableOnly === 'true') whereClause.availableQuantity = { gt: 0 };
     if (includeInactive !== 'true') {
       whereClause.isActive = true;
     }
 
+    const canManageStock = req.user?.userPermissions.manipular_estoque === true;
     const total = await prisma.inventoryItem.count({ where: whereClause });
     const items = await prisma.inventoryItem.findMany({
       where: whereClause,
-      include: { category: true },
+      include: {
+        category: true,
+        loanItems: canManageStock ? {
+          where: { loan: { status: { in: ['pending', 'in_review'] } } },
+          select: { quantity: true },
+        } : false,
+      },
       skip: (page - 1) * limit,
       take: limit,
-      orderBy: { name: 'asc' },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
     });
 
     // Mapeamos para o formato esperado pelo frontend (LabInventoryListItem)
@@ -63,6 +81,11 @@ export async function listItems(
       quantity: item.quantity,
       availableQuantity: item.availableQuantity,
       loanedQuantity: item.loanedQuantity,
+      ...(canManageStock && {
+        quarantinedQuantity: item.quarantinedQuantity,
+        reservedQuantity: item.loanItems.reduce((total, line) => total + line.quantity, 0),
+        updatedAt: item.updatedAt,
+      }),
       image: item.image || '',
       category: item.category?.name || '',
       description: item.description,
@@ -118,6 +141,16 @@ export async function getItemById(
   }
 }
 
+function isDuplicateItemName(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
+    return false;
+  }
+  const adapterError = error.meta?.driverAdapterError as {
+    cause?: { constraint?: { index?: string } };
+  } | undefined;
+  return adapterError?.cause?.constraint?.index === 'inventory_items_normalized_name_key';
+}
+
 export async function createItem(
   req: Request,
   res: Response,
@@ -136,7 +169,7 @@ export async function createItem(
         description: data.description,
         isActive: data.isActive,
         quantity: data.quantity,
-        availableQuantity: data.quantity, // Na criação, 100% está available
+        availableQuantity: data.availableQuantity ?? data.quantity,
         image: data.image ?? undefined,
         category: { connect: { id: data.categoryId } },
       },
@@ -145,7 +178,9 @@ export async function createItem(
 
     sendSuccess(res, newItem, 'Item criado com sucesso', 201);
   } catch (err) {
-    if (err instanceof z.ZodError) {
+    if (isDuplicateItemName(err)) {
+      next(new AppError('Já existe um item com esse nome.', 409));
+    } else if (err instanceof z.ZodError) {
       next(
         new AppError('Dados inválidos', 400, err.flatten().fieldErrors as any)
       );
@@ -162,31 +197,57 @@ export async function updateItem(
 ): Promise<void> {
   try {
     const id = getParam(req.params.id);
-    const data = updateInventorySchema.parse(req.body);
-
-    const itemExists = await prisma.inventoryItem.findUnique({ where: { id } });
-    if (!itemExists) {
-      throw new AppError('Item não encontrado', 404);
-    }
-
-    // Convert null to undefined for Prisma compatibility
-    const updateData: any = { ...data };
-    if (updateData.categoryId === null) {
-      updateData.categoryId = undefined;
-    }
-    if (updateData.image === null) {
-      updateData.image = undefined;
-    }
-
-    const updatedItem = await prisma.inventoryItem.update({
+    const { expectedUpdatedAt, loanedQuantity, categoryId, image, ...data } =
+      updateInventorySchema.parse(req.body);
+    const update = {
       where: { id },
-      data: updateData,
+      data: { ...data, categoryId: categoryId ?? undefined, image: image ?? undefined },
       include: { category: true },
-    });
+    };
+
+    const changesStock = data.quantity !== undefined || data.availableQuantity !== undefined ||
+      loanedQuantity !== undefined;
+
+    const updatedItem = changesStock ? await prisma.$transaction(async tx => {
+      // As movimentações de empréstimo e quarentena também escrevem nesta linha.
+      const rows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM inventory_items WHERE id = ${id} FOR UPDATE
+      `;
+      if (!rows.length) throw new AppError('Item não encontrado', 404);
+
+      const current = await tx.inventoryItem.findUniqueOrThrow({ where: { id } });
+      if (expectedUpdatedAt && current.updatedAt.toISOString() !== expectedUpdatedAt) {
+        throw new AppError('O estoque mudou. Feche a edição e abra o item novamente.', 409);
+      }
+      if (loanedQuantity !== undefined && loanedQuantity !== current.loanedQuantity) {
+        throw new AppError('A quantidade emprestada é atualizada pelos empréstimos e devoluções.', 409);
+      }
+
+      const reservations = await tx.loanItem.aggregate({
+        where: { inventoryItemId: id, loan: { status: { in: ['pending', 'in_review'] } } },
+        _sum: { quantity: true },
+      });
+      const reserved = reservations._sum.quantity ?? 0;
+      const total = data.quantity ?? current.quantity;
+      const available = data.availableQuantity ?? current.availableQuantity;
+      const committed = reserved + current.loanedQuantity + current.quarantinedQuantity;
+
+      if (available + committed > total) {
+        throw new AppError('O total deve comportar as unidades disponíveis, reservadas, emprestadas e em quarentena.', 409);
+      }
+
+      return tx.inventoryItem.update(update);
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }) : await prisma.inventoryItem.update(update);
 
     sendSuccess(res, updatedItem, 'Item atualizado com sucesso');
   } catch (err) {
-    if (err instanceof z.ZodError) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+      next(new AppError('Item não encontrado', 404));
+    } else if (isQuarantineBalanceConflict(err)) {
+      next(new AppError('O saldo informado não comporta as unidades em quarentena.', 409));
+    } else if (isDuplicateItemName(err)) {
+      next(new AppError('Já existe um item com esse nome.', 409));
+    } else if (err instanceof z.ZodError) {
       next(
         new AppError('Dados inválidos', 400, err.flatten().fieldErrors as any)
       );
@@ -196,14 +257,38 @@ export async function updateItem(
   }
 }
 
+export async function releaseQuarantine(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const parsed = quarantineReleaseSchema.safeParse(req.body);
+  if (!parsed.success) {
+    next(new AppError('Informe uma quantidade válida e o motivo da liberação.', 400, parsed.error.flatten().fieldErrors));
+    return;
+  }
+  if (!req.user) {
+    next(new AppError('Você não está autenticado.', 401));
+    return;
+  }
+
+  try {
+    const release = await releaseQuarantinedStock({
+      id: parsed.data.requestId,
+      inventoryItemId: getParam(req.params.id),
+      releasedById: req.user.id,
+      quantity: parsed.data.quantity,
+      reason: parsed.data.reason,
+    });
+    sendSuccess(res, release, 'Liberação registrada.');
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function deleteItem(
   req: Request,
   res: Response,
   next: NextFunction
 ): Promise<void> {
+  const id = getParam(req.params.id);
   try {
-    const id = getParam(req.params.id);
-
     // Verificar se existem empréstimos vinculados a esse item
     const loanItemCount = await prisma.loanItem.count({
       where: { inventoryItemId: id },
@@ -218,12 +303,17 @@ export async function deleteItem(
 
     // Se não houver empréstimos vinculados, deleta fisicamente do banco
     const deletedItem = await prisma.inventoryItem.delete({
-      where: { id },
+      where: { id, quarantinedQuantity: 0 },
     });
 
     sendSuccess(res, deletedItem, 'Item excluído com sucesso');
   } catch (err) {
-    next(err);
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+      const item = await prisma.inventoryItem.findUnique({ where: { id }, select: { id: true } });
+      next(item ? new AppError('O item ainda tem unidades em quarentena.', 409) : new AppError('Item não encontrado.', 404));
+    } else {
+      next(err);
+    }
   }
 }
 

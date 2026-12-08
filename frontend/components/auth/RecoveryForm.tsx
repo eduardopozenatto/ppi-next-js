@@ -1,242 +1,183 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useRef, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/Button/Button";
 import { Input } from "@/components/Input/Input";
 import { FormCard } from "@/components/Body/FormCard";
-import { api } from "@/lib/api/client";
+import { api, ApiRequestError } from "@/lib/api/client";
 import { useToast } from "@/components/shared/Toast";
-import type { ApiResponse } from "@/types/api";
 
 type Step = "email" | "code" | "newPassword";
+type Field = "code" | "newPassword" | "confirmPassword";
+type RecoveryError = { message: string; field?: Field };
+
+const primaryAction = "w-full bg-sky-800 font-semibold hover:translate-y-0 hover:bg-sky-900 [html.dark_&]:bg-sky-300 [html.dark_&]:text-slate-950 [html.dark_&]:hover:bg-sky-200";
 
 export function RecoveryForm() {
   const router = useRouter();
   const { addToast } = useToast();
   const [step, setStep] = useState<Step>("email");
   const [email, setEmail] = useState("");
-  const [code, setCode] = useState(["", "", "", "", "", ""]);
+  const [code, setCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const codeRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const [pending, setPending] = useState(false);
+  const [resent, setResent] = useState(false);
+  const [error, setError] = useState<RecoveryError | null>(null);
+  const stepInput = useRef<HTMLInputElement>(null);
+  const confirmationInput = useRef<HTMLInputElement>(null);
+  const focusRequested = useRef(false);
 
-  async function handleSendCode(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (!email.trim()) {
-      setError("Informe seu e-mail");
+  useEffect(() => {
+    if (!pending && focusRequested.current) {
+      focusRequested.current = false;
+      stepInput.current?.focus();
+    }
+  }, [step, pending]);
+
+  function goTo(next: Step) {
+    setError(null);
+    focusRequested.current = true;
+    setStep(next);
+  }
+
+  async function requestCode() {
+    if (pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      await api.post("/auth/forgot-password", { email: email.trim() });
+      setCode("");
+      setResent(step === "code");
+      goTo("code");
+    } catch {
+      setError({ message: "Não foi possível solicitar o código. Tente novamente." });
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function continueWithCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    if (!/^\d{6}$/.test(code)) {
+      setError({ field: "code", message: "Informe o código de 6 dígitos." });
+      stepInput.current?.focus();
       return;
     }
-
-    setLoading(true);
-    setError("");
-    try {
-      const res = await api.post<ApiResponse<{ devCode?: string }>>("/auth/forgot-password", { email });
-      setStep("code");
-      addToast({ variant: "success", title: "Código enviado", message: "Verifique sua caixa de entrada." });
-      
-      if (res.data?.devCode) {
-        addToast({ variant: "info", title: "Ambiente de Teste", message: "Seu código é: " + res.data.devCode });
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha ao enviar código");
-    } finally {
-      setLoading(false);
-    }
+    goTo("newPassword");
   }
 
-  function handleCodeChange(index: number, value: string) {
-    if (!/^\d*$/.test(value)) return; // Only digits
-    const newCode = [...code];
-    newCode[index] = value.slice(-1); // Single digit
-    setCode(newCode);
-
-    // Auto-advance to next input
-    if (value && index < 5) {
-      codeRefs.current[index + 1]?.focus();
-    }
-
-    // Auto-submit when all 6 digits entered
-    if (newCode.every((d) => d !== "") && index === 5) {
-      setStep("newPassword");
-    }
-  }
-
-  function handleCodeKeyDown(index: number, e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Backspace" && !code[index] && index > 0) {
-      codeRefs.current[index - 1]?.focus();
-    }
-  }
-
-  async function handleResetPassword(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setError("");
+  async function handleResetPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
 
     if (newPassword.length < 6) {
-      setError("A senha deve ter no mínimo 6 caracteres");
+      setError({ field: "newPassword", message: "A senha deve ter pelo menos 6 caracteres." });
+      stepInput.current?.focus();
       return;
     }
     if (newPassword !== confirmPassword) {
-      setError("As senhas não coincidem");
+      setError({ field: "confirmPassword", message: "As senhas não coincidem." });
+      confirmationInput.current?.focus();
       return;
     }
 
-    setLoading(true);
+    setPending(true);
+    setError(null);
     try {
-      await api.post("/auth/reset-password", {
-        email,
-        code: code.join(""),
-        newPassword,
-      });
-      addToast({ variant: "success", title: "Senha redefinida", message: "Faça login com sua nova senha." });
-      router.push("/login");
+      await api.post("/auth/reset-password", { email: email.trim(), code, newPassword });
+      addToast({ variant: "success", title: "Senha redefinida", message: "Entre pela opção Conta local com a nova senha." });
+      router.replace("/login");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Falha ao redefinir senha";
-      setError(msg);
-      if (msg.includes("expirado") || msg.includes("inválido")) {
-        // Voltar para step de email
-        setTimeout(() => {
-          setStep("email");
-          setCode(["", "", "", "", "", ""]);
-        }, 2000);
-      }
-    } finally {
-      setLoading(false);
+      const invalidCode = err instanceof ApiRequestError && err.statusCode === 400;
+      setError({ message: invalidCode
+        ? "Código inválido ou expirado. Edite o código ou solicite outro."
+        : "Não foi possível redefinir a senha. Tente novamente." });
+      setPending(false);
     }
   }
 
+  function editEmail() {
+    setCode("");
+    setResent(false);
+    setNewPassword("");
+    setConfirmPassword("");
+    goTo("email");
+  }
+
+  function errorFor(field?: Field) {
+    return error && error.field === field
+      ? <p id="recovery-error" role="alert" className="text-sm text-[var(--color-danger)]">{error.message}</p>
+      : null;
+  }
+
+  function fieldError(field: Field) {
+    return {
+      "aria-invalid": error?.field === field || undefined,
+      "aria-describedby": error?.field === field ? "recovery-error" : undefined,
+    };
+  }
+
   return (
-    <FormCard className="max-w-md">
-      <h2 className="text-center text-xl font-semibold text-[var(--color-text)] sm:text-2xl">
-        Recuperação de senha
-      </h2>
-
-      {/* Step indicators */}
-      <div className="flex items-center justify-center gap-2">
-        {(["email", "code", "newPassword"] as Step[]).map((s, i) => (
-          <div key={s} className="flex items-center gap-2">
-            <div
-              className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold transition-colors ${
-                step === s
-                  ? "bg-[var(--color-primary)] text-white"
-                  : i < ["email", "code", "newPassword"].indexOf(step)
-                    ? "bg-[var(--color-primary)]/20 text-[var(--color-primary)]"
-                    : "bg-[var(--color-bg-subtle)] text-[var(--color-text-subtle)]"
-              }`}
-            >
-              {i + 1}
-            </div>
-            {i < 2 && <div className="h-0.5 w-6 bg-[var(--color-border)]" />}
-          </div>
-        ))}
-      </div>
-
-      {error && (
-        <p className="rounded-lg bg-red-50 p-3 text-center text-sm text-[var(--color-danger)]">{error}</p>
-      )}
-
-      {/* Step 1: Email */}
+    <FormCard className="rounded-2xl border-transparent p-5 shadow-[0_12px_36px_-18px_rgba(15,23,42,0.3)] sm:p-8 [html.dark_&]:border-[var(--color-border)]">
+      <h1 id="recovery-title" className="text-xl font-semibold sm:text-2xl">Recuperar senha</h1>
       {step === "email" && (
-        <form className="flex w-full flex-col gap-5" onSubmit={handleSendCode}>
-          <p className="text-center text-sm text-[var(--color-text-subtle)]">
-            Informe o e-mail da sua conta para receber um código de verificação.
+        <form aria-labelledby="recovery-title" className="flex flex-col gap-4"
+          onSubmit={event => { event.preventDefault(); void requestCode(); }}>
+          <p className="text-sm text-[var(--color-text-subtle)]">
+            Informe o e-mail verificado no LabControl. A nova senha será usada na opção Conta local. Para alterar sua senha institucional, use o portal do campus.
           </p>
-          <Input
-            type="email"
-            placeholder="seu@email.com"
-            label="E-mail"
-            name="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-          <Button type="submit" variant="primary" disabled={loading}>
-            {loading ? "Enviando..." : "Enviar código"}
-          </Button>
-          <Link
-            href="/login"
-            className="text-center text-sm font-semibold text-[var(--color-primary)] hover:underline"
-          >
-            Voltar ao login
-          </Link>
+          <Input ref={stepInput} type="email" name="email" label="E-mail da conta" autoComplete="email"
+            required value={email} disabled={pending} onChange={event => { setEmail(event.target.value); setError(null); }} />
+          {errorFor()}
+          <Button type="submit" className={primaryAction} disabled={pending}>{pending ? "Enviando…" : "Enviar código"}</Button>
         </form>
       )}
 
-      {/* Step 2: Code */}
       {step === "code" && (
-        <div className="flex w-full flex-col gap-5">
-          <p className="text-center text-sm text-[var(--color-text-subtle)]">
-            Um código de 6 dígitos foi enviado para <strong>{email}</strong>
+        <form aria-labelledby="recovery-title" className="flex flex-col gap-4" onSubmit={continueWithCode}>
+          <p role="status" className="break-words text-sm text-[var(--color-text-subtle)]">
+            {resent && "Você solicitou outro código. "}
+            Se o endereço estiver verificado no LabControl, o código será enviado para <strong>{email.trim()}</strong>. O código vale por 15 minutos.
           </p>
-          <div className="flex justify-center gap-2">
-            {code.map((digit, i) => (
-              <input
-                key={i}
-                ref={(el) => { codeRefs.current[i] = el; }}
-                type="text"
-                inputMode="numeric"
-                maxLength={1}
-                value={digit}
-                onChange={(e) => handleCodeChange(i, e.target.value)}
-                onKeyDown={(e) => handleCodeKeyDown(i, e)}
-                className="h-12 w-10 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] text-center text-lg font-bold text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] sm:h-14 sm:w-12"
-              />
-            ))}
+          <div className="space-y-1">
+            <Input ref={stepInput} label="Código de 6 dígitos" name="code" inputMode="numeric" autoComplete="one-time-code"
+              value={code} disabled={pending} {...fieldError("code")}
+              onChange={event => { setCode(event.target.value.replace(/\D/g, "").slice(0, 6)); setError(null); }} />
+            {errorFor("code")}
           </div>
-          <p className="text-center text-xs text-[var(--color-text-subtle)]">
-            O código expira em 15 minutos.
-          </p>
-          <div className="flex flex-col gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={async () => {
-                try {
-                  await api.post("/auth/forgot-password", { email });
-                  addToast({ variant: "info", title: "Reenviado", message: "Novo código enviado para seu e-mail." });
-                  setCode(["", "", "", "", "", ""]);
-                  codeRefs.current[0]?.focus();
-                } catch {
-                  addToast({ variant: "error", title: "Erro", message: "Falha ao reenviar código" });
-                }
-              }}
-            >
-              Reenviar código
+          {errorFor()}
+          <Button type="submit" className={primaryAction} disabled={pending}>Continuar</Button>
+          <div className="flex flex-wrap gap-2 border-t border-[var(--color-border)] pt-2">
+            <Button variant="ghost" className="w-auto px-2 py-2 text-sm sm:min-w-0" disabled={pending} onClick={editEmail}>
+              Alterar e-mail
             </Button>
-            <Button type="button" variant="primary" onClick={() => setStep("newPassword")} disabled={code.some((d) => !d)}>
-              Continuar
+            <Button variant="ghost" className="w-auto px-2 py-2 text-sm sm:min-w-0" disabled={pending} onClick={() => void requestCode()}>
+              {pending ? "Reenviando…" : "Reenviar código"}
             </Button>
           </div>
-        </div>
+        </form>
       )}
 
-      {/* Step 3: New Password */}
       {step === "newPassword" && (
-        <form className="flex w-full flex-col gap-5" onSubmit={handleResetPassword}>
-          <p className="text-center text-sm text-[var(--color-text-subtle)]">
-            Defina sua nova senha.
-          </p>
-          <Input
-            type="password"
-            placeholder="Nova senha"
-            label="Nova senha"
-            name="newPassword"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-          />
-          <Input
-            type="password"
-            placeholder="Confirme a senha"
-            label="Confirmar senha"
-            name="confirmPassword"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-          />
-          <Button type="submit" variant="primary" disabled={loading}>
-            {loading ? "Redefinindo..." : "Redefinir senha"}
-          </Button>
+        <form aria-labelledby="recovery-title" className="flex flex-col gap-4" onSubmit={handleResetPassword}>
+          <div className="space-y-1">
+            <Input ref={stepInput} type="password" name="newPassword" label="Nova senha" autoComplete="new-password"
+              value={newPassword} disabled={pending} {...fieldError("newPassword")}
+              onChange={event => { setNewPassword(event.target.value); setError(null); }} />
+            {errorFor("newPassword")}
+          </div>
+          <div className="space-y-1">
+            <Input ref={confirmationInput} type="password" name="confirmPassword" label="Confirmar senha" autoComplete="new-password"
+              value={confirmPassword} disabled={pending} {...fieldError("confirmPassword")}
+              onChange={event => { setConfirmPassword(event.target.value); setError(null); }} />
+            {errorFor("confirmPassword")}
+          </div>
+          {errorFor()}
+          <Button type="submit" className={primaryAction} disabled={pending}>{pending ? "Redefinindo…" : "Redefinir senha"}</Button>
+          <Button variant="ghost" disabled={pending} onClick={() => goTo("code")}>Editar código</Button>
         </form>
       )}
     </FormCard>

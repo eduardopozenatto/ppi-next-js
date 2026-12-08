@@ -5,6 +5,7 @@ import {
   createItem,
   updateItem,
   deleteItem,
+  releaseQuarantine,
   uploadImage
 } from '../controllers/inventory.controller';
 import { requireAuth, requirePermission } from '../middlewares/auth';
@@ -40,14 +41,14 @@ const upload = multer({
 });
 
 router.get('/', listItems);
+router.get('/management', requireAuth, requirePermission('manipular_estoque'), listItems);
 router.get('/:id', getItemById);
 
 router.use(requireAuth);
-// A permissão "manipular_estoque" é do estagiario. A "gerenciar_itens" é do lab. 
-// Vamos exigir "manipular_estoque" pois é o degrau menor para inventário ou "gerenciar_itens" no Auth middleware
 router.post('/', requirePermission('manipular_estoque'), createItem);
 router.put('/:id', requirePermission('manipular_estoque'), updateItem);
 router.delete('/:id', requirePermission('manipular_estoque'), deleteItem);
+router.post('/:id/quarantine/release', requirePermission('manipular_estoque'), releaseQuarantine);
 router.post(
   '/:id/image',
   requirePermission('manipular_estoque'),
