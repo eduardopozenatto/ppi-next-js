@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import {
   dayNames, eventTypes, formatCalendarDate, formatMonthName, hourLabel, periodDates, shiftDay, windowLabel,
   type CalendarDay, type CalendarEvent,
-} from "./calendar-dates";
+} from "@/lib/calendar/dates";
 
 type DateProps = { selected: string; today: string };
 type SelectionProps = DateProps & {

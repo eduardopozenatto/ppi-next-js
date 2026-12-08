@@ -3,6 +3,7 @@ import type { LabSessionUser } from "@/types/lab-session";
 export type NavItemId =
   | "items"
   | "loans"
+  | "calendar"
   | "notifications"
   | "storage"
   | "aprovations"
@@ -38,6 +39,13 @@ export const NAV_ITEMS: NavItemConfig[] = [
     label: "Empréstimos",
     iconSrc: "/buttonIcons/calendar.svg",
     permission: "pedir_emprestimos",
+    section: "main",
+  },
+  {
+    id: "calendar",
+    href: "/calendar",
+    label: "Calendário",
+    iconSrc: "/buttonIcons/calendar.svg",
     section: "main",
   },
   {

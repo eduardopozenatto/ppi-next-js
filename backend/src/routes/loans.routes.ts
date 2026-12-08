@@ -18,6 +18,7 @@ import {
   deleteLoanRequestCalendarEvent,
   getLoanRequestCalendar,
   listLoanRequestCalendarEvents,
+  listPublishedLoanCalendar,
   updateLoanRequestCalendar,
   updateLoanRequestCalendarEvent,
 } from '../services/loan-request-calendar';
@@ -31,6 +32,10 @@ router.get('/', listOwnLoans);
 router.get('/queue', requirePermission('aprovar_emprestimos'), listAdministrativeLoans);
 router.get('/queue/returns', requirePermission('aprovar_emprestimos'), listReturnSchedule);
 router.get('/queue/:id', requirePermission('aprovar_emprestimos'), getQueueLoan);
+router.get('/calendar', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  sendSuccess(res, await listPublishedLoanCalendar(req.query));
+});
 const calendar: RouterType = Router();
 calendar.use(requirePermission('aprovar_emprestimos'));
 calendar.get('/', async (_req, res) => {

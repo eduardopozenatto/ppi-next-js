@@ -314,7 +314,7 @@ function ApprovalsQueue() {
   }
 
   return (
-    <div data-wide-approval-calendar={view === "calendar" ? "" : undefined}>
+    <div data-wide-calendar={view === "calendar" ? "" : undefined}>
       <PageHeader
         title="Aprovações"
         className="mb-3 pb-2 sm:mb-3"

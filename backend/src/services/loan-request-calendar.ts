@@ -27,6 +27,7 @@ const eventSchema = z.strictObject({
   type: z.enum(['holiday', 'closure', 'special_hours', 'notice']),
   title: z.string().trim().min(1).max(100),
   observation: z.string().trim().max(1000).nullable().optional(),
+  publicTitle: z.string().trim().max(100).nullable().optional(),
   opening: openingSchema.nullable().optional(),
   closing: closingSchema.nullable().optional(),
 });
@@ -100,11 +101,15 @@ export async function updateLoanRequestCalendar(input: unknown) {
   return await getLoanRequestCalendar();
 }
 
-export async function listLoanRequestCalendarEvents(query: unknown) {
+function calendarRange(query: unknown) {
   const range = rangeSchema.safeParse(query);
   if (!range.success) throw new AppError('Informe um intervalo de até 366 dias com datas válidas.', 400);
 
-  const { from, to } = range.data;
+  return range.data;
+}
+
+export async function listLoanRequestCalendarEvents(query: unknown) {
+  const { from, to } = calendarRange(query);
   const [weekly, events] = await Promise.all([
     getWeeklyRule(prisma),
     prisma.loanRequestCalendarEvent.findMany({
@@ -112,22 +117,60 @@ export async function listLoanRequestCalendarEvents(query: unknown) {
       orderBy: [{ date: 'asc' }, { type: 'asc' }, { title: 'asc' }, { id: 'asc' }],
     }),
   ]);
+  return { weekly, events, days: resolvePeriod(from, to, weekly, events) };
+}
+
+function resolvePeriod(
+  from: string, to: string, weekly: typeof defaults,
+  events: (NonNullable<Parameters<typeof resolveDay>[2]> & { date: string })[],
+) {
   const operational = new Map(events.filter(event => event.type !== 'notice').map(event => [event.date, event]));
   const days = [];
   for (let instant = Date.parse(from); instant <= Date.parse(to); instant += dayMs) {
     const date = new Date(instant).toISOString().slice(0, 10);
     days.push(resolveDay(date, weekly, operational.get(date)));
   }
-  return { weekly, events, days };
+  return days;
+}
+
+const publicEventNames = {
+  holiday: 'Feriado',
+  closure: 'Fechamento',
+  special_hours: 'Horário especial',
+};
+
+export async function listPublishedLoanCalendar(query: unknown) {
+  const { from, to } = calendarRange(query);
+  const [weekly, events] = await Promise.all([
+    getWeeklyRule(prisma),
+    prisma.loanRequestCalendarEvent.findMany({
+      where: { date: { gte: from, lte: to }, OR: [{ type: { not: 'notice' } }, { publicTitle: { not: null } }] },
+      select: { id: true, date: true, type: true, publicTitle: true, opening: true, closing: true },
+      orderBy: [{ date: 'asc' }, { type: 'asc' }, { publicTitle: 'asc' }, { id: 'asc' }],
+    }),
+  ]);
+  return {
+    days: resolvePeriod(from, to, weekly, events).map(({ date, effective, source }) =>
+      source === 'weekly' && weekly.revision === 0
+        ? { date, effective: null, source: 'unpublished' as const }
+        : { date, effective, source },
+    ),
+    events: events.flatMap(({ id, date, type, publicTitle }) => {
+      const title = publicTitle || (type === 'notice' ? null : publicEventNames[type]);
+      return title ? [{ id, date, type, title }] : [];
+    }),
+  };
 }
 
 function eventData(input: z.infer<typeof eventSchema>) {
-  const { opening, closing, observation, ...fields } = input;
+  const { opening, closing, observation, publicTitle, ...fields } = input;
   const special = fields.type === 'special_hours';
   if (special ? opening == null || closing == null || opening >= closing : opening != null || closing != null) {
     throw new AppError('Informe um início e um término válidos apenas para o horário especial.', 400);
   }
-  return { ...fields, opening: opening ?? null, closing: closing ?? null, observation: observation || null };
+  return { ...fields, opening: opening ?? null, closing: closing ?? null, observation: observation || null,
+    ...(publicTitle !== undefined && { publicTitle: publicTitle || null }),
+  };
 }
 
 function handleEventWriteError(error: unknown): never {

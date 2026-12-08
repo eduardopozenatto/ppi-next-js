@@ -279,6 +279,7 @@ model LoanRequestCalendarEvent {
   type        LoanRequestCalendarEventType
   title       String
   observation String?
+  publicTitle String?
   opening     Int?
   closing     Int?
   revision    Int                          @default(1)
