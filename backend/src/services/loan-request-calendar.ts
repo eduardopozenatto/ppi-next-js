@@ -228,6 +228,48 @@ function resolvePeriod(
   return days;
 }
 
+export async function listPersonalLoanAppointments(borrowerId: string, query: unknown) {
+  const { from, to } = calendarRange(query);
+  // O recorte SQL inclui as bordas UTC. O filtro final usa o dia civil do campus.
+  const range = { gte: new Date(Date.parse(from) - dayMs), lt: new Date(Date.parse(to) + 2 * dayMs) };
+  const loans = await prisma.loan.findMany({
+    where: {
+      borrowerId,
+      status: { in: ['active', 'overdue'] },
+      returnedDate: null,
+      OR: [
+        { confirmedPickupAt: range },
+        { confirmedReturnAt: range },
+        { confirmedReturnAt: null, dueDate: range },
+      ],
+    },
+    select: {
+      id: true,
+      dueDate: true,
+      confirmedPickupAt: true,
+      confirmedReturnAt: true,
+      items: { select: { inventoryItemName: true, quantity: true }, orderBy: { id: 'asc' }, take: 2 },
+      _count: { select: { items: true } },
+    },
+  });
+
+  return loans.flatMap(loan => {
+    const detail = { loanId: loan.id, items: loan.items, extraItems: loan._count.items - loan.items.length };
+    const returnAt = loan.confirmedReturnAt;
+    const appointments = [{
+      ...detail, type: 'return' as const,
+      date: returnAt ? campusSlot(returnAt).date : loanCalendarDay(loan.dueDate),
+      at: returnAt?.toISOString() ?? null,
+    }];
+    const pickupAt = loan.confirmedPickupAt;
+    return [
+      ...appointments,
+      ...(pickupAt ? [{ ...detail, type: 'pickup' as const, date: campusSlot(pickupAt).date, at: pickupAt.toISOString() }] : []),
+    ].filter(appointment => appointment.date >= from && appointment.date <= to);
+  }).sort((a, b) => a.date.localeCompare(b.date) || (a.at ?? '').localeCompare(b.at ?? '') ||
+    a.type.localeCompare(b.type) || a.loanId.localeCompare(b.loanId));
+}
+
 const publicEventNames = {
   holiday: 'Feriado',
   closure: 'Fechamento',

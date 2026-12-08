@@ -11,6 +11,7 @@ import {
   updateLoanStatus,
 } from '../controllers/loans.controller';
 import { listLateLoanEstimates } from '../controllers/late-loans.controller';
+import { AppError } from '../middlewares/errorHandler';
 import { requireAuth, requirePermission } from '../middlewares/auth';
 
 import {
@@ -20,6 +21,7 @@ import {
   getLoanRequestCalendar,
   listLoanRequestCalendarEvents,
   listPublishedLoanCalendar,
+  listPersonalLoanAppointments,
   updateLoanRequestCalendar,
   updateLoanRequestCalendarEvent,
 } from '../services/loan-request-calendar';
@@ -36,6 +38,11 @@ router.get('/queue/:id', requirePermission('aprovar_emprestimos'), getQueueLoan)
 router.get('/calendar', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   sendSuccess(res, await listPublishedLoanCalendar(req.query));
+});
+router.get('/calendar/appointments', async (req, res) => {
+  if (!req.user) throw new AppError('Usuário não autenticado', 401);
+  res.set('Cache-Control', 'no-store');
+  sendSuccess(res, await listPersonalLoanAppointments(req.user.id, req.query));
 });
 const calendar: RouterType = Router();
 calendar.use(requirePermission('gerenciar_calendario'));

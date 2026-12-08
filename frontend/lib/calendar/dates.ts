@@ -23,6 +23,15 @@ export type CalendarDay = {
   source: Exclude<CalendarEventType, "notice"> | "weekly";
 };
 export type WeeklyRule = CalendarWindow & { revision: number; weekdays: number[]; weeklyWindows?: CalendarWindow[][] };
+export type LoanCalendarAppointment = {
+  loanId: string;
+  type: "pickup" | "return";
+  date: string;
+  at: string | null;
+  items: { inventoryItemName: string; quantity: number }[];
+  extraItems: number;
+};
+
 export type CalendarPeriod = {
   weekly: WeeklyRule;
   events: CalendarEvent[];

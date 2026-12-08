@@ -502,6 +502,65 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   assert.equal(returnedOutsideHours.returnedLate, true);
   assert.deepEqual((await (await request(operator, events + returnRange)).json()).data.returnConflicts, []);
 
+  const calendarMine = '/loans/calendar/appointments';
+  const ownItem = await prisma.inventoryItem.create({ data: {
+    name: prefix + ' · Lente', categoryId: category.id, quantity: 1, availableQuantity: 0, loanedQuantity: 1,
+  } });
+  const loanItem = { inventoryItemId: ownItem.id, inventoryItemName: ownItem.name, quantity: 1 };
+  const baseLoan = { borrowerId: student.id, loanDate: new Date('2027-02-01T12:00:00Z'), dueDate: new Date('2027-02-12T00:00:00Z') };
+  const sameDay = await prisma.loan.create({ data: {
+    ...baseLoan, status: 'active', confirmedPickupAt: new Date('2027-02-12T12:00:00Z'),
+    confirmedReturnAt: new Date('2027-02-12T19:00:00Z'), items: { create: [loanItem, loanItem, loanItem] },
+  } });
+  const legacyAppointment = await prisma.loan.create({ data: { ...baseLoan, status: 'overdue' } });
+  const crossMonth = await prisma.loan.create({ data: {
+    ...baseLoan, status: 'active', dueDate: new Date('2027-03-01T12:00:00Z'),
+    confirmedPickupAt: new Date('2027-03-01T02:30:00Z'), confirmedReturnAt: new Date('2027-03-01T03:00:00Z'),
+  } });
+  const secondStudent = await account('Outro aluno', { pedir_emprestimos: true });
+  const otherAppointment = await prisma.loan.create({ data: {
+    ...baseLoan, borrowerId: secondStudent.id, status: 'active', confirmedPickupAt: new Date('2027-02-12T15:00:00Z'),
+  } });
+  for (const status of ['pending', 'in_review', 'cancelled', 'returned']) {
+    await prisma.loan.create({ data: { ...baseLoan, status, proposedPickupAt: new Date('2027-02-12T12:00:00Z') } });
+  }
+
+  const oneDay = '?from=2027-02-12&to=2027-02-12';
+  const personalAnonymous = await fetch('http://127.0.0.1:' + server.address().port + '/api' + calendarMine + oneDay);
+  assert.equal(personalAnonymous.status, 401);
+  assert.equal((await request(student, calendarMine + oneDay + '&borrowerId=' + secondStudent.id)).status, 400);
+  const ownCalendar = await request(student, calendarMine + oneDay);
+  assert.equal(ownCalendar.headers.get('cache-control'), 'no-store');
+  const mine = (await ownCalendar.json()).data;
+  assert.deepEqual(mine.map(({ loanId, type, at }) => [loanId, type, at]), [
+    [legacyAppointment.id, 'return', null],
+    [sameDay.id, 'pickup', '2027-02-12T12:00:00.000Z'],
+    [sameDay.id, 'return', '2027-02-12T19:00:00.000Z'],
+  ]);
+  assert.equal(mine[1].items.length, 2);
+  assert.equal(mine[1].extraItems, 1);
+
+  const otherCalendar = (await (await request(secondStudent, calendarMine + oneDay)).json()).data;
+  assert.equal(otherCalendar.length, 2);
+  assert.ok(otherCalendar.every(entry => entry.loanId === otherAppointment.id));
+  for (const [date, type] of [['2027-02-28', 'pickup'], ['2027-03-01', 'return']]) {
+    const { data: entries } = await (await request(student, calendarMine + '?from=' + date + '&to=' + date)).json();
+    assert.deepEqual(entries.map(entry => [entry.loanId, entry.type, entry.date]), [[crossMonth.id, type, date]]);
+  }
+
+  // Registra uma baixa real e confere o desaparecimento no mesmo período.
+  const returnedAppointment = await prisma.loan.create({ data: {
+    ...baseLoan, status: 'active', items: { create: loanItem }, confirmedReturnAt: new Date('2027-02-15T18:00:00Z'),
+  } });
+  const returnedRange = '?from=2027-02-15&to=2027-02-15';
+  const { data: beforeReturn } = await (await request(student, calendarMine + returnedRange)).json();
+  assert.equal(beforeReturn[0]?.loanId, returnedAppointment.id);
+  assert.equal((await request(approver, '/loans/' + returnedAppointment.id + '/status', 'PUT', {
+    status: 'returned', returnCondition: 'normal',
+  })).status, 200);
+  const { data: afterReturn } = await (await request(student, calendarMine + returnedRange)).json();
+  assert.deepEqual(afterReturn, []);
+
   const allClosed = Array.from({ length: 7 }, () => []);
   assert.equal((await request(operator, path, 'PUT', { revision: 2, weeklyWindows: allClosed })).status, 200);
   await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-01-04T16:30:00Z')), /dia da semana/);
