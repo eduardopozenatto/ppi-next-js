@@ -11,7 +11,7 @@ import { LoanStatusBadge } from "@/components/loans/LoanStatusBadge";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/Button/Button";
-import { approvalDateError, displayReturnDay, parseReturnDay, requestedReturnDay } from "@/lib/validations/loan";
+import { approvalDateError, displayReturnDay, loanDateAfter, parseReturnDay, requestedReturnDay } from "@/lib/validations/loan";
 import { formatDate } from "@/lib/utils";
 import { api, ApiRequestError } from "@/lib/api/client";
 import { useSearchParams } from "next/navigation";
@@ -74,6 +74,8 @@ function ApprovalsQueue() {
   const returnModal = action === "return" ? selected : null;
   const historyLoan = action === "history" ? selected : null;
   const detailModal = action === "review" ? selected : null;
+  const awaitingDecision = detailModal?.status === "pending" || detailModal?.status === "in_review";
+  const inProgress = detailModal?.status === "active" || detailModal?.status === "overdue";
   const dialogOpen = Boolean(selected);
 
   useEffect(() => {
@@ -467,8 +469,17 @@ function ApprovalsQueue() {
                 </dd></div>
                 <div><dt className="text-[var(--color-text-subtle)]">Quantidade</dt> <dd className="font-medium text-[var(--color-text)]">{detailModal.items.reduce((a, i) => a + i.quantity, 0)}</dd></div>
                 <div><dt className="text-[var(--color-text-subtle)]">Data da solicitação</dt> <dd className="font-medium text-[var(--color-text)]">{formatDate(detailModal.createdAt)}</dd></div>
-                {(detailModal.status === "active" || detailModal.status === "overdue") && (
-                  <div><dt className="text-[var(--color-text-subtle)]">Devolução prevista</dt><dd className="font-medium">{displayReturnDay(requestedReturnDay(detailModal.dueDate))}</dd></div>
+                {(awaitingDecision || inProgress) && (
+                  <div>
+                    <dt className="text-[var(--color-text-subtle)]">{awaitingDecision ? "Devolução sugerida pelo solicitante" : "Devolução prevista"}</dt>
+                    <dd className="font-medium">{displayReturnDay(requestedReturnDay(detailModal.dueDate))}</dd>
+                  </div>
+                )}
+                {detailModal.status === "returned" && detailModal.returnedDate && (
+                  <div>
+                    <dt className="text-[var(--color-text-subtle)]">Devolvido em</dt>
+                    <dd className="font-medium">{displayReturnDay(loanDateAfter(0, new Date(detailModal.returnedDate)))}</dd>
+                  </div>
                 )}
                 {detailModal.notes && <div><dt className="text-[var(--color-text-subtle)]">Mensagem do aluno</dt><dd className="mt-1 rounded-lg border-l-4 border-l-[var(--color-primary)] bg-[var(--color-bg-subtle)] p-3 text-[var(--color-text)]">{detailModal.notes}</dd></div>}
               </dl>
@@ -482,12 +493,12 @@ function ApprovalsQueue() {
                 {detailModal.status === "pending" && (
                   <Button variant="secondary" disabled={saving || Boolean(changedLoan)} onClick={() => updateReviewOrReturn(detailModal, "in_review")}>Iniciar análise</Button>
                 )}
-                {(detailModal.status === "pending" || detailModal.status === "in_review") && (
+                {awaitingDecision && (
                   <ApprovalsActions isOwn={String(currentUser?.id) === String(detailModal.borrowerId)}
                     disabled={saving || Boolean(changedLoan)}
                     onApprove={() => setAction("approve")} onReject={() => setAction("reject")} />
                 )}
-                {(detailModal.status === "active" || detailModal.status === "overdue") && (
+                {inProgress && (
                   <Button disabled={saving || Boolean(changedLoan)} onClick={() => setAction("return")}>Registrar devolução</Button>
                 )}
               </div>
