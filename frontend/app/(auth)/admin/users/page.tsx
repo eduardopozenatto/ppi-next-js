@@ -14,6 +14,7 @@ import { useToast } from "@/components/shared/Toast";
 import type { ApiResponse } from "@/types/api";
 import type { User, UserAccessType } from "@/types/user";
 import { useUserDirectory } from "@/hooks/useUserDirectory";
+import { UserDirectorySortSelect } from "@/components/admin/settings/UserDirectorySortSelect";
 import { Pagination } from "@/components/shared/Pagination";
 import { validCpf } from "@/lib/validations/cpf";
 import { getStaticUrl } from "@/lib/static-url";
@@ -52,7 +53,7 @@ function AdminUsersContent() {
   const searchParams = useSearchParams();
   const filterTag = searchParams.get("tag") || "all";
   const [search, setSearch] = useState("");
-  const { users, tags, page, total, totalPages, loading, loadError, tagError, tagsReady, retryTags, setPage, refresh, retry } =
+  const { users, tags, page, total, totalPages, loading, loadError, tagError, tagsReady, retryTags, sort, setSort, setPage, refresh, retry } =
     useUserDirectory<User>(search, filterTag);
   const results = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
@@ -228,6 +229,7 @@ function AdminUsersContent() {
             {tags.map(tag => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
           </select>
         </label>
+        <UserDirectorySortSelect value={sort} onChange={setSort} />
       </div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p role="status" className="text-sm text-[var(--color-text-subtle)]">

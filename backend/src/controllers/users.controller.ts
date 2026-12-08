@@ -75,7 +75,7 @@ export const searchUsers = async (req: Request, res: Response) => {
   const parsed = searchUsersSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ success: false, message: 'Filtros inválidos.' });
 
-  const { search, tagId, origin, page } = parsed.data;
+  const { search, tagId, origin, sort, page } = parsed.data;
   const canManageUsers = req.user?.userPermissions.gerenciar_usuarios === true;
   const canManageAccess = req.user?.userPermissions.gerenciar_acessos === true;
   const limit = 10;
@@ -102,20 +102,24 @@ export const searchUsers = async (req: Request, res: Response) => {
   }
 
   const where = Prisma.sql`WHERE ${Prisma.join(filters, ' AND ')}`;
+  const orderBy = {
+    recent: Prisma.sql`"createdAt" DESC, "id" DESC`,
+    'name-asc': Prisma.sql`lower("name" COLLATE "pt-BR-x-icu") ASC, "id" ASC`,
+    'name-desc': Prisma.sql`lower("name" COLLATE "pt-BR-x-icu") DESC, "id" ASC`,
+  }[sort];
   try {
     const { users, total } = await prisma.$transaction(async tx => {
       const [match] = await tx.$queryRaw<{ ids: string[]; total: number }[]>(Prisma.sql`
         WITH matches AS (
-          SELECT u."id", u."createdAt" FROM "users" u ${where}
+          SELECT u."id", u."createdAt", u."name" FROM "users" u ${where}
         )
         SELECT COUNT(*)::integer AS total,
-          ARRAY(SELECT "id" FROM matches ORDER BY "createdAt" DESC, "id" DESC
+          ARRAY(SELECT "id" FROM matches ORDER BY ${orderBy}
             LIMIT ${limit} OFFSET ${(page - 1) * limit}) AS ids
         FROM matches
       `);
       const query = {
         where: { id: { in: match.ids } },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       } satisfies Prisma.UserFindManyArgs;
       const users = canManageUsers
         ? await tx.user.findMany({
@@ -128,18 +132,23 @@ export const searchUsers = async (req: Request, res: Response) => {
           omit: { password: true },
         })
         : await tx.user.findMany({ ...query, select: directoryAccess });
+      const usersById = new Map(users.map(user => [user.id, user]));
       return {
-        users: users.map(user => ({
-          ...user,
-          ...('permissionOverrides' in user && {
-            permissionOverrides: user.permissionOverrides
-              .filter(override => override.tagId === user.tagId)
-              .map(override => ({ ...override, customOverrides: canonicalGrants(override.customOverrides) })),
-          }),
-          tag: user.tag && ('permissions' in user.tag
-            ? { ...user.tag, permissions: canonicalGrants(user.tag.permissions, true) }
-            : user.tag),
-        })),
+        users: match.ids.flatMap(id => {
+          const user = usersById.get(id);
+          if (!user) return [];
+          return [{
+            ...user,
+            ...('permissionOverrides' in user && {
+              permissionOverrides: user.permissionOverrides
+                .filter(override => override.tagId === user.tagId)
+                .map(override => ({ ...override, customOverrides: canonicalGrants(override.customOverrides) })),
+            }),
+            tag: user.tag && ('permissions' in user.tag
+              ? { ...user.tag, permissions: canonicalGrants(user.tag.permissions, true) }
+              : user.tag),
+          }];
+        }),
         total: match.total,
       };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });

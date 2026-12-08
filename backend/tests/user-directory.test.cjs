@@ -89,4 +89,35 @@ test('busca usuários fora da primeira página e classifica ajustes pela tag atu
   assert.equal((await search({ search: prefix, tagId: mainTag, page: 12 })).data.length, 0);
   assert.equal((await request(denied, { search: prefix })).status, 403);
   assert.equal((await request(manager, { origin: 'inválida' })).status, 400);
+
+  const sortedTag = await tag('ordem', {});
+  const accessOnly = await account('Gestor de acessos', await tag('acessos', { gerenciar_acessos: true }));
+  const names = ['Ágata', 'alice', 'Bruna', 'caio', 'daniel', 'Eva', 'Fábio', 'gabi', 'Helena', 'Iara', 'Júlia', 'júlia', 'zélia'];
+  const sortedAccounts = await Promise.all(names.map((name, index) => account(name, sortedTag, {
+    id: `${prefix}-sort-${String(index).padStart(2, '0')}`,
+    email: `${prefix}.ordem${index}@example.test`,
+    createdAt: new Date(2024, 0, index + 1),
+  })));
+
+  const ids = sortedAccounts.map(user => user.id);
+  const options = { search: `${prefix}.ordem`, tagId: sortedTag };
+  const recent = await search(options);
+  assert.deepEqual(recent.data.map(user => user.id), [...ids].reverse().slice(0, 10));
+  for (const [sort, expected] of [
+    ['name-asc', ids],
+    ['name-desc', [ids[12], ids[10], ids[11], ...ids.slice(0, 10).reverse()]],
+  ]) {
+    const firstPage = await search({ ...options, sort });
+    const secondPage = await search({ ...options, sort, page: 2 });
+    assert.equal(firstPage.total, 13);
+    assert.deepEqual(firstPage.data.map(user => user.id), expected.slice(0, 10));
+    assert.deepEqual(secondPage.data.map(user => user.id), expected.slice(10));
+  }
+
+  const limited = await request(accessOnly, { ...options, sort: 'name-asc', page: 2 });
+  assert.equal(limited.status, 200);
+  const limitedRows = (await limited.json()).data;
+  assert.deepEqual(limitedRows.map(user => user.id), ids.slice(10));
+  assert.ok(limitedRows.every(user => !('phone' in user) && !('matricula' in user) && !('password' in user)));
+  assert.equal((await request(manager, { sort: 'unknown' })).status, 400);
 });

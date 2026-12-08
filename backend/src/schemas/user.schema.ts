@@ -7,6 +7,7 @@ export const searchUsersSchema = z.object({
   search: z.string().trim().max(254).default(''),
   tagId: z.string().trim().min(1).max(128).nullable().optional(),
   origin: z.enum(['custom', 'default']).optional(),
+  sort: z.enum(['recent', 'name-asc', 'name-desc']).default('recent'),
   page: z.number().int().min(1).max(1_000_000).default(1),
 });
 

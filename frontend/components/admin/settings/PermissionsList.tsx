@@ -7,6 +7,7 @@ import { useToast } from "@/components/shared/Toast";
 import { useAuth } from "@/hooks/useAuth";
 import { api } from "@/lib/api/client";
 import { useUserDirectory } from "@/hooks/useUserDirectory";
+import { UserDirectorySortSelect } from "@/components/admin/settings/UserDirectorySortSelect";
 import { Pagination } from "@/components/shared/Pagination";
 import type { Tag, TagPermissions, UserPermissionOverride } from "@/types/settings";
 import { PERMISSION_GROUPS } from "@/lib/permission-groups";
@@ -38,7 +39,7 @@ export function PermissionsList() {
   const [search, setSearch] = useState("");
   const [filterTag, setFilterTag] = useState("all");
   const [filterCustom, setFilterCustom] = useState<"all" | "custom" | "default">("all");
-  const { users, tags, page, total, totalPages, loading, loadError, tagError, tagsReady, retryTags, setPage, refresh, retry } =
+  const { users, tags, page, total, totalPages, loading, loadError, tagError, tagsReady, retryTags, sort, setSort, setPage, refresh, retry } =
     useUserDirectory<UserWithOverrides>(search, filterTag, filterCustom);
   const results = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -140,6 +141,7 @@ export function PermissionsList() {
             <option value="default">Sem ajustes individuais</option>
           </select>
         </label>
+        <UserDirectorySortSelect value={sort} onChange={setSort} />
       </div>
 
       {loadError && (
