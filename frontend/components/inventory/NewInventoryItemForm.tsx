@@ -7,7 +7,8 @@ import { useForm } from "react-hook-form";
 import Image from "next/image";
 import { Button } from "@/components/Button/Button";
 import { Input } from "@/components/Input/Input";
-import { api, ApiRequestError, BASE_URL } from "@/lib/api/client";
+import { api, ApiRequestError } from "@/lib/api/client";
+import { inventoryImageError, inventoryImageTypes, uploadInventoryImage } from "@/lib/inventory-image";
 import { useToast } from "@/components/shared/Toast";
 import type { ApiResponse } from "@/types/api";
 import type { Category } from "@/types/settings";
@@ -25,6 +26,8 @@ const initialItem: NewInventoryItemFormValues = {
   image: "",
 };
 
+type SavedInventoryItem = { id: string; name: string; category: string; addAnother: boolean };
+
 export function NewInventoryItemForm() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -33,7 +36,10 @@ export function NewInventoryItemForm() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const requestInFlight = useRef(false);
-  const [savedItem, setSavedItem] = useState<{ name: string; missingPhoto: boolean } | null>(null);
+  const [savedItem, setSavedItem] = useState<string | null>(null);
+  const [pendingPhoto, setPendingPhoto] = useState<SavedInventoryItem | null>(null);
+  const [photoError, setPhotoError] = useState("");
+  const retryActions = useRef<HTMLDivElement>(null);
   const { addToast } = useToast();
 
   useEffect(() => {
@@ -73,14 +79,17 @@ export function NewInventoryItemForm() {
     const file = event.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith("image/")) return;
-    if (file.size > 5 * 1024 * 1024) return;
+    event.target.value = "";
+    const error = inventoryImageError(file);
+    setPhotoError(error ?? "");
+    if (error) return;
 
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
   }
 
   function removeImage() {
+    setPhotoError("");
     setImagePreview(null);
     setImageFile(null);
     if (fileInputRef.current) {
@@ -88,12 +97,47 @@ export function NewInventoryItemForm() {
     }
   }
 
+  function finishCreation(item: SavedInventoryItem, skippedPhoto = false) {
+    setPendingPhoto(null);
+    removeImage();
+    if (item.addAnother) {
+      reset({ ...initialItem, category: item.category });
+      setSavedItem(item.name);
+      if (skippedPhoto) addToast({ title: "Item salvo sem foto", message: "Você pode adicionar a foto no estoque.", variant: "success" });
+    } else {
+      addToast({ title: skippedPhoto ? "Item salvo sem foto" : "Criado", message: "Item salvo no estoque.", variant: "success" });
+      router.push("/inventory");
+    }
+  }
+
+  async function savePhoto(item: SavedInventoryItem, file: File) {
+    try {
+      await uploadInventoryImage(item.id, file);
+      finishCreation(item);
+    } catch (error) {
+      setPendingPhoto(item);
+      setPhotoError(error instanceof Error ? error.message : "Não foi possível enviar a foto.");
+    }
+  }
+
+  async function retryPhoto() {
+    if (requestInFlight.current || !pendingPhoto || !imageFile) return;
+    requestInFlight.current = true;
+    setIsSubmitting(true);
+    setPhotoError("");
+    try {
+      await savePhoto(pendingPhoto, imageFile);
+    } finally {
+      requestInFlight.current = false;
+      setIsSubmitting(false);
+    }
+  }
+
   async function onSubmit(data: NewInventoryItemFormValues, addAnother: boolean) {
-    if (requestInFlight.current) return;
+    if (requestInFlight.current || pendingPhoto) return;
     requestInFlight.current = true;
     setIsSubmitting(true);
     setSavedItem(null);
-    let itemId: string | undefined;
     try {
       const cat = categories.find((c) => c.name === data.category);
       if (!cat) throw new Error("Categoria não encontrada.");
@@ -106,8 +150,9 @@ export function NewInventoryItemForm() {
         availableQuantity: data.availableQuantity,
         isActive: true,
       });
-
-      itemId = result.data?.id;
+      const item = { id: result.data.id, name: data.name, category: data.category, addAnother };
+      if (imageFile) await savePhoto(item, imageFile);
+      else finishCreation(item);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Falha ao salvar item.";
       if (error instanceof ApiRequestError && error.statusCode === 409) {
@@ -115,41 +160,31 @@ export function NewInventoryItemForm() {
       } else {
         setError("root.request", { message });
       }
+    } finally {
       requestInFlight.current = false;
       setIsSubmitting(false);
-      return;
     }
+  }
 
-    // A falha da foto ocorre depois da criação e não deve gerar outro cadastro.
-    let missingPhoto = Boolean(imageFile && !itemId);
-    if (imageFile && itemId) {
-      const formData = new FormData();
-      formData.append("image", imageFile);
-      try {
-        const response = await fetch(`${BASE_URL}/inventory/${encodeURIComponent(itemId)}/image`, {
-          method: "POST",
-          credentials: "include",
-          body: formData,
-        });
-        missingPhoto = !response.ok;
-      } catch {
-        missingPhoto = true;
-      }
-    }
+  useEffect(() => {
+    if (pendingPhoto && !isSubmitting) retryActions.current?.querySelector("button")?.focus();
+  }, [pendingPhoto, isSubmitting]);
 
-    if (addAnother) {
-      reset({ ...initialItem, category: data.category });
-      removeImage();
-      setSavedItem({ name: data.name, missingPhoto });
-      requestInFlight.current = false;
-      setIsSubmitting(false);
-      return;
-    }
-
-    addToast(missingPhoto
-      ? { title: "Item salvo sem foto", message: "Envie a foto na edição do item.", variant: "error" }
-      : { title: "Criado", message: "Item salvo no estoque.", variant: "success" });
-    router.push("/inventory");
+  if (pendingPhoto) {
+    return (
+      <section aria-label="Foto do item cadastrado" aria-busy={isSubmitting} className="space-y-3">
+        <p role="status"><strong>{pendingPhoto.name}</strong> já foi cadastrado. Você pode reenviar a foto para o mesmo item.</p>
+        {photoError && <p role="alert" className="text-sm text-[var(--color-danger)]">{photoError}</p>}
+        <div ref={retryActions} className="flex flex-wrap gap-2">
+          <Button disabled={isSubmitting} onClick={retryPhoto}>
+            {isSubmitting ? "Enviando foto…" : "Tentar enviar foto"}
+          </Button>
+          <Button variant="secondary" disabled={isSubmitting} onClick={() => finishCreation(pendingPhoto, true)}>
+            Continuar sem foto
+          </Button>
+        </div>
+      </section>
+    );
   }
 
   return (
@@ -163,7 +198,7 @@ export function NewInventoryItemForm() {
     >
       {savedItem && (
         <p role="status" className="mb-4 break-words rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-4 py-3 text-sm">
-          <strong>{savedItem.name}</strong> {savedItem.missingPhoto ? "foi salvo sem foto. Envie a foto na edição do item." : "foi salvo. A categoria foi mantida para o próximo item."}
+          <strong>{savedItem}</strong> foi salvo. A categoria foi mantida para o próximo item.
         </p>
       )}
       <fieldset disabled={isSubmitting} className="flex min-w-0 flex-col gap-6">
@@ -269,13 +304,14 @@ export function NewInventoryItemForm() {
                 className="flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-4 py-6 text-sm text-[var(--color-text-subtle)] transition-colors hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] font-medium"
               >
                 <span>Selecionar foto</span>
-                <span className="text-xs">PNG, JPG ou WEBP — máx. 5 MB</span>
+                <span className="text-xs">JPEG, PNG, WebP ou GIF · até 5 MB</span>
               </button>
             )}
+            {photoError && <p role="alert" className="text-sm text-[var(--color-danger)]">{photoError}</p>}
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept={inventoryImageTypes}
               onChange={handleImageChange}
               className="hidden"
               aria-label="Selecionar imagem do item"

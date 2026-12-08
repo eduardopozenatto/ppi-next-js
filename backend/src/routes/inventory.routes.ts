@@ -10,32 +10,21 @@ import {
 } from '../controllers/inventory.controller';
 import { requireAuth, requirePermission } from '../middlewares/auth';
 import multer from 'multer';
-import path from 'path';
+import { AppError } from '../middlewares/errorHandler';
+import { itemImageExtensions } from '../services/storage.service';
 
 const router: RouterType = Router();
 
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, path.join(__dirname, '../../public/uploads'));
-  },
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
-    cb(null, `${file.fieldname}-${uniqueSuffix}${ext}`);
-  },
-});
-
-const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
 
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: MAX_FILE_SIZE },
   fileFilter: (_req, file, cb) => {
-    if (ALLOWED_MIME_TYPES.includes(file.mimetype)) {
+    if (itemImageExtensions.has(file.mimetype)) {
       cb(null, true);
     } else {
-      cb(new Error('Tipo de arquivo não permitido. Use JPEG, PNG, WebP ou GIF.'));
+      cb(new AppError('Tipo de arquivo não permitido. Use JPEG, PNG, WebP ou GIF.', 415));
     }
   },
 });
@@ -52,7 +41,15 @@ router.post('/:id/quarantine/release', requirePermission('manipular_estoque'), r
 router.post(
   '/:id/image',
   requirePermission('manipular_estoque'),
-  upload.single('image'),
+  (req, res, next) => upload.single('image')(req, res, error => {
+    if (error instanceof multer.MulterError) {
+      next(error.code === 'LIMIT_FILE_SIZE'
+        ? new AppError('A imagem deve ter no máximo 5 MB.', 413)
+        : new AppError('Envie apenas um arquivo no campo de imagem.', 400));
+      return;
+    }
+    next(error);
+  }),
   uploadImage
 );
 

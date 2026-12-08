@@ -3,7 +3,8 @@
 import Image from "next/image";
 import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
-import { api, BASE_URL } from "@/lib/api/client";
+import { api } from "@/lib/api/client";
+import { inventoryImageError, inventoryImageTypes, uploadInventoryImage } from "@/lib/inventory-image";
 import { getStaticUrl } from "@/lib/static-url";
 import { useToast } from "@/components/shared/Toast";
 import { Button } from "@/components/Button/Button";
@@ -81,6 +82,9 @@ export function InventoryManagementTable() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const savingRequest = useRef(false);
+  const [photoOnly, setPhotoOnly] = useState(false);
+  const [photoError, setPhotoError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { addToast } = useToast();
 
@@ -118,6 +122,10 @@ export function InventoryManagementTable() {
     return () => { current = false; };
   }, [endpoint, page, revision]);
 
+  useEffect(() => () => {
+    if (imagePreview?.startsWith("blob:")) URL.revokeObjectURL(imagePreview);
+  }, [imagePreview]);
+
   function refreshItems() {
     setRevision(value => value + 1);
   }
@@ -138,6 +146,8 @@ export function InventoryManagementTable() {
   }
 
   function openEditModal(item: LabInventoryListItem) {
+    setPhotoOnly(false);
+    setPhotoError("");
     const cat = categories.find((c) => c.name === item.category);
     setEditModal({
       id: item.id,
@@ -160,10 +170,10 @@ export function InventoryManagementTable() {
   function handleImageSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      addToast({ variant: "error", title: "Arquivo grande", message: "Máximo 5 MB" });
-      return;
-    }
+    e.target.value = "";
+    const error = inventoryImageError(file);
+    setPhotoError(error ?? "");
+    if (error) return;
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
   }
@@ -177,54 +187,49 @@ export function InventoryManagementTable() {
     editModal.quantity < editModal.availableQuantity + editModal.protectedQuantity
   ));
 
+  function closeEdit() {
+    setEditModal(null);
+    setImageFile(null);
+    setImagePreview(null);
+    setPhotoError("");
+    setPhotoOnly(false);
+  }
+
   async function handleSaveEdit() {
-    if (!editModal || saving || invalidBalance) return;
+    if (!editModal || savingRequest.current || (!photoOnly && invalidBalance)) return;
+    savingRequest.current = true;
     setSaving(true);
+    setPhotoError("");
     try {
-      // 1. Update the item fields
-      const saved = await api.put<ApiResponse<{ updatedAt: string }>>(`/inventory/${editModal.id}`, {
-        name: editModal.name,
-        description: editModal.description,
-        ...(changesStock && {
-          quantity: editModal.quantity,
-          availableQuantity: editModal.availableQuantity,
-          expectedUpdatedAt: editModal.updatedAt,
-        }),
-        categoryId: editModal.categoryId || undefined,
-        isActive: editModal.isActive,
-      });
-
-      // If the upload fails, retry it without resubmitting the saved balance.
-      setEditModal({
-        ...editModal,
-        originalQuantity: editModal.quantity,
-        originalAvailableQuantity: editModal.availableQuantity,
-        updatedAt: saved.data?.updatedAt,
-      });
-
-      // 2. Upload image if one was selected
-      if (imageFile) {
-        const formData = new FormData();
-        formData.append("image", imageFile);
-        const resp = await fetch(`${BASE_URL}/inventory/${editModal.id}/image`, {
-          method: "POST",
-          credentials: "include",
-          body: formData,
+      if (!photoOnly) {
+        await api.put(`/inventory/${editModal.id}`, {
+          name: editModal.name,
+          description: editModal.description,
+          ...(changesStock && {
+            quantity: editModal.quantity,
+            availableQuantity: editModal.availableQuantity,
+            expectedUpdatedAt: editModal.updatedAt,
+          }),
+          categoryId: editModal.categoryId || undefined,
+          isActive: editModal.isActive,
         });
-        if (!resp.ok) {
-          const data = await resp.json().catch(() => ({}));
-          throw new Error(data.message || "Falha ao enviar imagem");
+      }
+      if (imageFile) {
+        try {
+          await uploadInventoryImage(editModal.id, imageFile);
+        } catch (error) {
+          setPhotoOnly(true);
+          setPhotoError(error instanceof Error ? error.message : "Não foi possível enviar a foto.");
+          return;
         }
       }
-
       addToast({ title: "Atualizado", message: "Item atualizado com sucesso", variant: "success" });
-      setEditModal(null);
-      setImageFile(null);
-      setImagePreview(null);
+      closeEdit();
     } catch (err) {
       addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao atualizar", variant: "error" });
     } finally {
       refreshItems();
+      savingRequest.current = false;
       setSaving(false);
     }
   }
@@ -427,43 +432,46 @@ export function InventoryManagementTable() {
 
       {/* Edit Modal */}
       {editModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => { setEditModal(null); setImageFile(null); setImagePreview(null); }}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => { if (!savingRequest.current) closeEdit(); }}>
           <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
             <h2 className="text-lg font-semibold text-[var(--color-text)]">Editar Item</h2>
-            <div className="mt-4 space-y-4">
-              <div>
-                <label className="mb-1 block text-sm font-medium text-[var(--color-text)]">Nome *</label>
-                <input type="text" value={editModal.name} onChange={(e) => setEditModal({ ...editModal, name: e.target.value })} className={inputClass} />
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-[var(--color-text)]">Descrição</label>
-                <textarea rows={3} value={editModal.description} onChange={(e) => setEditModal({ ...editModal, description: e.target.value })} className={inputClass} />
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-[var(--color-text)]">Categoria</label>
-                <select value={editModal.categoryId} onChange={(e) => setEditModal({ ...editModal, categoryId: e.target.value })} className={inputClass}>
-                  <option value="">Sem categoria</option>
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
+            <fieldset disabled={saving} className="mt-4 min-w-0 space-y-4">
+              {photoOnly ? <p role="status" className="text-sm">As alterações do item foram salvas. Tente enviar apenas a foto novamente.</p> : (<>
                 <div>
-                  <label htmlFor="edit-stock-total" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Quantidade total</label>
-                  <input id="edit-stock-total" type="number" min={editModal.protectedQuantity} aria-describedby="edit-stock-limit" aria-invalid={invalidBalance} value={editModal.quantity} onChange={(e) => setEditModal({ ...editModal, quantity: Number(e.target.value) })} className={inputClass} />
+                  <label className="mb-1 block text-sm font-medium text-[var(--color-text)]">Nome *</label>
+                  <input type="text" value={editModal.name} onChange={(e) => setEditModal({ ...editModal, name: e.target.value })} className={inputClass} />
                 </div>
                 <div>
-                  <label htmlFor="edit-stock-available" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Disponível</label>
-                  <input id="edit-stock-available" type="number" min={0} max={Math.max(0, editModal.quantity - editModal.protectedQuantity)} aria-describedby="edit-stock-limit" aria-invalid={invalidBalance} value={editModal.availableQuantity} onChange={(e) => setEditModal({ ...editModal, availableQuantity: Number(e.target.value) })} className={inputClass} />
+                  <label className="mb-1 block text-sm font-medium text-[var(--color-text)]">Descrição</label>
+                  <textarea rows={3} value={editModal.description} onChange={(e) => setEditModal({ ...editModal, description: e.target.value })} className={inputClass} />
                 </div>
-              </div>
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-[var(--color-text)]">Categoria</label>
+                  <select value={editModal.categoryId} onChange={(e) => setEditModal({ ...editModal, categoryId: e.target.value })} className={inputClass}>
+                    <option value="">Sem categoria</option>
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="edit-stock-total" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Quantidade total</label>
+                    <input id="edit-stock-total" type="number" min={editModal.protectedQuantity} aria-describedby="edit-stock-limit" aria-invalid={invalidBalance} value={editModal.quantity} onChange={(e) => setEditModal({ ...editModal, quantity: Number(e.target.value) })} className={inputClass} />
+                  </div>
+                  <div>
+                    <label htmlFor="edit-stock-available" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Disponível</label>
+                    <input id="edit-stock-available" type="number" min={0} max={Math.max(0, editModal.quantity - editModal.protectedQuantity)} aria-describedby="edit-stock-limit" aria-invalid={invalidBalance} value={editModal.availableQuantity} onChange={(e) => setEditModal({ ...editModal, availableQuantity: Number(e.target.value) })} className={inputClass} />
+                  </div>
+                </div>
 
-              <p id="edit-stock-limit" className={invalidBalance ? "text-sm text-[var(--color-danger)]" : "text-sm text-[var(--color-text-subtle)]"}>
-                {invalidBalance
-                  ? "Informe quantidades inteiras e não negativas. O total deve comportar o disponível e as unidades já comprometidas."
-                  : `${editModal.protectedQuantity} unidade(s) entre reserva, empréstimo e quarentena.`}
-              </p>
+                <p id="edit-stock-limit" className={invalidBalance ? "text-sm text-[var(--color-danger)]" : "text-sm text-[var(--color-text-subtle)]"}>
+                  {invalidBalance
+                    ? "Informe quantidades inteiras e não negativas. O total deve comportar o disponível e as unidades já comprometidas."
+                    : `${editModal.protectedQuantity} unidade(s) entre reserva, empréstimo e quarentena.`}
+                </p>
+
+              </>)}
 
               {/* Image upload */}
               <div>
@@ -483,8 +491,8 @@ export function InventoryManagementTable() {
                         Trocar imagem
                       </button>
                       {imageFile && (
-                        <button type="button" onClick={() => { setImagePreview(getStaticUrl(editModal.image)); setImageFile(null); }} className="self-start text-sm font-semibold text-[var(--color-danger)] hover:underline">
-                          Cancelar
+                        <button type="button" onClick={() => { setImagePreview(getStaticUrl(editModal.image)); setImageFile(null); setPhotoError(""); }} className="self-start text-sm font-semibold text-[var(--color-danger)] hover:underline">
+                          Descartar nova foto
                         </button>
                       )}
                     </div>
@@ -502,10 +510,11 @@ export function InventoryManagementTable() {
                     <span>Clique para selecionar</span>
                   </button>
                 )}
-                <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageSelect} />
+                <input ref={fileInputRef} type="file" accept={inventoryImageTypes} aria-label="Selecionar imagem do item" className="hidden" onChange={handleImageSelect} />
+                {photoError && <p role="alert" className="mt-2 text-sm text-[var(--color-danger)]">{photoError}</p>}
               </div>
 
-              <div className="flex items-center gap-3">
+              {!photoOnly && <div className="flex items-center gap-3">
                 <label className="text-sm font-medium text-[var(--color-text)]">Ativo</label>
                 <button
                   type="button"
@@ -514,11 +523,11 @@ export function InventoryManagementTable() {
                 >
                   <span className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-lg transition ${editModal.isActive ? "translate-x-5" : "translate-x-0"}`} />
                 </button>
-              </div>
-            </div>
+              </div>}
+            </fieldset>
             <div className="mt-6 flex justify-end gap-3">
-              <Button type="button" variant="secondary" onClick={() => { setEditModal(null); setImageFile(null); setImagePreview(null); }}>Cancelar</Button>
-              <Button type="button" onClick={handleSaveEdit} disabled={saving || invalidBalance}>{saving ? "Salvando..." : "Salvar"}</Button>
+              <Button type="button" variant="secondary" onClick={closeEdit} disabled={saving}>{photoOnly ? "Fechar" : "Cancelar"}</Button>
+              <Button type="button" onClick={handleSaveEdit} disabled={saving || (photoOnly ? !imageFile : invalidBalance)}>{saving ? "Salvando…" : photoOnly ? "Tentar enviar foto" : "Salvar"}</Button>
             </div>
           </div>
         </div>
