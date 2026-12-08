@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { Request, Response } from 'express';
 import { prisma } from '../config/database';
 import { AppError } from '../middlewares/errorHandler';
@@ -8,7 +8,17 @@ import { sendPaginated } from '../utils/response';
 import { getParam } from '../utils/params';
 import { searchUsersSchema, updateUserSchema, updatePermissionOverrideSchema, createUserSchema } from '../schemas/user.schema';
 import { hashPassword } from '../utils/crypto';
+import { institutionalMatriculas } from '../utils/cpf';
 import { sendNewAccountEmail } from '../utils/email';
+
+function requireAssignableAccess(actor: Request['user'], grants: unknown, role?: string) {
+  const permissions = actor?.userPermissions ?? {};
+  if (permissions.gerenciar_roles === true) return;
+  if (role === 'admin' || Object.entries((grants ?? {}) as Record<string, unknown>)
+    .some(([permission, value]) => value === true && permissions[permission] !== true)) {
+    throw new AppError('Você não tem permissão para atribuir esta tag, papel ou permissão.', 403);
+  }
+}
 
 export const getUsers = async (req: Request, res: Response) => {
   try {
@@ -29,6 +39,7 @@ export const getUsers = async (req: Request, res: Response) => {
       include: {
         tag: true,
         permissionOverrides: true,
+        sigaaIdentity: { select: { provider: true } },
       },
     });
 
@@ -105,6 +116,7 @@ export const getUserById = async (req: Request, res: Response) => {
       include: {
         tag: true,
         permissionOverrides: true,
+        sigaaIdentity: { select: { provider: true } },
       },
     });
 
@@ -166,6 +178,13 @@ export const updateUser = async (req: Request, res: Response) => {
       validatedData.matricula = normalizedMatricula;
     }
 
+    if (validatedData.role || validatedData.tagId) {
+      const tag = validatedData.tagId && await prisma.tag.findUnique({
+        where: { id: validatedData.tagId }, select: { permissions: true },
+      });
+      requireAssignableAccess(req.user, tag ? tag.permissions : null, validatedData.role);
+    }
+
     const { email, phone, ...changes } = validatedData;
     const user = await prisma.$transaction(async tx => {
       if (email) {
@@ -187,6 +206,7 @@ export const updateUser = async (req: Request, res: Response) => {
     notifySessionChanged(id);
     return res.json({ success: true, message: 'Usuário atualizado com sucesso', data: sanitizedUser });
   } catch (error: any) {
+    if (error instanceof AppError) return res.status(error.statusCode).json({ success: false, message: error.message });
     if (error.code === 'P2025') {
       return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
     }
@@ -202,71 +222,73 @@ export const updateUser = async (req: Request, res: Response) => {
 };
 
 export const createUser = async (req: Request, res: Response) => {
+  const parsed = createUserSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ success: false, message: parsed.error.issues[0].message, errors: parsed.error.flatten().fieldErrors });
+  }
+
+  const input = parsed.data;
+  const provider = input.accessType === 'sigaa' || input.accessType === 'ldap' ? input.accessType : null;
+  const cpf = provider && input.cpf ? input.cpf.replace(/[.-]/g, '') : undefined;
+  const matricula = input.matricula || null;
+  const email = input.email ?? `${randomUUID()}@primeiro-acesso.invalid`;
+  const cpfConflict = 'Este CPF já está vinculado ou pertence a um cadastro legado. Revise a conta existente.';
+
   try {
-    const validatedData = createUserSchema.parse(req.body);
-    const normalizedEmail = validatedData.email.trim().toLowerCase();
-    const normalizedMatricula = validatedData.matricula ? validatedData.matricula.trim() : '';
+    const tag = await prisma.tag.findUnique({ where: { id: input.tagId }, select: { permissions: true } });
+    if (!tag) throw new AppError('Selecione uma tag válida.', 400, { tagId: ['Selecione uma tag válida.'] });
 
-    // 1. Check if email is in use
-    const existingEmail = await prisma.user.findFirst({
-      where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
-    });
-    if (existingEmail) {
-      return res.status(400).json({ success: false, message: 'Este e-mail já está em uso por outro usuário' });
+    requireAssignableAccess(req.user, tag.permissions, input.role);
+
+    if (cpf) {
+      const [identity, legacy] = await Promise.all([
+        prisma.sigaaIdentity.findUnique({ where: { cpf }, select: { userId: true } }),
+        prisma.user.findFirst({ where: { matricula: { in: institutionalMatriculas(cpf) } }, select: { id: true } }),
+      ]);
+      if (identity || legacy) throw new AppError(cpfConflict, 409, { cpf: [cpfConflict] });
     }
+    if (input.email && await prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true },
+    })) throw new AppError('Este e-mail já está em uso por outro usuário.', 409, { email: ['Este e-mail já está em uso por outro usuário.'] });
+    if (matricula && await prisma.user.findFirst({
+      where: { matricula: { equals: matricula, mode: 'insensitive' } }, select: { id: true },
+    })) throw new AppError('Matrícula já está em uso por outro usuário.', 409);
 
-    // 2. Check if matricula is in use
-    if (normalizedMatricula) {
-      const existingMatricula = await prisma.user.findFirst({
-        where: { matricula: { equals: normalizedMatricula, mode: 'insensitive' } },
-      });
-      if (existingMatricula) {
-        return res.status(400).json({ success: false, message: 'Matrícula já está em uso por outro usuário' });
-      }
-    }
-
-    // 3. Gerar senha provisória aleatória de 6 dígitos
-    const tempPassword = Math.floor(100000 + Math.random() * 900000).toString();
-    const hashedPassword = await hashPassword(tempPassword);
-
-    // 4. Create user
+    const tempPassword = provider ? undefined : randomInt(100000, 1000000).toString();
     const user = await prisma.user.create({
       data: {
-        name: validatedData.name,
-        email: normalizedEmail,
-        matricula: normalizedMatricula || null,
-        tagId: validatedData.tagId,
-        role: validatedData.role || 'user',
-        isActive: validatedData.isActive !== undefined ? validatedData.isActive : true,
-        password: hashedPassword,
-        mustChangePassword: true,
+        name: input.name, email, matricula, tagId: input.tagId, role: input.role ?? 'user',
+        isActive: input.isActive ?? true, password: await hashPassword(tempPassword ?? randomUUID()),
+        mustChangePassword: !provider, mustCompleteProfile: Boolean(provider),
+        ...(cpf && provider && { sigaaIdentity: { create: { cpf, provider } } }),
       },
+      omit: { password: true },
       include: { tag: true },
     });
 
-    // Tenta enviar e-mail de boas-vindas em segundo plano
-    sendNewAccountEmail(normalizedEmail, validatedData.name, tempPassword).catch((err) => {
-      console.error('[sendNewAccountEmail error]', err);
-    });
+    if (tempPassword) {
+      sendNewAccountEmail(email, input.name, tempPassword).catch(() => {
+        console.error('[createUser] Não foi possível enviar o e-mail de boas-vindas.');
+      });
+    }
 
-    const { password, ...sanitizedUser } = user;
     return res.status(201).json({
-      success: true,
-      message: 'Usuário criado com sucesso',
-      data: {
-        ...sanitizedUser,
-        tempPassword,
-      },
+      success: true, message: 'Usuário criado com sucesso',
+      data: { ...user, accessType: provider ?? 'local', ...(tempPassword && { tempPassword }) },
     });
-  } catch (error: any) {
-    if (error.code === 'P2002') {
-      return res.status(400).json({ success: false, message: 'Este e-mail ou matrícula já está em uso por outro usuário' });
+  } catch (error) {
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({ success: false, message: error.message, ...(error.errors && { errors: error.errors }) });
     }
-    if (error.name === 'ZodError') {
-      return res.status(400).json({ success: false, message: 'Dados inválidos', errors: error.errors });
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const conflict = cpf && await prisma.sigaaIdentity.findUnique({ where: { cpf }, select: { userId: true } });
+      return res.status(409).json({
+        success: false, message: conflict ? cpfConflict : 'Este e-mail ou matrícula já está em uso por outro usuário.',
+        ...(conflict && { errors: { cpf: [cpfConflict] } }),
+      });
     }
-    console.error('[createUser]', error);
-    return res.status(500).json({ success: false, message: 'Erro interno ao criar usuário', errors: [String(error)] });
+    console.error('[createUser]', error instanceof Error ? error.name : 'Erro');
+    return res.status(500).json({ success: false, message: 'Erro interno ao criar usuário.' });
   }
 };
 
@@ -350,6 +372,7 @@ export const updateUserPermissionOverride = async (req: Request, res: Response) 
     const override = await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
       await tx.user.findUniqueOrThrow({ where: { id: userId, deletedAt: null }, select: { id: true } });
+      requireAssignableAccess(req.user, validatedData.customOverrides);
       return tx.userPermissionOverride.upsert({
         where: { userId_tagId: { userId, tagId } },
         update: { customOverrides: validatedData.customOverrides },
@@ -360,6 +383,7 @@ export const updateUserPermissionOverride = async (req: Request, res: Response) 
     notifySessionChanged(userId);
     return res.json({ success: true, message: 'Override de permissões atualizado', data: override });
   } catch (error: any) {
+    if (error instanceof AppError) return res.status(error.statusCode).json({ success: false, message: error.message });
     if (error.code === 'P2025') return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
     if (error.name === 'ZodError') {
       return res.status(400).json({ success: false, message: 'Dados inválidos', errors: error.errors });

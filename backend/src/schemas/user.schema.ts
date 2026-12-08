@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { UserRole } from '../generated/prisma/enums';
+import { validCpf } from '../utils/cpf';
 import { tagPermissionsSchema } from './tag.schema';
 
 export const searchUsersSchema = z.object({
@@ -26,13 +27,26 @@ export const updatePermissionOverrideSchema = z.object({
   customOverrides: tagPermissionsSchema.partial(),
 });
 
-export const createUserSchema = z.object({
-  name: z.string().min(2, 'O nome deve ter no mínimo 2 caracteres'),
-  email: z.string().email('E-mail inválido'),
-  matricula: z.string().min(1, 'Matrícula é obrigatória'),
-  tagId: z.string().min(1, 'Perfil/Tag é obrigatória'),
+export const createUserSchema = z.strictObject({
+  accessType: z.enum(['local', 'sigaa', 'ldap']).optional(),
+  name: z.string().trim().min(2, 'O nome deve ter no mínimo 2 caracteres'),
+  email: z.string().trim().toLowerCase().email('E-mail inválido').optional(),
+  cpf: z.string().trim().optional(),
+  matricula: z.string().trim().optional(),
+  tagId: z.string().trim().min(1, 'Perfil/Tag é obrigatória'),
   role: z.nativeEnum(UserRole, { message: 'Role inválido' }).optional(),
   isActive: z.boolean().optional(),
+}).superRefine((user, ctx) => {
+  const add = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+  if (!user.accessType || user.accessType === 'local') {
+    if (!user.email) add('email', 'Informe o e-mail da conta local.');
+    if (user.cpf !== undefined) add('cpf', 'CPF é usado somente no acesso institucional.');
+  } else if (!user.cpf || !validCpf(user.cpf)) {
+    add('cpf', 'Informe um CPF válido para o acesso institucional.');
+  }
+  if (user.accessType !== undefined && user.matricula !== undefined) {
+    add('matricula', 'A matrícula pode ser preenchida depois, ao editar o cadastro.');
+  }
 });
 
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;

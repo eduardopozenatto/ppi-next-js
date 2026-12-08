@@ -4,6 +4,7 @@ import { prisma } from '../config/database';
 import { AppError } from '../middlewares/errorHandler';
 import { sendCreated, sendSuccess } from '../utils/response';
 import { hashPassword, comparePassword } from '../utils/crypto';
+import { institutionalMatriculas } from '../utils/cpf';
 import { signToken } from '../utils/jwt';
 import {
   completeProfileSchema,
@@ -143,17 +144,26 @@ async function authenticateInstitutional(
 }
 
 async function resolveInstitutionalUser(userIdentifier: string, tipo: 'S' | 'L') {
-  const identity = await prisma.sigaaIdentity.findUnique({ where: { cpf: userIdentifier }, include: { user: true } });
-  if (identity) return identity.user;
+  const provider = tipo === 'S' ? 'sigaa' : 'ldap';
+
+  async function linkedUser() {
+    const identity = await prisma.sigaaIdentity.findUnique({ where: { cpf: userIdentifier }, include: { user: true } });
+    if (identity?.provider && identity.provider !== provider) {
+      throw new AppError('Use a opção de acesso institucional vinculada à sua conta.', 409);
+    }
+    return identity?.user;
+  }
+
+  const existing = await linkedUser();
+  if (existing) return existing;
   const conflict = 'O vínculo institucional precisa ser confirmado pelo laboratório.';
-  const formattedCpf = userIdentifier.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
   const legacy = await prisma.user.findFirst({
-    where: { matricula: { in: [userIdentifier, formattedCpf] } },
+    where: { matricula: { in: institutionalMatriculas(userIdentifier) } },
     select: { id: true },
   });
   if (legacy) {
-    const linked = await prisma.sigaaIdentity.findUnique({ where: { cpf: userIdentifier }, include: { user: true } });
-    if (linked) return linked.user;
+    const linked = await linkedUser();
+    if (linked) return linked;
     throw new AppError(conflict, 409);
   }
   const tagName = tipo === 'S' ? 'Aluno' : 'Professor';
@@ -167,13 +177,13 @@ async function resolveInstitutionalUser(userIdentifier: string, tipo: 'S' | 'L')
       email: `${randomUUID()}@primeiro-acesso.invalid`,
       password: await hashPassword(randomUUID()),
       tagId: tag?.id, mustCompleteProfile: true,
-      sigaaIdentity: { create: { cpf: userIdentifier } },
+      sigaaIdentity: { create: { cpf: userIdentifier, provider } },
     } });
   } catch (err) {
     if (!(err && typeof err === 'object' && 'code' in err && err.code === 'P2002')) throw err;
-    const winner = await prisma.sigaaIdentity.findUnique({ where: { cpf: userIdentifier }, include: { user: true } });
+    const winner = await linkedUser();
     if (!winner) throw new AppError(conflict, 409);
-    return winner.user;
+    return winner;
   }
 }
 
