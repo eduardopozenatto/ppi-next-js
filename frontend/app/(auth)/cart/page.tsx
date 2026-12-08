@@ -174,7 +174,7 @@ export default function CartPage() {
 
             <section aria-labelledby="cart-request" className="space-y-4 rounded-lg border border-[var(--color-border)] p-4 sm:p-5">
               <h2 id="cart-request" className="font-semibold">Dados do pedido</h2>
-              <ReturnDateInput id="cart-return-date" ref={returnDateField}
+              <ReturnDateInput id="cart-return-date" ref={returnDateField} weekdaysOnly
                 label="Devolução prevista (7 a 30 dias úteis após o pedido)"
                 value={returnDate}
                 onChange={value => {

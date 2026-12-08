@@ -529,7 +529,7 @@ function ApprovalsQueue() {
                     Usar data solicitada
                   </button>
                   {requestedError && <p className="mb-2 text-sm text-[var(--color-text-subtle)]">{requestedError}</p>}
-                  <ReturnDateInput id="approve-date" label="Data de devolução *" value={dueDate} error={dueDateError}
+                  <ReturnDateInput id="approve-date" weekdaysOnly label="Data de devolução *" value={dueDate} error={dueDateError}
                     onChange={value => { setDueDate(value); setDueDateError(""); }} />
                 </div>
                 <div>

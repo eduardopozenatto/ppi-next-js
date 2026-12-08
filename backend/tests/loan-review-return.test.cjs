@@ -147,4 +147,34 @@ test('preserva a reserva na análise e registra a devolução uma única vez', {
 
   const legacy = await fixture('returned');
   assert.equal((await (await request(student, `/${legacy.loan.id}`)).json()).data.returnCondition, null);
+
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-04T12:00:00Z') });
+  const dueFriday = '2027-01-15T00:00:00.000Z';
+  const weekend = await fixture('pending', new Date(dueFriday));
+  assert.equal((await edit(weekend.loan, { notes: 'Tentativa', dueDate: '2027-01-16T12:00:00Z' })).status, 400);
+  for (const dueDate of ['2027-01-16T12:00:00Z', '2027-01-17T12:00:00Z', '2027-01-18T00:00:00Z']) {
+    const response = await transition(weekend.loan, 'active', { dueDate });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).message, /segunda a sexta-feira/);
+  }
+  assert.deepEqual(await stock(weekend.item), [0, 0]);
+  assert.equal((await transition(weekend.loan, 'active')).status, 200);
+  assert.equal((await prisma.loan.findUniqueOrThrow({ where: { id: weekend.loan.id } })).dueDate.toISOString(), dueFriday);
+
+  const corrected = await fixture('pending', new Date('2027-01-16T00:00:00Z'));
+  assert.equal((await transition(corrected.loan, 'active')).status, 400);
+  assert.equal((await transition(corrected.loan, 'active', { dueDate: '2027-01-18T12:00:00Z' })).status, 200);
+
+  const normalized = await fixture('pending', new Date(dueFriday));
+  assert.equal((await transition(normalized.loan, 'active', { dueDate: '2027-01-16T00:00:00Z' })).status, 200);
+  assert.equal((await prisma.loan.findUniqueOrThrow({ where: { id: normalized.loan.id } })).dueDate.toISOString(), '2027-01-15T12:00:00.000Z');
+
+  const returnedAt = '2027-01-16T13:45:00.000Z';
+  t.mock.timers.setTime(Date.parse(returnedAt));
+  assert.equal((await transition(weekend.loan, 'returned', { returnCondition: 'normal' })).status, 200);
+  const { data: saturday } = await (await request(student, `/${weekend.loan.id}`)).json();
+  assert.equal(saturday.returnedDate, returnedAt);
+  assert.equal(saturday.dueDate, dueFriday);
+  assert.equal(saturday.returnedLate, false);
+  assert.deepEqual(await stock(weekend.item), [1, 0]);
 });

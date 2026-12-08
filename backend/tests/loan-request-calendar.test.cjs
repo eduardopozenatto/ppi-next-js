@@ -197,9 +197,16 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   assert.equal(await stock(), 3);
 
   t.mock.timers.setTime(Date.parse('2027-01-04T11:00:00Z'));
-  const created = await request(student, '/loans', 'POST', loanBody);
+  for (const dueDate of ['2027-01-23T12:00:00Z', '2027-01-24T12:00:00Z', '2027-01-25T00:00:00Z']) {
+    const invalid = await request(student, '/loans', 'POST', { ...loanBody, dueDate });
+    assert.equal(invalid.status, 400);
+    assert.match((await invalid.json()).errors.dueDate[0], /segunda a sexta-feira/);
+  }
+  assert.equal(await stock(), 3);
+  const created = await request(student, '/loans', 'POST', { ...loanBody, dueDate: '2027-01-23T00:00:00Z' });
   assert.equal(created.status, 201);
   const { data: loan } = await created.json();
+  assert.equal(loan.dueDate, dueDate);
   assert.equal(await stock(), 2);
 
   t.mock.timers.setTime(Date.parse('2027-01-06T11:00:00Z'));

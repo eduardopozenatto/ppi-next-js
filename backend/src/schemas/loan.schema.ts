@@ -11,6 +11,15 @@ export function loanCalendarDay(date: Date): string {
   return iso.endsWith('T00:00:00.000Z') ? iso.slice(0, 10) : campusDate.format(date);
 }
 
+export function scheduledLoanDueDate(input: string): Date {
+  const instant = new Date(input);
+  // Grave novas datas à meia-noite UTC fora do formato reservado aos prazos legados.
+  if (instant.getTime() % 86_400_000 === 0) {
+    return new Date(campusDate.format(instant) + 'T12:00:00Z');
+  }
+  return instant;
+}
+
 export function isWeekdayDueDate(date: Date): boolean {
   const day = new Date(loanCalendarDay(date)).getUTCDay();
   return day >= 1 && day <= 5;
@@ -26,15 +35,15 @@ export const createLoanSchema = z.object({
   dueDate: z.string({ error: 'Informe a data de devolução' }).min(1, 'Informe a data de devolução')
     .pipe(z.iso.datetime({ error: 'Data de devolução inválida' }))
     .superRefine((val, ctx) => {
-      const selected = new Date(val);
+      const selected = scheduledLoanDueDate(val);
       if (Number.isNaN(selected.getTime())) return;
+      if (!isWeekdayDueDate(selected)) ctx.addIssue({ code: 'custom', message: 'Escolha uma data de devolução de segunda a sexta-feira' });
       const dueDay = loanCalendarDay(selected);
       const today = campusDate.format(new Date());
       const days = businessDaysBetween(today, dueDay);
       if (dueDay < today) ctx.addIssue({ code: 'custom', message: 'A devolução não pode ser anterior à data do pedido' });
       else if (days < 7) ctx.addIssue({ code: 'custom', message: 'A devolução deve ser pelo menos 7 dias úteis após o pedido' });
       if (days > 30) ctx.addIssue({ code: 'custom', message: 'O período de empréstimo não pode exceder 30 dias úteis' });
-      if (!isWeekdayDueDate(selected)) ctx.addIssue({ code: 'custom', message: 'Escolha uma data de devolução de segunda a sexta-feira' });
     }),
   notes: z.string().optional(),
   borrowerEmail: z.string().email('E-mail do solicitante inválido').optional(),

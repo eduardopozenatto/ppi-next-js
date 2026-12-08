@@ -8,6 +8,7 @@ import {
   createLoanSchema,
   isWeekdayDueDate,
   loanCalendarDay,
+  scheduledLoanDueDate,
   LOAN_CAMPUS_TIME_ZONE,
   updateLoanStatusSchema,
   updateOwnLoanSchema,
@@ -310,7 +311,7 @@ export async function createLoan(
           borrowerId: borrowerId,
           status: LoanStatus.pending,
           loanDate: new Date(),
-          dueDate: new Date(data.dueDate),
+          dueDate: scheduledLoanDueDate(data.dueDate),
           notes: data.notes,
           items: {
             create: itensComDetalhes.map((i) => ({
@@ -485,6 +486,7 @@ export async function updateLoanStatus(
     const { status, labObservation, dueDate, returnCondition, returnObservation, damagedItems, expectedUpdatedAt } =
       updateLoanStatusSchema.parse(req.body);
 
+    const newDueDate = status === LoanStatus.active && dueDate ? scheduledLoanDueDate(dueDate) : undefined;
     const result = await prisma.$transaction(async (tx) => {
       const loan = await tx.loan.findUnique({ where: { id } });
 
@@ -522,7 +524,10 @@ export async function updateLoanStatus(
       }
 
       if (status === LoanStatus.active) {
-        const effectiveDate = dueDate ? new Date(dueDate) : loan.dueDate;
+        const effectiveDate = newDueDate ?? loan.dueDate;
+        if (!isWeekdayDueDate(effectiveDate)) {
+          throw new AppError('Escolha uma data de devolução de segunda a sexta-feira', 400);
+        }
         const day = loanCalendarDay(effectiveDate);
         if (day <= campusDay.format(new Date())) {
           throw new AppError('A data de devolução deve ser posterior a hoje. Escolha outra data.', 400);
@@ -530,9 +535,6 @@ export async function updateLoanStatus(
         const daysFromRequest = businessDaysBetween(campusDay.format(loan.loanDate), day);
         if (daysFromRequest < 7) {
           throw new AppError('A devolução deve ser pelo menos 7 dias úteis após o pedido.', 400);
-        }
-        if (!isWeekdayDueDate(effectiveDate)) {
-          throw new AppError('Escolha uma data de devolução de segunda a sexta-feira', 400);
         }
       }
 
@@ -542,8 +544,8 @@ export async function updateLoanStatus(
       if (isDecision) updatePayload.labObservation = labObservation;
 
       // Se aprovando e dueDate fornecida pelo admin, atualizar a data de devolução
-      if (status === LoanStatus.active && dueDate) {
-        updatePayload.dueDate = new Date(dueDate);
+      if (newDueDate) {
+        updatePayload.dueDate = newDueDate;
       }
 
       if (
