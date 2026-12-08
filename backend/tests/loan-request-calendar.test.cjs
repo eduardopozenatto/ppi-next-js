@@ -24,7 +24,7 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
 
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
-    await prisma.loanRequestCalendarEvent.deleteMany({ where: { OR: [{ date: { startsWith: '2027-01-' } }, { date: '2027-02-01' }] } });
+    await prisma.loanRequestCalendarEvent.deleteMany({ where: { OR: [{ date: { startsWith: '2027-01-' } }, { date: '2027-02-01' }, { title: { startsWith: prefix } }] } });
     await prisma.loanRequestCalendar.deleteMany({ where: { id: 1 } });
     await prisma.loan.deleteMany({ where: { borrower: { email: { startsWith: prefix } } } });
     await prisma.inventoryItem.deleteMany({ where: { category: { name: prefix } } });
@@ -322,6 +322,73 @@ test('aplica a janela do campus ao criar pedidos sem interromper o atendimento d
   const { data: restored } = await (await request(student, '/loans/calendar' + scheduleQuery)).json();
   assert.deepEqual(restored.days[0].effectiveWindows, [morning, afternoon]);
   assert.deepEqual(restored.events.map(event => event.title), ['Aviso aos alunos']);
+
+  const batchTitle = prefix + ' — Turnos em lote';
+  const batchStart = '2027-01-27';
+  const batchEnd = '2027-02-03';
+  const conflictingDate = '2027-02-01';
+  const noticeDate = '2027-02-02';
+  const batch = {
+    type: 'special_hours', title: batchTitle, publicTitle: 'Turnos de recesso',
+    dates: [batchStart, conflictingDate, noticeDate, batchEnd],
+    windows: [afternoon, morning],
+  };
+  assert.equal((await request(student, bulk, 'POST', batch)).status, 403);
+  assert.equal((await request(approver, bulk, 'POST', batch)).status, 403);
+  assert.equal((await request(operator, bulk, 'POST', { ...batch, windows: [] })).status, 400);
+  assert.equal((await request(operator, bulk, 'POST', {
+    ...batch, windows: [morning, { opening: 719, closing: 1020 }],
+  })).status, 400);
+  assert.equal((await request(operator, bulk, 'POST', { ...batch, opening: 420, closing: 1020 })).status, 400);
+
+  const conflict = await request(operator, bulk, 'POST', batch);
+  assert.equal(conflict.status, 409);
+  const conflictBody = await conflict.json();
+  assert.match(conflictBody.message, /01\/02\/2027/);
+  assert.deepEqual(conflictBody.errors.dates, [conflictingDate]);
+  assert.equal(await prisma.loanRequestCalendarEvent.count({ where: { title: batchTitle } }), 0);
+
+  assert.equal((await request(operator, events, 'POST', {
+    date: noticeDate, type: 'notice', title: prefix + ' — Aviso no recesso', publicTitle: 'Aviso no recesso',
+  })).status, 201);
+  const chosenDates = [batchStart, noticeDate, batchEnd];
+  const applied = await request(operator, bulk, 'POST', { ...batch, dates: [...chosenDates, batchStart] });
+  assert.equal(applied.status, 201);
+  assert.equal((await applied.json()).data.count, chosenDates.length);
+  const batchQuery = '?from=2027-01-27&to=2027-02-03';
+  const { data: batchStaff } = await (await request(operator, events + batchQuery)).json();
+  const ownEvents = batchStaff.events.filter(event => event.title === batchTitle);
+  assert.deepEqual(ownEvents.map(event => event.date), chosenDates);
+  assert.equal(new Set(ownEvents.map(event => event.id)).size, chosenDates.length);
+  assert.ok(ownEvents.every(event => event.revision === 1));
+  const { data: batchPublic } = await (await request(student, '/loans/calendar' + batchQuery)).json();
+  assert.deepEqual(batchPublic.days.filter(day => day.source === 'special_hours').map(day => day.date), chosenDates);
+  for (const day of batchPublic.days.filter(day => day.source === 'special_hours')) {
+    assert.deepEqual(day.effectiveWindows, [morning, afternoon]);
+  }
+  assert.equal(batchPublic.days.find(day => day.date === '2027-01-28').source, 'weekly');
+  assert.equal(batchPublic.days.find(day => day.date === conflictingDate).source, 'closure');
+  assert.equal(batchPublic.events.filter(event => event.date === noticeDate).length, 2);
+  await assert.rejects(ensureLoanRequestsOpen(prisma, new Date('2027-02-02T15:00:00Z')), /07:00 às 12:00 e das 13:30 às 17:00/);
+
+  const shared = '2027-02-05';
+  const contenders = [
+    { ...batch, title: prefix + ' — Primeiro lote', dates: ['2027-02-04', shared] },
+    { ...batch, title: prefix + ' — Segundo lote', dates: [shared, '2027-02-06'] },
+  ];
+  const simultaneous = await Promise.all(contenders.map(payload => request(operator, bulk, 'POST', payload)));
+  assert.deepEqual(simultaneous.map(response => response.status).sort(), [201, 409]);
+  const loser = simultaneous.findIndex(response => response.status === 409);
+  assert.deepEqual((await simultaneous[loser].json()).errors.dates, [shared]);
+  assert.equal(await prisma.loanRequestCalendarEvent.count({ where: { title: contenders[loser].title } }), 0);
+
+  const startOfYear = Date.parse('2028-01-01');
+  const datesAtLimit = Array.from({ length: 366 }, (_, i) => new Date(startOfYear + i * 86_400_000).toISOString().slice(0, 10));
+  const atLimit = { ...batch, title: prefix + ' — Limite do lote', dates: datesAtLimit };
+  assert.equal((await request(operator, bulk, 'POST', { ...atLimit, dates: [...datesAtLimit, '2029-01-01'] })).status, 400);
+  const accepted = await request(operator, bulk, 'POST', atLimit);
+  assert.equal(accepted.status, 201);
+  assert.equal((await accepted.json()).data.count, 366);
 
   const allClosed = Array.from({ length: 7 }, () => []);
   assert.equal((await request(operator, path, 'PUT', { revision: 2, weeklyWindows: allClosed })).status, 200);

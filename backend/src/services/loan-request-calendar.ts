@@ -218,7 +218,7 @@ export async function listPublishedLoanCalendar(query: unknown) {
   };
 }
 
-function eventData(input: z.infer<typeof eventSchema>) {
+function eventData(input: Omit<z.infer<typeof eventSchema>, 'date'>) {
   const { opening, closing, windows, observation, publicTitle, ...fields } = input;
   let intervals = windows ?? [];
   if (fields.type === 'special_hours') {
@@ -249,40 +249,51 @@ function handleEventWriteError(error: unknown): never {
 export async function createLoanRequestCalendarEvent(input: unknown) {
   const parsed = eventSchema.safeParse(input);
   if (!parsed.success) throw new AppError('Confira a data, o tipo e o título do evento e informe intervalos válidos e sem sobreposição.', 400);
+  const { date, ...fields } = parsed.data;
   try {
-    return await prisma.loanRequestCalendarEvent.create({ data: eventData(parsed.data) });
+    return await prisma.loanRequestCalendarEvent.create({ data: { date, ...eventData(fields) } });
   } catch (error) {
     handleEventWriteError(error);
   }
 }
 
-const bulkEventSchema = eventSchema.omit({ date: true, type: true, windows: true }).extend({
+const bulkEventSchema = eventSchema.omit({ date: true, type: true }).extend({
   dates: z.array(dateSchema).min(1).max(366),
   type: z.enum(['closure', 'special_hours']),
 });
 
-export async function createLoanRequestCalendarEvents(input: unknown) {
-  const parsed = bulkEventSchema.safeParse(input);
-  if (!parsed.success) throw new AppError('Informe até 366 datas válidas e os dados da exceção.', 400);
-
-  const { dates, ...fields } = parsed.data;
-  const entries = [...new Set(dates)].sort().map(date => eventData({ date, ...fields }));
+async function checkBulkCalendarConflicts(dates: string[]) {
   const conflicts = await prisma.loanRequestCalendarEvent.findMany({
-    where: { date: { in: entries.map(entry => entry.date) }, type: { not: 'notice' } },
+    where: { date: { in: dates }, type: { not: 'notice' } },
     select: { date: true },
     orderBy: { date: 'asc' },
   });
   if (conflicts.length) {
-    const labels = conflicts.slice(0, 5).map(({ date }) => date.split('-').reverse().join('/'));
-    const extra = conflicts.length - labels.length;
-    throw new AppError(`Já existe uma exceção em ${labels.join(', ')}${extra ? ` e mais ${extra} dia(s)` : ''}. Retire essas datas do lote ou edite as exceções existentes.`, 409);
+    const conflictDates = conflicts.map(({ date }) => date);
+    const labels = conflictDates.slice(0, 5).map(date => date.split('-').reverse().join('/'));
+    const extra = conflictDates.length - labels.length;
+    throw new AppError(
+      `Já existe uma exceção em ${labels.join(', ')}${extra ? ` e mais ${extra} dia(s)` : ''}. Retire essas datas do lote ou edite as exceções existentes.`,
+      409,
+      { dates: conflictDates },
+    );
   }
+}
+
+export async function createLoanRequestCalendarEvents(input: unknown) {
+  const parsed = bulkEventSchema.safeParse(input);
+  if (!parsed.success) throw new AppError('Informe até 366 datas válidas e, para horários especiais, intervalos sem sobreposição.', 400);
+
+  const { dates, ...fields } = parsed.data;
+  const selected = [...new Set(dates)].sort();
+  const data = eventData(fields);
+  await checkBulkCalendarConflicts(selected);
 
   try {
-    // A restrição única também protege contra inclusões concorrentes.
-    return await prisma.loanRequestCalendarEvent.createMany({ data: entries });
+    return await prisma.loanRequestCalendarEvent.createMany({ data: selected.map(date => ({ date, ...data })) });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      await checkBulkCalendarConflicts(selected);
       throw new AppError('Uma das datas recebeu uma exceção em outra sessão. Confira o calendário e tente novamente.', 409);
     }
     throw error;
@@ -292,8 +303,8 @@ export async function createLoanRequestCalendarEvents(input: unknown) {
 export async function updateLoanRequestCalendarEvent(id: string, input: unknown) {
   const parsed = eventSchema.extend({ revision: revisionSchema }).safeParse(input);
   if (!parsed.success) throw new AppError('Confira a data, o tipo e o título do evento e informe intervalos válidos e sem sobreposição.', 400);
-  const { revision, ...fields } = parsed.data;
-  const data = eventData(fields);
+  const { revision, date, ...fields } = parsed.data;
+  const data = { date, ...eventData(fields) };
   if (fields.windows === undefined) {
     const current = await prisma.loanRequestCalendarEvent.findUnique({
       where: { id, revision }, select: { windows: true },
