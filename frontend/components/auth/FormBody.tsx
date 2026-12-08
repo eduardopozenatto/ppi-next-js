@@ -138,24 +138,38 @@ export function AuthFormBody() {
           />
           <div className="space-y-1.5">
             <label htmlFor="login-password" className="text-sm font-medium text-[var(--color-text)]">Senha</label>
-            <div className="flex items-stretch gap-2">
-              <div className="min-w-0 flex-1">
-                <Input
-                  id="login-password"
-                  type={showPassword ? "text" : "password"}
-                  name="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  disabled={loading}
-                  aria-invalid={error?.field === "password" || undefined}
-                  aria-describedby={error?.field === "password" ? "login-error" : undefined}
-                />
-              </div>
-              <button type="button" aria-controls="login-password"
-                disabled={loading} onClick={() => setShowPassword(value => !value)}
-                className="min-h-11 shrink-0 rounded-xl border border-[var(--color-border)] px-3 text-sm font-medium hover:bg-[var(--color-bg-subtle)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)] disabled:opacity-60">
-                {showPassword ? "Ocultar senha" : "Ver senha"}
+            <div className="relative">
+              <Input
+                id="login-password"
+                type={showPassword ? "text" : "password"}
+                name="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                disabled={loading}
+                aria-invalid={error?.field === "password" || undefined}
+                aria-describedby={error?.field === "password" ? "login-error" : undefined}
+                className="pr-12 sm:pr-12"
+              />
+              <button
+                type="button"
+                aria-controls="login-password"
+                aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                title={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                disabled={loading}
+                onClick={() => setShowPassword(value => !value)}
+                className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-r-xl text-[var(--color-text-subtle)] transition-colors hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-[var(--color-primary)] disabled:opacity-60"
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="size-5">
+                  {showPassword ? (
+                    <path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A12.5 12.5 0 0 1 12 5c5.5 0 9 4.5 10 7a13.5 13.5 0 0 1-2.2 3.3M6.1 6.1C4.1 7.5 2.7 9.5 2 12c1 2.5 4.5 7 10 7 1.6 0 3.1-.4 4.4-1.1" />
+                  ) : (
+                    <>
+                      <path d="M2 12c1-2.5 4.5-7 10-7s9 4.5 10 7c-1 2.5-4.5 7-10 7s-9-4.5-10-7Z" />
+                      <circle cx="12" cy="12" r="2.5" />
+                    </>
+                  )}
+                </svg>
               </button>
             </div>
           </div>
