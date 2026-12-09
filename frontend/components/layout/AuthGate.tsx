@@ -5,7 +5,7 @@ import { useEffect, type ReactNode } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/Button/Button";
-import { inventoryReturnPath } from "@/lib/inventory-links";
+import { authenticatedReturnPath, inventoryReturnPath } from "@/lib/inventory-links";
 import { PasswordResetForce } from "../auth/PasswordResetForce";
 import { FirstLoginWelcomeModal } from "../auth/FirstLoginWelcomeModal";
 
@@ -18,12 +18,16 @@ export function AuthGate({ children }: AuthGateProps) {
   const router = useRouter();
   const path = usePathname();
   const inventoryManagement = path === "/inventory" || path === "/inventory/new";
-  const denied = status === "authenticated" && inventoryManagement &&
-    user?.userPermissions.manipular_estoque !== true;
+  const permissions = user?.userPermissions;
+  const denied = status === "authenticated" && (
+    (inventoryManagement && !permissions?.manipular_estoque) ||
+    (inventoryReturnPath(path) && !permissions?.ver_itens && !permissions?.manipular_estoque) ||
+    (path === "/notifications" && !permissions?.ver_notificacoes)
+  );
 
   useEffect(() => {
     if (status === "guest") {
-      const returnTo = inventoryReturnPath(path);
+      const returnTo = authenticatedReturnPath(path + window.location.hash) ?? authenticatedReturnPath(path);
       router.replace(returnTo ? `/login?${new URLSearchParams({ retorno: returnTo })}` : "/login");
     } else if (denied) {
       router.replace("/dashboard");

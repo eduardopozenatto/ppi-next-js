@@ -4,6 +4,7 @@ export const tagPermissionsSchema = z.object({
   ver_itens: z.boolean(),
   pedir_emprestimos: z.boolean(),
   ver_notificacoes: z.boolean(),
+  enviar_comunicados: z.boolean().optional(),
   manipular_estoque: z.boolean(),
   gerar_relatorios: z.boolean(),
   consultar_dashboard_operacional: z.boolean().optional(),

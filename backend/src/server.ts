@@ -2,6 +2,9 @@ import app from './app';
 import { env } from './config/env';
 import { prisma } from './config/database';
 import { closeLoanStreams } from './services/loan-notifications';
+import { startCatalogNotifications } from './services/catalog-notifications';
+
+const stopCatalogNotifications = startCatalogNotifications();
 
 const server = app.listen(env.PORT, () => {
   console.log('');
@@ -29,6 +32,7 @@ function shutdown(signal: string) {
 
   server.close(async error => {
     try {
+      await stopCatalogNotifications();
       await prisma.$disconnect();
       if (error) throw error;
       console.log('Server and database connections closed.');

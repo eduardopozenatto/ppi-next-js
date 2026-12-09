@@ -10,7 +10,7 @@ import { Input } from "@/components/Input/Input";
 import { CollapsibleNotice } from "@/components/shared/CollapsibleNotice";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
-import { inventoryReturnPath } from "@/lib/inventory-links";
+import { authenticatedReturnPath } from "@/lib/inventory-links";
 import { validCpf } from "@/lib/validations/cpf";
 
 const institutionalProviders = [
@@ -87,7 +87,7 @@ export function AuthFormBody() {
       return;
     }
 
-    const returnTo = inventoryReturnPath(new URLSearchParams(window.location.search).get("retorno"));
+    const returnTo = authenticatedReturnPath(new URLSearchParams(window.location.search).get("retorno"));
     router.replace(returnTo ?? "/inicio");
   }
 

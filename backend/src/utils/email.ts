@@ -45,6 +45,24 @@ export async function sendContactCodeEmail(to: string, code: string): Promise<vo
   });
 }
 
+export function catalogEmailAvailable(): boolean {
+  return Boolean(process.env.SMTP_USER && process.env.SMTP_PASS);
+}
+
+export async function sendCatalogItemEmail(to: string, name: string, itemUrl: string, preferencesUrl: string) {
+  const result = await transporter.sendMail({
+    from: process.env.SMTP_FROM || '"LabControl" <noreply@labcontrol.app>',
+    to,
+    subject: 'LabControl — Novo equipamento no catálogo',
+    text: [
+      `Novo equipamento disponível no catálogo do laboratório: ${name}`,
+      `Ver item: ${itemUrl}`,
+      `Alterar preferências de avisos: ${preferencesUrl}`,
+    ].join('\n\n'),
+  });
+  if (!result.accepted.length) throw Object.assign(new Error('Envio recusado pelo SMTP'), { responseCode: 550 });
+}
+
 export async function sendNewAccountEmail(to: string, name: string, tempPassword: string): Promise<void> {
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
     console.log('[SMTP] Envio de e-mail de boas-vindas ignorado: SMTP_USER ou SMTP_PASS não configurado.');

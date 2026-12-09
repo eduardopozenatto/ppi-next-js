@@ -15,6 +15,7 @@ export const PERMISSION_GROUPS: { title: string; permissions: Permission[] }[] =
     title: "Operação do laboratório",
     permissions: [
       ["aprovar_emprestimos", "Operar empréstimos", "Inclui fila, análise, aprovação, rejeição e devolução."],
+      ["enviar_comunicados", "Enviar comunicados", "Permite publicar avisos internos para todos ou para tags selecionadas. Requer acesso a Notificações."],
       ["gerenciar_calendario", "Configurar calendário", "Permite editar horários, eventos, bloqueios e exceções em lote."],
       ["manipular_estoque", "Gerenciar estoque", "Inclui cadastro de itens, fotos, movimentações e quarentena."],
       ["gerenciar_categorias", "Gerenciar categorias", "Permite criar, alterar e excluir categorias do catálogo."],
@@ -39,6 +40,7 @@ export const PERMISSION_GROUPS: { title: string; permissions: Permission[] }[] =
 
 export const DEFAULT_PERMISSIONS: TagPermissions = {
   ver_itens: false, pedir_emprestimos: false, ver_notificacoes: false,
+  enviar_comunicados: false,
   manipular_estoque: false, gerar_relatorios: false, consultar_dashboard_operacional: false,
   consultar_atrasos: false, aprovar_emprestimos: false, gerenciar_calendario: false,
   gerenciar_usuarios: false, gerenciar_acessos: false, gerenciar_categorias: false,

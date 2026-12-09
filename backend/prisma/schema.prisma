@@ -35,6 +35,7 @@ enum NotificationType {
   reminder
   rejection
   new_item
+  announcement
   overdue
 }
 
@@ -68,6 +69,9 @@ model User {
   sigaaIdentity       SigaaIdentity?
   loans               Loan[]
   notifications       Notification[]
+  catalogNotifyInApp   Boolean @default(true)
+  catalogNotifyEmail   Boolean @default(false)
+  catalogEmailDeliveries CatalogEmailDelivery[]
   permissionOverrides UserPermissionOverride[]
   passwordResetCodes  PasswordResetCode[]
   passwordRecovery    PasswordRecovery?
@@ -154,6 +158,9 @@ model InventoryItem {
 
   loanItems LoanItem[]
   photo     StoredPhoto?
+
+  catalogPublished Boolean @default(false)
+  catalogPublication CatalogPublication?
 
   @@map("inventory_items")
 }
@@ -252,6 +259,8 @@ model Notification {
   read      Boolean          @default(false)
   type      NotificationType
   createdAt DateTime         @default(now())
+  itemId    String?
+  senderName String?
 
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   userId String
@@ -261,6 +270,57 @@ model Notification {
 
   @@index([loanId])
   @@map("notifications")
+}
+
+model Announcement {
+  id          String   @id @default(cuid())
+  requestId   String
+  authorId    String
+  authorName  String
+  title       String
+  body        String
+  tagIds      String[]
+  delivered   Int
+  createdAt   DateTime @default(now())
+
+  @@unique([authorId, requestId])
+  @@map("announcements")
+}
+
+model CatalogPublication {
+  itemId      String   @id
+  item        InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  processedAt DateTime?
+  deliveries  CatalogEmailDelivery[]
+
+  @@index([processedAt, createdAt])
+  @@map("catalog_publications")
+}
+
+enum CatalogEmailStatus {
+  pending
+  sending
+  sent
+  cancelled
+  failed
+  uncertain
+}
+
+model CatalogEmailDelivery {
+  itemId       String
+  userId       String
+  publication  CatalogPublication @relation(fields: [itemId], references: [itemId], onDelete: Cascade)
+  user         User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status       CatalogEmailStatus @default(pending)
+  attempts     Int @default(0)
+  nextAttempt  DateTime @default(now())
+  claimedAt    DateTime?
+
+  @@id([itemId, userId])
+  @@index([userId])
+  @@index([status, nextAttempt])
+  @@map("catalog_email_deliveries")
 }
 
 /// Per-user permission override — maps to frontend/types/settings.ts UserPermissionOverride

@@ -5,6 +5,7 @@ export const permissionKeys = [
   'gerar_relatorios', 'consultar_dashboard_operacional', 'consultar_atrasos',
   'aprovar_emprestimos', 'gerenciar_calendario', 'gerenciar_usuarios',
   'gerenciar_acessos', 'gerenciar_categorias',
+  'enviar_comunicados',
 ] as const;
 
 interface PermissionSource {

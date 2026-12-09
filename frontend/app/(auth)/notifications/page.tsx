@@ -12,8 +12,10 @@ import { useToast } from "@/components/shared/Toast";
 import { useNotificationList, useUnreadNotifications } from "@/contexts/NotificationsContext";
 import type { ApiResponse } from "@/types/api";
 import type { LabNotification, NotificationType } from "@/types/notification";
+import { AnnouncementComposer } from "./AnnouncementComposer";
+import { NewItemPreferences } from "./NewItemPreferences";
 
-type FilterTab = "all" | "unread" | "loans" | "system";
+type FilterTab = "all" | "unread" | "loans" | "system" | "catalog";
 
 function ApprovalIcon() {
   return (
@@ -61,7 +63,8 @@ const TYPE_CONFIG = {
   rejection: { Icon: RejectionIcon, label: "Rejeição" },
   reminder: { Icon: ReminderIcon, label: "Lembrete" },
   overdue: { Icon: OverdueIcon, label: "Atraso" },
-  new_item: { Icon: SystemIcon, label: "Comunicado" },
+  new_item: { Icon: SystemIcon, label: "Novo item" },
+  announcement: { Icon: SystemIcon, label: "Comunicado" },
 } satisfies Record<NotificationType, { Icon: typeof SystemIcon; label: string }>;
 
 const FILTERS: { id: FilterTab; label: string; empty: string }[] = [
@@ -69,9 +72,11 @@ const FILTERS: { id: FilterTab; label: string; empty: string }[] = [
   { id: "unread", label: "Não lidas", empty: "Nenhuma notificação não lida" },
   { id: "loans", label: "Empréstimos e prazos", empty: "Nenhum aviso de empréstimo" },
   { id: "system", label: "Comunicados", empty: "Nenhum comunicado do sistema" },
+  { id: "catalog", label: "Novos itens", empty: "Nenhum aviso de novo item" },
 ];
 
 const rowButtonStyle = "w-auto px-2 py-1.5 text-sm sm:min-w-0";
+const announcementDate = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" });
 type NotificationAction = { kind: "read" | "delete"; id: string } | { kind: "readAll" };
 
 export default function NotificationsPage() {
@@ -81,6 +86,8 @@ export default function NotificationsPage() {
   const unread = useUnreadNotifications();
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
   const [action, setAction] = useState<NotificationAction>();
+  const [composing, setComposing] = useState(false);
+  const composeAction = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const filtersRef = useRef<HTMLDivElement>(null);
   const { addToast } = useToast();
@@ -89,21 +96,26 @@ export default function NotificationsPage() {
   const filteredNotifications = (data ?? []).filter(notification => {
     switch (activeTab) {
       case "unread": return !notification.read;
-      case "loans": return notification.type !== "new_item";
-      case "system": return notification.type === "new_item";
+      case "loans": return notification.type !== "new_item" && notification.type !== "announcement";
+      case "system": return notification.type === "announcement";
+      case "catalog": return notification.type === "new_item";
       default: return true;
     }
   });
 
-  function notificationLink({ type, loan }: LabNotification) {
+  function notificationLink({ type, loan, itemId }: LabNotification) {
     if (type === "loan_request") {
       if (!permissions?.aprovar_emprestimos) return null;
       return loan ? { href: `/approvals?pedido=${encodeURIComponent(loan.id)}`, label: "Ver pedido" }
         : { href: "/approvals", label: "Ver pedidos" };
     }
     if (type === "new_item") {
-      return permissions?.ver_itens ? { href: "/items", label: "Ver catálogo" } : null;
+      if (!permissions?.ver_itens) return null;
+      return itemId
+        ? { href: `/inventory/${encodeURIComponent(itemId)}?catalogo=`, label: "Ver item" }
+        : { href: "/items", label: "Ver catálogo" };
     }
+    if (type === "announcement") return null;
     if (loan) return { href: `/loans/${encodeURIComponent(loan.id)}`, label: "Ver pedido" };
     return permissions?.pedir_emprestimos ? { href: "/loans", label: "Ver Meus Empréstimos" } : null;
   }
@@ -153,7 +165,27 @@ export default function NotificationsPage() {
 
   return (
     <div>
-      <PageHeader title="Notificações" />
+      <div className="flex flex-wrap items-start justify-between gap-x-4">
+        <PageHeader title="Notificações" />
+        {permissions?.ver_notificacoes && permissions.enviar_comunicados && (
+          <div ref={composeAction}>
+            <Button type="button" variant="secondary" className="mb-3 w-auto px-4 text-sm"
+              aria-expanded={composing} onClick={() => setComposing(value => !value)}>
+              {composing ? "Fechar formulário" : "Novo comunicado"}
+            </Button>
+          </div>
+        )}
+      </div>
+      {composing && permissions?.ver_notificacoes && permissions.enviar_comunicados && (
+        <AnnouncementComposer onSent={delivered => {
+          setComposing(false);
+          setActiveTab("system");
+          notifyChange();
+          addToast({ title: "Comunicado publicado", message: `Entregue a ${delivered} ${delivered === 1 ? "destinatário" : "destinatários"}.`, variant: "success" });
+          composeAction.current?.querySelector("button")?.focus();
+        }} />
+      )}
+      {permissions?.ver_notificacoes && <NewItemPreferences />}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--color-border)]">
         <div ref={filtersRef} role="group" aria-label="Filtrar notificações" className="flex flex-wrap items-center gap-x-3">
           {FILTERS.map(filter => (
@@ -217,10 +249,11 @@ export default function NotificationsPage() {
                       )}
                     </div>
                   )}
-                  <p className="mt-1 text-sm text-[var(--color-text-subtle)]">{n.type === "loan_request" ? n.body.replace(/ na aba Aprovações\.$/, " em Pedidos.") : n.body}</p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-[var(--color-text-subtle)]">{n.type === "loan_request" ? n.body.replace(/ na aba Aprovações\.$/, " em Pedidos.") : n.body}</p>
+                  {n.senderName && <p className="mt-1 text-xs text-[var(--color-text-subtle)]">Enviado por {n.senderName}</p>}
                 </div>
                 <time dateTime={n.createdAt} className="col-start-2 text-xs tabular-nums text-[var(--color-text-subtle)] sm:col-start-3 sm:text-right">
-                  {formatDate(n.createdAt)}
+                  {n.type === "announcement" ? announcementDate.format(new Date(n.createdAt)) : formatDate(n.createdAt)}
                 </time>
                 <div className="col-start-2 flex flex-wrap items-center gap-x-1 sm:col-span-2">
                   {!n.read && (

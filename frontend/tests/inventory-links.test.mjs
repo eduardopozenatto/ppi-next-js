@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inventoryLabelUrl, inventoryReturnPath } from '../lib/inventory-links.ts';
+import { authenticatedReturnPath, inventoryLabelUrl, inventoryReturnPath } from '../lib/inventory-links.ts';
+
+test('o link de preferências do e-mail volta para Notificações depois do login', () => {
+  assert.equal(authenticatedReturnPath('/notifications#avisos-de-novos-itens'), '/notifications#avisos-de-novos-itens');
+  assert.equal(authenticatedReturnPath('/inventory/item-42'), '/inventory/item-42');
+  assert.equal(authenticatedReturnPath('//example.org/notifications'), null);
+  assert.equal(authenticatedReturnPath('/notifications?redirect=https://example.org'), null);
+});
 
 test('após login preserva somente destinos internos de detalhe do estoque', () => {
   assert.equal(inventoryReturnPath('/inventory/cma123-item_9'), '/inventory/cma123-item_9');

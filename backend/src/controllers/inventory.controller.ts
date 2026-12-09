@@ -179,6 +179,8 @@ export async function createItem(
         name: data.name,
         description: data.description,
         isActive: data.isActive,
+        catalogPublished: data.isActive,
+        catalogPublication: data.isActive ? { create: {} } : undefined,
         quantity: data.quantity,
         availableQuantity: data.availableQuantity ?? data.quantity,
         image: data.image ?? undefined,
@@ -225,7 +227,7 @@ export async function updateItem(
       loanedQuantity !== undefined;
 
     const changesCategories = Boolean(categoryIds || categoryId);
-    const updatedItem = changesStock || changesCategories ? await prisma.$transaction(async tx => {
+    const updatedItem = changesStock || changesCategories || data.isActive === true ? await prisma.$transaction(async tx => {
       // As movimentações de empréstimo e quarentena também escrevem nesta linha.
       const rows = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM inventory_items WHERE id = ${id} FOR UPDATE
@@ -266,7 +268,12 @@ export async function updateItem(
       } else if (categoryId) {
         await tx.inventoryItemCategory.deleteMany({ where: { itemId: id, categoryId } });
       }
-      return tx.inventoryItem.update(update);
+      const publishing = data.isActive === true && !current.catalogPublished;
+      const write = publishing ? {
+        ...update,
+        data: { ...update.data, catalogPublished: true, catalogPublication: { create: {} } },
+      } : update;
+      return tx.inventoryItem.update(write);
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }) : await prisma.inventoryItem.update(update);
 
     sendSuccess(res, { ...updatedItem, categories: itemCategories(updatedItem) }, 'Item atualizado com sucesso');

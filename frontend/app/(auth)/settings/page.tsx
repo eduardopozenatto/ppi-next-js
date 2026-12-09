@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { setLoanPopups, useLoanPopups } from "@/lib/loan-popups";
 import { canOpenAdminPage } from "@/lib/navigation";
@@ -99,10 +100,14 @@ function NotificationPreferences() {
           </p>
         )}
       </section>
-      <section aria-labelledby="email-preferences" className="space-y-2 rounded-lg border border-[var(--color-border)] p-4 sm:p-5">
-        <h2 id="email-preferences" className="font-semibold">Notificações por e-mail</h2>
-        <p className="text-sm text-[var(--color-text-subtle)]">As preferências de envio por e-mail ainda estão indisponíveis.</p>
-      </section>
+      {user?.userPermissions.ver_notificacoes && (
+        <section aria-labelledby="catalog-preferences" className="space-y-2 rounded-lg border border-[var(--color-border)] p-4 sm:p-5">
+          <h2 id="catalog-preferences" className="font-semibold">Avisos de novos itens</h2>
+          <Link href="/notifications#avisos-de-novos-itens" className="text-sm font-medium text-[var(--color-primary)] underline">
+            Escolher canais de aviso em Notificações
+          </Link>
+        </section>
+      )}
     </div>
   );
 }
