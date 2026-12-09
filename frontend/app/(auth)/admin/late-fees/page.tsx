@@ -17,6 +17,7 @@ interface LateLoanEstimate {
   dueDay: string;
   returnedDay: string | null;
   lateDays: number;
+  unitCount: number;
   estimatedCents: number;
   borrowerTotalCents: number;
 }
@@ -84,7 +85,7 @@ export default function LateFeesPage() {
         <p className="mt-1 text-sm text-[var(--color-text-subtle)]">
           {stateLabels[query.state]}{query.search && <span className="break-all"> · Busca «{query.search}»</span>}
         </p>
-        <p className="mb-3 mt-1 text-sm text-[var(--color-text-subtle)]">Estimativa de R$ 1,00 por dia útil de atraso, por empréstimo.</p>
+        <p className="mb-3 mt-1 text-sm text-[var(--color-text-subtle)]">Estimativa de R$ 1,00 por unidade emprestada a cada dia útil de atraso.</p>
         {!result ? <p role="status">Carregando atrasos…</p> : result === "error" ? (
           <div className="space-y-2">
             <p role="alert">Falha ao carregar os atrasos.</p>
@@ -99,13 +100,13 @@ export default function LateFeesPage() {
             </p>
             <div role="region" aria-label="Tabela de atrasos" tabIndex={0}
               className="lab-scroll-x rounded-lg border border-[var(--color-border)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
-              <table className="w-full min-w-[44rem] text-left text-sm">
+              <table className="w-full min-w-[48rem] text-left text-sm">
                 <caption className="sr-only">Empréstimos atrasados e valores estimados</caption>
                 <thead className="bg-[var(--color-bg-subtle)]">
                   <tr>
                     <th scope="col" className="px-3 py-2">Solicitante</th>
                     <th scope="col" className="px-3 py-2">Empréstimo</th>
-                    {["Vencimento", "Devolução", "Dias úteis", "Estimativa", "Total estimado por solicitante"].map(label => (
+                    {["Vencimento", "Devolução", "Dias úteis", "Unidades", "Estimativa", "Total estimado por solicitante"].map(label => (
                       <th key={label} scope="col" className="px-3 py-2 text-right">{label}</th>
                     ))}
                   </tr>
@@ -121,6 +122,7 @@ export default function LateFeesPage() {
                       <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{displayReturnDay(loan.dueDay)}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{loan.returnedDay ? displayReturnDay(loan.returnedDay) : "Em aberto"}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{loan.lateDays}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{loan.unitCount?.toLocaleString("pt-BR") ?? "—"}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatCurrency(loan.estimatedCents / 100)}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatCurrency(loan.borrowerTotalCents / 100)}</td>
                     </tr>

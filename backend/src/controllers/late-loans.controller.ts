@@ -6,7 +6,7 @@ import { AppError } from '../middlewares/errorHandler';
 import { LOAN_CAMPUS_TIME_ZONE } from '../schemas/loan.schema';
 import { businessDaysBetweenSql, loanDueDaySql } from '../utils/loan-calendar-sql';
 
-const CENTS_PER_DAY = 100;
+const CENTS_PER_UNIT_PER_DAY = 100;
 const PAGE_SIZE = 10;
 
 const lateLoanQuery = z.object({
@@ -22,6 +22,7 @@ interface LateLoanEstimate {
   dueDay: string;
   returnedDay: string | null;
   lateDays: number;
+  unitCount: number;
   estimatedCents: number;
   borrowerTotalCents: number;
 }
@@ -48,7 +49,7 @@ export async function listLateLoanEstimates(req: Request, res: Response, next: N
     const [resultPage] = await prisma.$queryRaw<{
       data: LateLoanEstimate[];
       total: number;
-      totalEstimatedCents: bigint;
+      totalEstimatedCents: string;
     }[]>(Prisma.sql`
       WITH calendar_days AS (
         SELECT l."id", l."borrowerId", u."name" AS "borrowerName", u."email" AS "borrowerEmail",
@@ -66,18 +67,27 @@ export async function listLateLoanEstimates(req: Request, res: Response, next: N
         WHERE COALESCE("returnedDay", "today") > "dueDay"
       ), late AS (
         SELECT * FROM elapsed WHERE "lateDays" > 0
-      ), page_rows AS (
-        SELECT "id", "borrowerName", "borrowerEmail", "dueDay", "returnedDay", "lateDays",
-          "lateDays" * ${CENTS_PER_DAY}::integer AS "estimatedCents",
-          SUM("lateDays" * ${CENTS_PER_DAY}::integer) OVER (PARTITION BY "borrowerId") AS "borrowerTotalCents"
+      ), units_by_loan AS (
+        SELECT li."loanId", SUM(GREATEST(li.quantity, 0)) AS "unitCount"
+        FROM "loan_items" li
+        JOIN late ON late.id = li."loanId"
+        GROUP BY li."loanId"
+      ), estimates AS (
+        SELECT late.*, COALESCE(units."unitCount", 0) AS "unitCount",
+          late."lateDays"::numeric * COALESCE(units."unitCount", 0) * ${CENTS_PER_UNIT_PER_DAY}::integer AS "estimatedCents"
         FROM late
+        LEFT JOIN units_by_loan units ON units."loanId" = late.id
+      ), page_rows AS (
+        SELECT "id", "borrowerName", "borrowerEmail", "dueDay", "returnedDay", "lateDays", "unitCount", "estimatedCents",
+          SUM("estimatedCents") OVER (PARTITION BY "borrowerId") AS "borrowerTotalCents"
+        FROM estimates
         ORDER BY "lateDays" DESC, "id"
         LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}
       )
       SELECT COALESCE((SELECT jsonb_agg(row_to_json(p) ORDER BY p."lateDays" DESC, p."id") FROM page_rows p), '[]'::jsonb) AS "data",
         COUNT(*)::integer AS "total",
-        COALESCE(SUM("lateDays" * ${CENTS_PER_DAY}::integer), 0)::bigint AS "totalEstimatedCents"
-      FROM late
+        COALESCE(SUM("estimatedCents"), 0)::text AS "totalEstimatedCents"
+      FROM estimates
     `);
 
     res.status(200).json({
