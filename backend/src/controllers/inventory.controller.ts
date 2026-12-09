@@ -293,31 +293,28 @@ export async function deleteItem(
 ): Promise<void> {
   const id = getParam(req.params.id);
   try {
-    // Verificar se existem empréstimos vinculados a esse item
-    const loanItemCount = await prisma.loanItem.count({
-      where: { inventoryItemId: id },
-    });
+    const deletedItem = await prisma.$transaction(async tx => {
+      // A mesma linha é bloqueada pelas reservas e demais movimentações de estoque.
+      const [item] = await tx.$queryRaw<{ loanedQuantity: number; quarantinedQuantity: number }[]>`
+        SELECT "loanedQuantity", "quarantinedQuantity" FROM inventory_items WHERE id = ${id} FOR UPDATE
+      `;
+      if (!item) throw new AppError('Item não encontrado.', 404);
+      if (item.quarantinedQuantity > 0) throw new AppError('O item ainda tem unidades em quarentena.', 409);
 
-    if (loanItemCount > 0) {
-      throw new AppError(
-        'Não é possível excluir: existem empréstimos vinculados a este item. Você pode desativá-lo.',
-        400
-      );
-    }
+      const openLoan = await tx.loanItem.findFirst({
+        where: { inventoryItemId: id, loan: { status: { notIn: ['returned', 'cancelled'] } } },
+        select: { id: true },
+      });
+      if (openLoan || item.loanedQuantity > 0) {
+        throw new AppError('Finalize os empréstimos em aberto antes de excluir este item. Você pode desativá-lo enquanto isso.', 409);
+      }
 
-    // Se não houver empréstimos vinculados, deleta fisicamente do banco
-    const deletedItem = await prisma.inventoryItem.delete({
-      where: { id, quarantinedQuantity: 0 },
-    });
+      return tx.inventoryItem.delete({ where: { id } });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
-    sendSuccess(res, deletedItem, 'Item excluído com sucesso');
+    sendSuccess(res, deletedItem, 'Item excluído do estoque. O histórico de empréstimos foi preservado.');
   } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
-      const item = await prisma.inventoryItem.findUnique({ where: { id }, select: { id: true } });
-      next(item ? new AppError('O item ainda tem unidades em quarentena.', 409) : new AppError('Item não encontrado.', 404));
-    } else {
-      next(err);
-    }
+    next(err);
   }
 }
 

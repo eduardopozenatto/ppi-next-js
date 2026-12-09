@@ -539,7 +539,7 @@ export function InventoryManagementTable() {
           <div className="w-full max-w-md rounded-2xl bg-[var(--color-bg)] p-6 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
             <h2 className="text-lg font-semibold text-[var(--color-text)]">Excluir Item</h2>
             <p className="mt-2 text-sm text-[var(--color-text-subtle)]">
-              Tem certeza que deseja excluir permanentemente &quot;{deleteModal.name}&quot;? Esta ação removerá o item fisicamente do banco de dados e só é possível se não houver empréstimos vinculados a ele.
+              Excluir &quot;{deleteModal.name}&quot; do estoque? O nome e as quantidades permanecem nos empréstimos encerrados. Empréstimos em aberto e unidades em quarentena precisam ser resolvidos antes da exclusão.
             </p>
             <div className="mt-6 flex justify-end gap-3">
               <Button type="button" variant="secondary" onClick={() => setDeleteModal(null)}>Cancelar</Button>

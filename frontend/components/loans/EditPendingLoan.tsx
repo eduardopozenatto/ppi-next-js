@@ -9,10 +9,12 @@ import type { LabInventoryListItem } from "@/types/lab-inventory";
 import type { Loan, LoanItem } from "@/types/loan";
 
 function editableItems(items: LoanItem[]) {
-  const merged = new Map<string, LoanItem>();
+  const merged = new Map<string, LoanItem & { inventoryItemId: string }>();
   for (const item of items) {
-    const previous = merged.get(item.inventoryItemId);
-    merged.set(item.inventoryItemId, { ...item, quantity: (previous?.quantity ?? 0) + item.quantity });
+    const { inventoryItemId } = item;
+    if (!inventoryItemId) continue;
+    const previous = merged.get(inventoryItemId);
+    merged.set(inventoryItemId, { ...item, inventoryItemId, quantity: (previous?.quantity ?? 0) + item.quantity });
   }
   return [...merged.values()];
 }

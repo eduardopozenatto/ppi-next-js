@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 
-test('separa danos parciais e registra liberações sem repetir movimentações', {
+test('separa danos parciais, registra liberações e preserva empréstimos de itens excluídos', {
   skip: !process.env.TEST_DATABASE_URL,
 }, async t => {
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -38,7 +38,7 @@ test('separa danos parciais e registra liberações sem repetir movimentações'
     return user;
   }
   const student = await account('aluno', { pedir_emprestimos: true });
-  const reviewer = await account('analista', { aprovar_emprestimos: true });
+  const reviewer = await account('analista', { aprovar_emprestimos: true, gerar_relatorios: true });
   const manager = await account('estoque', { manipular_estoque: true });
   const category = await prisma.category.create({ data: { name: prefix } });
   const main = await prisma.inventoryItem.create({ data: {
@@ -82,6 +82,13 @@ test('separa danos parciais e registra liberações sem repetir movimentações'
   assert.equal((await returned([{ loanItemId: line.id, quantity: 4 }])).status, 400);
   assert.deepEqual(await balance(main), [0, 3, 0]);
 
+  const mainPath = '/inventory/' + main.id;
+  assert.equal((await request(student, mainPath, 'DELETE')).status, 403);
+  assert.equal((await request(manager, mainPath, 'DELETE')).status, 409);
+  await prisma.loan.update({ where: { id: loan.id }, data: { status: 'overdue' } });
+  assert.equal((await request(manager, mainPath, 'DELETE')).status, 409);
+  await prisma.loan.update({ where: { id: loan.id }, data: { status: 'active', updatedAt: loan.updatedAt } });
+
   const damage = [{ loanItemId: line.id, quantity: 1 }];
   const results = await Promise.all([returned(damage), returned(damage)]);
   assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
@@ -99,6 +106,7 @@ test('separa danos parciais e registra liberações sem repetir movimentações'
   assert.deepEqual(await balance(main), [2, 0, 1]);
   assert.equal((await request(manager, '/inventory/' + main.id, 'PUT', { availableQuantity: 3 })).status, 409);
   assert.equal((await request(manager, '/inventory/' + orphan.id, 'DELETE')).status, 409);
+  assert.equal((await request(manager, mainPath, 'DELETE')).status, 409);
   assert.equal((await request(student, '/inventory/management')).status, 403);
 
   const releasePath = '/inventory/' + main.id + '/quarantine/release';
@@ -127,6 +135,7 @@ test('separa danos parciais e registra liberações sem repetir movimentações'
   });
   assert.equal((await edit({ loanedQuantity: 1 })).status, 409);
   assert.equal((await reserve()).status, 201);
+  assert.equal((await request(manager, '/inventory/' + partial.id, 'DELETE')).status, 409);
   assert.equal((await edit({ description: 'Descrição atualizada' })).status, 200);
   assert.equal((await edit({ quantity: 2 })).status, 409);
   assert.equal((await edit({ availableQuantity: 4 })).status, 409);
@@ -151,5 +160,57 @@ test('separa danos parciais e registra liberações sem repetir movimentações'
   assert.equal(returnResponse.status, 200);
   assert.ok([200, 409].includes(editResponse.status));
   assert.deepEqual(await balance(partial), [3, 0, 0]);
+
+  const cancelledResponse = await request(student, '/loans', 'POST', {
+    items: [{ inventoryItemId: main.id, quantity: 1 }], dueDate: due.toISOString(),
+  });
+  assert.equal(cancelledResponse.status, 201);
+  const cancelled = (await cancelledResponse.json()).data;
+  assert.equal((await request(reviewer, '/loans/' + cancelled.id + '/status', 'PUT', { status: 'in_review' })).status, 200);
+  assert.equal((await request(manager, mainPath, 'DELETE')).status, 409);
+  assert.equal((await request(student, '/loans/' + cancelled.id + '/cancel', 'POST')).status, 200);
+  assert.equal((await request(manager, mainPath, 'PUT', { name: main.name + ' renomeado' })).status, 200);
+  assert.equal((await request(manager, mainPath, 'DELETE')).status, 200);
+  assert.equal((await request(manager, mainPath, 'DELETE')).status, 404);
+  assert.equal((await request(student, mainPath)).status, 404);
+
+  for (const [user, path] of [[student, '/loans/' + loan.id], [reviewer, '/loans/queue/' + loan.id]]) {
+    const response = await request(user, path);
+    assert.equal(response.status, 200);
+    const { items } = (await response.json()).data;
+    assert.deepEqual(items.find(item => item.id === line.id), {
+      id: line.id, inventoryItemId: null, inventoryItemName: main.name, quantity: 3, damagedQuantity: 1,
+    });
+    assert.ok(items.some(item => item.inventoryItemId === spare.id));
+  }
+
+  const report = await request(reviewer, '/reports/loans/list?period=all');
+  assert.equal(report.status, 200);
+  assert.ok((await report.json()).data.find(entry => entry.id === loan.id).items.some(item => item.id === line.id && item.inventoryItemName === main.name));
+  const cancelledDetails = (await (await request(student, '/loans/' + cancelled.id)).json()).data;
+  assert.equal(cancelledDetails.status, 'cancelled');
+  assert.equal(cancelledDetails.items[0].inventoryItemId, null);
+  assert.equal(cancelledDetails.items[0].inventoryItemName, main.name);
+  assert.equal(await prisma.quarantineRelease.count({ where: { inventoryItemId: main.id } }), 1);
+
+  const replacement = await prisma.inventoryItem.create({ data: {
+    id: prefix + '-novo', name: main.name, categoryId: category.id, quantity: 1, availableQuantity: 1,
+  } });
+  assert.equal((await prisma.loanItem.findUniqueOrThrow({ where: { id: line.id } })).inventoryItemId, null);
+
+  const [newRequest, deletion] = await Promise.all([
+    request(student, '/loans', 'POST', {
+      items: [{ inventoryItemId: replacement.id, quantity: 1 }], dueDate: due.toISOString(),
+    }),
+    request(manager, '/inventory/' + replacement.id, 'DELETE'),
+  ]);
+  if (newRequest.status === 201) {
+    assert.equal(deletion.status, 409);
+    const newLoan = (await newRequest.json()).data;
+    assert.equal((await prisma.loanItem.findFirstOrThrow({ where: { loanId: newLoan.id } })).inventoryItemId, replacement.id);
+  } else {
+    assert.ok([400, 409].includes(newRequest.status));
+    assert.equal(deletion.status, 200);
+  }
 
 });

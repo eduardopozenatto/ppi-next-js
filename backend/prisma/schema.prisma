@@ -199,9 +199,10 @@ model LoanItem {
   loan   Loan   @relation(fields: [loanId], references: [id], onDelete: Cascade)
   loanId String
 
-  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id])
-  inventoryItemId String
+  inventoryItem   InventoryItem? @relation(fields: [inventoryItemId], references: [id], onDelete: SetNull)
+  inventoryItemId String?
 
+  @@index([inventoryItemId])
   @@map("loan_items")
 }
 

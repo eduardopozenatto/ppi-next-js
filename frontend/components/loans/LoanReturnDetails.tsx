@@ -16,7 +16,7 @@ export function LoanReturnDetails({ loan }: { loan: Loan }) {
       {damagedItems.length > 0 && (
         <ul aria-label="Unidades danificadas na devolução" className="list-inside list-disc">
           {damagedItems.map(item => (
-            <li key={item.id ?? item.inventoryItemId}>{item.inventoryItemName} · {item.damagedQuantity} com dano</li>
+            <li key={item.id ?? item.inventoryItemId ?? item.inventoryItemName}>{item.inventoryItemName} · {item.damagedQuantity} com dano</li>
           ))}
         </ul>
       )}

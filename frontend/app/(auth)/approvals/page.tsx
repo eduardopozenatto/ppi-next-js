@@ -673,7 +673,7 @@ function ApprovalsQueue() {
               <p className="mt-2 text-sm">Confirme o retorno de todos os itens de {returnModal.borrowerName}.</p>
               <ul className="mt-2 list-inside list-disc break-words text-sm">
                 {returnModal.items.map(item => (
-                  <li key={item.id ?? item.inventoryItemId}>{item.quantity} × {item.inventoryItemName}</li>
+                  <li key={item.id ?? item.inventoryItemId ?? item.inventoryItemName}>{item.quantity} × {item.inventoryItemName}</li>
                 ))}
               </ul>
               <label className="mt-4 flex flex-col gap-1 text-sm font-medium">

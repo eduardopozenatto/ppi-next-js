@@ -392,6 +392,14 @@ export async function createLoan(
   }
 }
 
+function requireLinkedItems<T extends { inventoryItemId: string | null }>(
+  items: T[],
+): asserts items is (T & { inventoryItemId: string })[] {
+  if (items.some(item => item.inventoryItemId === null)) {
+    throw new AppError('Um item deste empréstimo não está mais vinculado ao estoque.', 409);
+  }
+}
+
 async function releaseReservation(
   tx: Prisma.TransactionClient,
   items: { inventoryItemId: string; quantity: number }[],
@@ -410,6 +418,7 @@ async function replaceReservedItems(
   requested: { inventoryItemId: string; quantity: number }[],
 ) {
   const previous = await tx.loanItem.findMany({ where: { loanId } });
+  requireLinkedItems(previous);
   const previousQuantities = new Map<string, number>();
   const previousNames = new Map<string, string>();
   for (const item of previous) {
@@ -472,6 +481,7 @@ async function changeOwnPendingLoan(
         select: { inventoryItemId: true, quantity: true },
         orderBy: { inventoryItemId: 'asc' },
       });
+      requireLinkedItems(items);
       await releaseReservation(tx, items);
     }
   });
@@ -602,6 +612,7 @@ export async function updateLoanStatus(
           orderBy: { inventoryItemId: 'asc' },
         });
 
+        requireLinkedItems(items);
         if (status === LoanStatus.cancelled) {
           await releaseReservation(tx, items);
         } else if (status === LoanStatus.returned) {

@@ -4,7 +4,7 @@ export type LoanReturnCondition = "normal" | "damaged";
 
 export interface LoanItem {
   id?: string;
-  inventoryItemId: string;
+  inventoryItemId: string | null;
   inventoryItemName: string;
   quantity: number;
   damagedQuantity?: number | null;

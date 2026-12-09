@@ -194,7 +194,7 @@ function LoanDetail({ id, backHref, requestedAction }: { id: string; backHref: s
         <h2 id="loan-items" className="font-semibold">Itens do pedido</h2>
         <ul className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
           {loan.items.map(item => (
-            <li key={item.id ?? item.inventoryItemId} className="flex justify-between gap-4 px-3 py-2.5 text-sm">
+            <li key={item.id ?? item.inventoryItemId ?? item.inventoryItemName} className="flex justify-between gap-4 px-3 py-2.5 text-sm">
               <span className="min-w-0 break-words">{item.inventoryItemName}</span>
               <span className="shrink-0 tabular-nums text-[var(--color-text-subtle)]">× {item.quantity}</span>
             </li>
