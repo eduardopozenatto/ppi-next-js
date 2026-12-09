@@ -13,8 +13,10 @@ import { InventoryLabelDialog } from "@/components/inventory/InventoryLabelDialo
 import { QuarantineReleaseDialog } from "@/components/inventory/QuarantineReleaseDialog";
 import { inventoryLabelUrl } from "@/lib/inventory-links";
 import { useAuth } from "@/hooks/useAuth";
-import type { ApiResponse, PaginatedResponse } from "@/types/api";
+import type { PaginatedResponse } from "@/types/api";
 import type { LabInventoryListItem } from "@/types/lab-inventory";
+import { ItemCategoryPicker } from "./ItemCategoryPicker";
+import { loadInventoryCategories } from "@/lib/inventory-categories";
 import type { Category } from "@/types/settings";
 
 type EditableItem = {
@@ -27,7 +29,8 @@ type EditableItem = {
   originalAvailableQuantity: number;
   protectedQuantity: number;
   updatedAt?: string;
-  categoryId: string;
+  categoryIds: string[];
+  knownCategories: NonNullable<LabInventoryListItem["categories"]>;
   image: string;
   isActive: boolean;
 };
@@ -101,8 +104,8 @@ export function InventoryManagementTable() {
 
   useEffect(() => {
     let current = true;
-    api.get<ApiResponse<Category[]>>("/categories")
-      .then(res => { if (current) setCategories(res.data ?? []); })
+    loadInventoryCategories()
+      .then(categories => { if (current) setCategories(categories); })
       .catch(() => {
         if (current) addToast({ title: "Erro", message: "Falha ao carregar categorias", variant: "error" });
       });
@@ -148,7 +151,7 @@ export function InventoryManagementTable() {
   function openEditModal(item: LabInventoryListItem) {
     setPhotoOnly(false);
     setPhotoError("");
-    const cat = categories.find((c) => c.name === item.category);
+    const knownCategories = item.categories ?? categories.filter(category => category.name === item.category);
     setEditModal({
       id: item.id,
       name: item.name,
@@ -159,7 +162,8 @@ export function InventoryManagementTable() {
       originalAvailableQuantity: item.availableQuantity,
       protectedQuantity: (item.reservedQuantity ?? 0) + item.loanedQuantity + (item.quarantinedQuantity ?? 0),
       updatedAt: item.updatedAt,
-      categoryId: cat?.id ?? "",
+      categoryIds: knownCategories.map(category => category.id),
+      knownCategories,
       image: item.image,
       isActive: item.isActive,
     });
@@ -180,6 +184,8 @@ export function InventoryManagementTable() {
 
   const changesStock = editModal && (editModal.quantity !== editModal.originalQuantity ||
     editModal.availableQuantity !== editModal.originalAvailableQuantity);
+  const changesCategories = editModal && (editModal.categoryIds.length !== editModal.knownCategories.length ||
+    editModal.categoryIds.some((id, index) => id !== editModal.knownCategories[index]?.id));
   const invalidBalance = Boolean(editModal && changesStock && (
     !Number.isInteger(editModal.quantity) || !Number.isInteger(editModal.availableQuantity) ||
     editModal.quantity > 2_147_483_647 ||
@@ -196,7 +202,7 @@ export function InventoryManagementTable() {
   }
 
   async function handleSaveEdit() {
-    if (!editModal || savingRequest.current || (!photoOnly && invalidBalance)) return;
+    if (!editModal || savingRequest.current || (!photoOnly && (invalidBalance || !editModal.categoryIds.length))) return;
     savingRequest.current = true;
     setSaving(true);
     setPhotoError("");
@@ -208,9 +214,9 @@ export function InventoryManagementTable() {
           ...(changesStock && {
             quantity: editModal.quantity,
             availableQuantity: editModal.availableQuantity,
-            expectedUpdatedAt: editModal.updatedAt,
           }),
-          categoryId: editModal.categoryId || undefined,
+          ...((changesCategories || changesStock) && { expectedUpdatedAt: editModal.updatedAt }),
+          ...(changesCategories && { categoryIds: editModal.categoryIds }),
           isActive: editModal.isActive,
         });
       }
@@ -306,7 +312,7 @@ export function InventoryManagementTable() {
           <thead role="rowgroup" className="sr-only xl:not-sr-only xl:table-header-group border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)] text-xs font-semibold uppercase tracking-wide text-[var(--color-text-subtle)]">
             <tr>
               <th className="px-4 py-3">Item</th>
-              <th className="px-4 py-3">Categoria</th>
+              <th className="px-4 py-3">Categorias</th>
               <th className="text-right tabular-nums px-4 py-3">Total</th>
               <th className="text-right tabular-nums px-4 py-3">Disponível</th>
               <th className="text-right tabular-nums px-4 py-3">Emprestados</th>
@@ -333,7 +339,7 @@ export function InventoryManagementTable() {
                     <span className="min-w-0 break-words font-medium text-[var(--color-text)]">{item.name}</span>
                   </div>
                 </td>
-                <td role="cell" className="col-span-4 min-w-0 break-words text-[var(--color-text-subtle)] xl:px-3 xl:py-2.5">{item.category}</td>
+                <td role="cell" className="col-span-4 min-w-0 break-words text-[var(--color-text-subtle)] xl:px-3 xl:py-2.5">{item.categories?.map(category => category.name).join(" · ") || item.category}</td>
                 <td role="cell" className="min-w-0 py-1 tabular-nums xl:px-3 xl:py-2.5 xl:text-right">
                   <span aria-hidden="true" className="block break-words text-xs text-[var(--color-text-subtle)] xl:hidden">Total</span>{item.quantity}
                 </td>
@@ -445,15 +451,13 @@ export function InventoryManagementTable() {
                   <label className="mb-1 block text-sm font-medium text-[var(--color-text)]">Descrição</label>
                   <textarea rows={3} value={editModal.description} onChange={(e) => setEditModal({ ...editModal, description: e.target.value })} className={inputClass} />
                 </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-[var(--color-text)]">Categoria</label>
-                  <select value={editModal.categoryId} onChange={(e) => setEditModal({ ...editModal, categoryId: e.target.value })} className={inputClass}>
-                    <option value="">Sem categoria</option>
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
-                    ))}
-                  </select>
-                </div>
+                <ItemCategoryPicker
+                  options={[...categories, ...editModal.knownCategories.filter(known => !categories.some(category => category.id === known.id))]}
+                  selected={editModal.categoryIds}
+                  onChange={categoryIds => setEditModal({ ...editModal, categoryIds })}
+                  error={!editModal.categoryIds.length ? "Selecione pelo menos uma categoria." : undefined}
+                  disabled={saving}
+                />
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label htmlFor="edit-stock-total" className="mb-1 block text-sm font-medium text-[var(--color-text)]">Quantidade total</label>
@@ -527,7 +531,7 @@ export function InventoryManagementTable() {
             </fieldset>
             <div className="mt-6 flex justify-end gap-3">
               <Button type="button" variant="secondary" onClick={closeEdit} disabled={saving}>{photoOnly ? "Fechar" : "Cancelar"}</Button>
-              <Button type="button" onClick={handleSaveEdit} disabled={saving || (photoOnly ? !imageFile : invalidBalance)}>{saving ? "Salvando…" : photoOnly ? "Tentar enviar foto" : "Salvar"}</Button>
+              <Button type="button" onClick={handleSaveEdit} disabled={saving || (photoOnly ? !imageFile : invalidBalance || !editModal.categoryIds.length)}>{saving ? "Salvando…" : photoOnly ? "Tentar enviar foto" : "Salvar"}</Button>
             </div>
           </div>
         </div>

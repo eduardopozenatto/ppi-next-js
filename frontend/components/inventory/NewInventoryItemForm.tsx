@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import Image from "next/image";
 import { Button } from "@/components/Button/Button";
 import { Input } from "@/components/Input/Input";
@@ -11,6 +11,8 @@ import { api, ApiRequestError } from "@/lib/api/client";
 import { inventoryImageError, inventoryImageTypes, uploadInventoryImage } from "@/lib/inventory-image";
 import { useToast } from "@/components/shared/Toast";
 import type { ApiResponse } from "@/types/api";
+import { ItemCategoryPicker } from "./ItemCategoryPicker";
+import { loadInventoryCategories } from "@/lib/inventory-categories";
 import type { Category } from "@/types/settings";
 import {
   newInventoryItemSchema,
@@ -19,14 +21,14 @@ import {
 
 const initialItem: NewInventoryItemFormValues = {
   name: "",
-  category: "",
+  categoryIds: [],
   description: "",
   totalQuantity: 0,
   availableQuantity: 0,
   image: "",
 };
 
-type SavedInventoryItem = { id: string; name: string; category: string; addAnother: boolean };
+type SavedInventoryItem = { id: string; name: string; categoryIds: string[]; addAnother: boolean };
 
 export function NewInventoryItemForm() {
   const router = useRouter();
@@ -43,19 +45,18 @@ export function NewInventoryItemForm() {
   const { addToast } = useToast();
 
   useEffect(() => {
-    async function loadCats() {
-      try {
-        const res = await api.get<ApiResponse<Category[]>>("/categories");
-        setCategories(res.data ?? []);
-      } catch {
-        addToast({ title: "Erro", message: "Falha ao carregar categorias", variant: "error" });
-      }
-    }
-    loadCats();
+    let current = true;
+    loadInventoryCategories()
+      .then(categories => { if (current) setCategories(categories); })
+      .catch(() => {
+        if (current) addToast({ title: "Erro", message: "Falha ao carregar categorias", variant: "error" });
+      });
+    return () => { current = false; };
   }, [addToast]);
 
   const {
     register,
+    control,
     handleSubmit,
     reset,
     setError,
@@ -101,7 +102,7 @@ export function NewInventoryItemForm() {
     setPendingPhoto(null);
     removeImage();
     if (item.addAnother) {
-      reset({ ...initialItem, category: item.category });
+      reset({ ...initialItem, categoryIds: item.categoryIds });
       setSavedItem(item.name);
       if (skippedPhoto) addToast({ title: "Item salvo sem foto", message: "Você pode adicionar a foto no estoque.", variant: "success" });
     } else {
@@ -139,18 +140,15 @@ export function NewInventoryItemForm() {
     setIsSubmitting(true);
     setSavedItem(null);
     try {
-      const cat = categories.find((c) => c.name === data.category);
-      if (!cat) throw new Error("Categoria não encontrada.");
-
       const result = await api.post<ApiResponse<{ id: string }>>("/inventory", {
         name: data.name,
         description: data.description || "",
-        categoryId: cat.id,
+        categoryIds: data.categoryIds,
         quantity: data.totalQuantity,
         availableQuantity: data.availableQuantity,
         isActive: true,
       });
-      const item = { id: result.data.id, name: data.name, category: data.category, addAnother };
+      const item = { id: result.data.id, name: data.name, categoryIds: data.categoryIds, addAnother };
       if (imageFile) await savePhoto(item, imageFile);
       else finishCreation(item);
     } catch (error) {
@@ -198,7 +196,7 @@ export function NewInventoryItemForm() {
     >
       {savedItem && (
         <p role="status" className="mb-4 break-words rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-4 py-3 text-sm">
-          <strong>{savedItem}</strong> foi salvo. A categoria foi mantida para o próximo item.
+          <strong>{savedItem}</strong> foi salvo. As categorias foram mantidas para o próximo item.
         </p>
       )}
       <fieldset disabled={isSubmitting} className="flex min-w-0 flex-col gap-6">
@@ -208,26 +206,10 @@ export function NewInventoryItemForm() {
             <Input label="Nome do item" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? "inventory-name-error" : undefined} {...register("name")} />
             {errors.name ? <p id="inventory-name-error" className="-mt-3 text-sm text-[var(--color-danger)]">{errors.name.message}</p> : null}
 
-            <div>
-              <label htmlFor="category" className="mb-1.5 block text-sm font-medium text-[var(--color-text)]">
-                Categoria
-              </label>
-              <select
-                id="category" aria-invalid={Boolean(errors.category)} aria-describedby={errors.category ? "inventory-category-error" : undefined}
-                {...register("category")}
-                className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3.5 py-2.5 text-base text-[var(--color-text)] shadow-sm focus-visible:border-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/25"
-              >
-                <option value="">Selecione uma categoria</option>
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.name}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {errors.category ? (
-              <p id="inventory-category-error" className="-mt-3 text-sm text-[var(--color-danger)]">{errors.category.message}</p>
-            ) : null}
+            <Controller control={control} name="categoryIds" render={({ field, fieldState }) => (
+              <ItemCategoryPicker options={categories} selected={field.value} onChange={field.onChange}
+                disabled={isSubmitting || Boolean(pendingPhoto)} error={fieldState.error?.message} />
+            )} />
 
             <div>
               <label htmlFor="description" className="mb-1.5 block text-sm font-medium text-[var(--color-text)]">

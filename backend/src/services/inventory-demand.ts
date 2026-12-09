@@ -1,5 +1,6 @@
 import { prisma } from '../config/database';
 import { Prisma } from '../generated/prisma/client';
+import { itemCategoryIdsCondition } from './inventory-categories';
 import type { reportLoanPeriod } from '../schemas/report-period';
 
 interface DemandRow {
@@ -29,14 +30,18 @@ export function rankInventoryDemand(
     AND l."createdAt" >= (${dates.gte.toISOString()}::timestamptz AT TIME ZONE 'UTC')
     AND l."createdAt" < (${dates.lt.toISOString()}::timestamptz AT TIME ZONE 'UTC')
   ` : Prisma.empty;
-  const byCategory = categoryId ? Prisma.sql`AND i."categoryId" = ${categoryId}` : Prisma.empty;
+  const byCategory = categoryId ? Prisma.sql`AND ${itemCategoryIdsCondition([categoryId])}` : Prisma.empty;
 
   const rankedBy = order === 'requests'
     ? Prisma.sql`"requestCount" DESC, "borrowedQuantity" DESC`
     : Prisma.sql`"borrowedQuantity" DESC, "requestCount" DESC`;
 
   return db.$queryRaw<DemandRow[]>(Prisma.sql`
-    SELECT i.id AS "itemId", i.name AS "itemName", c.name AS "categoryName",
+    SELECT i.id AS "itemId", i.name AS "itemName", concat_ws(' · ', c.name, (
+        SELECT string_agg(extra.name, ' · ' ORDER BY ic.position)
+        FROM inventory_item_categories ic JOIN categories extra ON extra.id = ic."categoryId"
+        WHERE ic."itemId" = i.id
+      )) AS "categoryName",
       i."isActive", i."availableQuantity",
       sum(li.quantity)::double precision AS "borrowedQuantity",
       count(DISTINCT li."loanId")::int AS "requestCount"

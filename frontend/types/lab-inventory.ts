@@ -11,6 +11,7 @@ export interface LabInventoryListItem {
   updatedAt?: string;
   image: string;
   category: string;
+  categories?: { id: string; name: string }[];
   description: string;
 }
 

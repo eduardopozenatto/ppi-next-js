@@ -108,7 +108,7 @@ model Tag {
 }
 
 /// Inventory category — maps to frontend/types/settings.ts Category interface
-/// linkedItemsCount is computed via _count.items, not stored
+/// linkedItemsCount includes primary and additional assignments
 model Category {
   id        String   @id @default(cuid())
   name      String   @unique
@@ -116,13 +116,13 @@ model Category {
   updatedAt DateTime @updatedAt
 
   items InventoryItem[]
+  additionalItems InventoryItemCategory[]
 
   @@map("categories")
 }
 
 /// Lab equipment item — maps to frontend/types/lab-inventory.ts LabInventoryListItem
-/// Note: frontend stores category as string NAME, backend uses FK.
-/// API response must include category.name as "category" string field.
+/// categoryId keeps the primary category for existing clients.
 model InventoryItem {
   id                String   @id @default(cuid())
   name              String
@@ -138,6 +138,7 @@ model InventoryItem {
 
   category   Category @relation(fields: [categoryId], references: [id])
   categoryId String
+  additionalCategories InventoryItemCategory[]
 
   loanItems LoanItem[]
   photo     StoredPhoto?
@@ -155,6 +156,19 @@ model StoredPhoto {
   item        InventoryItem? @relation(fields: [itemId], references: [id], onDelete: Cascade)
 
   @@map("stored_photos")
+}
+
+model InventoryItemCategory {
+  itemId     String
+  categoryId String
+  position   Int
+  item       InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@id([itemId, categoryId])
+  @@unique([itemId, position])
+  @@index([categoryId])
+  @@map("inventory_item_categories")
 }
 
 /// Loan request — maps to frontend/types/loan.ts Loan interface

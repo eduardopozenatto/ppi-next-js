@@ -128,14 +128,14 @@ export function ReportLoanTable({ query, title, page, onPageChange, showUnits = 
     )} />;
 }
 
-type ReportStockItem = { id: string; name: string; isActive: boolean; quantity: number; availableQuantity: number; category: { name: string } };
+type ReportStockItem = { id: string; name: string; isActive: boolean; quantity: number; availableQuantity: number; category: { name: string }; categories?: { name: string }[] };
 
 export function ReportStockTable({ query, title }: { query: string; title: string }) {
   return <ReportDetailTable<ReportStockItem> endpoint={`/reports/inventory/items?${query}`} title={title}
     columns={["Equipamento", "Situação", "Total", "Disponível"]}
     renderRow={item => (
       <>
-        <th scope="row" className={cell + " wrap-anywhere font-medium"}>{item.name}<span className="block text-xs font-normal text-[var(--color-text-subtle)]">{item.category.name}</span></th>
+        <th scope="row" className={cell + " wrap-anywhere font-medium"}>{item.name}<span className="block text-xs font-normal text-[var(--color-text-subtle)]">{item.categories?.map(category => category.name).join(" · ") || item.category.name}</span></th>
         <td className={cell}>{item.isActive ? "Ativo" : "Inativo"}</td>
         <td className={numericCell}>{item.quantity}</td>
         <td className={numericCell}>{item.availableQuantity}</td>

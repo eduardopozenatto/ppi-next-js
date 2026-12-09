@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { prisma } from '../config/database';
+import { itemCategoryWhere } from '../services/inventory-categories';
 import { sendPaginated } from '../utils/response';
 import { getParam } from '../utils/params';
 import { createCategorySchema, updateCategorySchema } from '../schemas/category.schema';
@@ -19,7 +20,7 @@ export const getCategories = async (req: Request, res: Response) => {
       orderBy: { createdAt: 'desc' },
       include: {
         _count: {
-          select: { items: true },
+          select: { items: true, additionalItems: true },
         },
       },
     });
@@ -29,7 +30,7 @@ export const getCategories = async (req: Request, res: Response) => {
     // Format the response to match the frontend expectations
     const formattedCategories = categories.map((cat) => ({
       ...cat,
-      linkedItemsCount: cat._count.items,
+      linkedItemsCount: cat._count.items + cat._count.additionalItems,
     }));
 
     return sendPaginated(res, formattedCategories, total, page, limit);
@@ -48,14 +49,14 @@ export const getCategoryById = async (req: Request, res: Response) => {
       where: { id },
       include: {
         _count: {
-          select: { items: true },
+          select: { items: true, additionalItems: true },
         },
       },
     });
 
     if (!category) return res.status(404).json({ success: false, message: 'Categoria não encontrada' });
 
-    const formattedCategory = { ...category, linkedItemsCount: category._count.items };
+    const formattedCategory = { ...category, linkedItemsCount: category._count.items + category._count.additionalItems };
     return res.json({ success: true, message: 'Categoria encontrada', data: formattedCategory });
   } catch (error) {
     console.error('[getCategoryById]', error);
@@ -133,7 +134,8 @@ export const deleteCategory = async (req: Request, res: Response) => {
     if (!id) return res.status(400).json({ success: false, message: 'ID não fornecido' });
 
     const categoryInUse = await prisma.inventoryItem.findFirst({
-      where: { categoryId: id },
+      where: itemCategoryWhere(id),
+      select: { id: true },
     });
 
     if (categoryInUse) {
@@ -148,6 +150,9 @@ export const deleteCategory = async (req: Request, res: Response) => {
   } catch (error: any) {
     if (error.code === 'P2025') {
       return res.status(404).json({ success: false, message: 'Categoria não encontrada' });
+    }
+    if (error.code === 'P2003') {
+      return res.status(409).json({ success: false, message: 'Não é possível excluir uma categoria que está em uso por itens de estoque' });
     }
     console.error('[deleteCategory]', error);
     return res.status(500).json({ success: false, message: 'Erro interno ao excluir categoria', errors: [String(error)] });

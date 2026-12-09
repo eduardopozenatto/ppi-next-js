@@ -189,6 +189,7 @@ function ReportViews() {
                   <div className="flex gap-1.5"><dt>Unidades disponíveis</dt><dd className="font-semibold">{invReport.summary.availableQuantity}</dd></div>
                   <div className="flex gap-1.5"><dt>Usuários</dt><dd className="font-semibold">{invReport.summary.totalUsers} ({invReport.summary.activeUsers} ativos)</dd></div>
                 </dl>
+                <p className="text-xs text-[var(--color-text-subtle)]">Um item pode aparecer em mais de uma categoria. Os totais gerais contam cada item uma vez.</p>
                 <label className="block max-w-xs text-sm font-medium">
                   Ordenar categorias
                   <select className={reportSelectClass} value={stockOrder} onChange={event => setStockOrder(event.target.value === "name" ? "name" : "balance")}>

@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api/client";
-import type { ApiResponse } from "@/types/api";
+import { loadInventoryCategories } from "@/lib/inventory-categories";
 
 export interface CatalogCategory {
   id: string;
@@ -14,8 +13,8 @@ export function useCatalogCategories() {
 
   useEffect(() => {
     let current = true;
-    api.get<ApiResponse<CatalogCategory[]>>("/categories")
-      .then(response => { if (current) setCategories(response.data); })
+    loadInventoryCategories()
+      .then(categories => { if (current) setCategories(categories); })
       .catch(() => { if (current) setCategories("error"); });
     return () => { current = false; };
   }, []);

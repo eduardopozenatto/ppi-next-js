@@ -10,6 +10,7 @@ import {
 } from '../schemas/inventory.schema';
 import { z } from 'zod';
 import { Prisma } from '../generated/prisma/client';
+import { itemCategories, itemCategoryIdsCondition, itemCategoryRelations } from '../services/inventory-categories';
 import { storageService } from '../services/storage.service';
 import { isQuarantineBalanceConflict, releaseQuarantinedStock } from '../services/inventory-quarantine';
 
@@ -39,10 +40,13 @@ export async function listItems(
         ? Prisma.sql`(i."name" ILIKE ${pattern} OR i."description" ILIKE ${pattern})`
         : Prisma.sql`i."name" ILIKE ${pattern}`);
     }
-    if (categoryIds) filters.push(Prisma.sql`i."categoryId" = ANY(${categoryIds}::text[])`);
-    else if (categoryId) filters.push(Prisma.sql`i."categoryId" = ${categoryId}`);
+    if (categoryIds) filters.push(itemCategoryIdsCondition(categoryIds));
+    else if (categoryId) filters.push(itemCategoryIdsCondition([categoryId]));
     if (category) filters.push(Prisma.sql`EXISTS (
-      SELECT 1 FROM "categories" c WHERE c."id" = i."categoryId" AND c."name" ILIKE ${category}
+      SELECT 1 FROM "categories" c WHERE c."name" ILIKE ${category}
+      AND (c.id = i."categoryId" OR EXISTS (
+        SELECT 1 FROM "inventory_item_categories" ic WHERE ic."itemId" = i.id AND ic."categoryId" = c.id
+      ))
     )`);
     if (availableOnly === 'true') filters.push(Prisma.sql`i."availableQuantity" > 0`);
     if (includeInactive !== 'true') filters.push(Prisma.sql`i."isActive" = true`);
@@ -62,7 +66,7 @@ export async function listItems(
       const records = await tx.inventoryItem.findMany({
         where: { id: { in: match.ids } },
         include: {
-          category: true,
+          ...itemCategoryRelations,
           loanItems: canManageStock ? {
             where: { loan: { status: { in: ['pending', 'in_review'] } } },
             select: { quantity: true },
@@ -91,7 +95,8 @@ export async function listItems(
         updatedAt: item.updatedAt,
       }),
       image: item.image || '',
-      category: item.category?.name || '',
+      category: item.category.name,
+      categories: itemCategories(item),
       description: item.description,
     }));
 
@@ -120,7 +125,7 @@ export async function getItemById(
     const id = getParam(req.params.id);
     const item = await prisma.inventoryItem.findUnique({
       where: { id },
-      include: { category: true },
+      include: itemCategoryRelations,
     });
 
     if (!item) {
@@ -135,7 +140,8 @@ export async function getItemById(
       availableQuantity: item.availableQuantity,
       loanedQuantity: item.loanedQuantity,
       image: item.image || '',
-      category: item.category?.name || '',
+      category: item.category.name,
+      categories: itemCategories(item),
       description: item.description,
     };
 
@@ -163,7 +169,8 @@ export async function createItem(
   try {
     const data = createInventorySchema.parse(req.body);
 
-    if (!data.categoryId) {
+    const [primary, ...additional] = data.categoryIds ?? (data.categoryId ? [data.categoryId] : []);
+    if (!primary) {
       throw new AppError('Categoria é obrigatória', 400);
     }
 
@@ -175,14 +182,19 @@ export async function createItem(
         quantity: data.quantity,
         availableQuantity: data.availableQuantity ?? data.quantity,
         image: data.image ?? undefined,
-        category: { connect: { id: data.categoryId } },
+        category: { connect: { id: primary } },
+        additionalCategories: {
+          create: additional.map((id, index) => ({ position: index + 1, category: { connect: { id } } })),
+        },
       },
-      include: { category: true },
+      include: itemCategoryRelations,
     });
 
-    sendSuccess(res, newItem, 'Item criado com sucesso', 201);
+    sendSuccess(res, { ...newItem, categories: itemCategories(newItem) }, 'Item criado com sucesso', 201);
   } catch (err) {
-    if (isDuplicateItemName(err)) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && ['P2003', 'P2025'].includes(err.code)) {
+      next(new AppError('Uma das categorias selecionadas não existe.', 400));
+    } else if (isDuplicateItemName(err)) {
       next(new AppError('Já existe um item com esse nome.', 409));
     } else if (err instanceof z.ZodError) {
       next(
@@ -201,18 +213,19 @@ export async function updateItem(
 ): Promise<void> {
   try {
     const id = getParam(req.params.id);
-    const { expectedUpdatedAt, loanedQuantity, categoryId, image, ...data } =
+    const { expectedUpdatedAt, loanedQuantity, categoryId, categoryIds, image, ...data } =
       updateInventorySchema.parse(req.body);
     const update = {
       where: { id },
-      data: { ...data, categoryId: categoryId ?? undefined, image: image ?? undefined },
-      include: { category: true },
+      data: { ...data, categoryId: categoryIds?.[0] ?? categoryId ?? undefined, image: image ?? undefined },
+      include: itemCategoryRelations,
     };
 
     const changesStock = data.quantity !== undefined || data.availableQuantity !== undefined ||
       loanedQuantity !== undefined;
 
-    const updatedItem = changesStock ? await prisma.$transaction(async tx => {
+    const changesCategories = Boolean(categoryIds || categoryId);
+    const updatedItem = changesStock || changesCategories ? await prisma.$transaction(async tx => {
       // As movimentações de empréstimo e quarentena também escrevem nesta linha.
       const rows = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM inventory_items WHERE id = ${id} FOR UPDATE
@@ -221,32 +234,47 @@ export async function updateItem(
 
       const current = await tx.inventoryItem.findUniqueOrThrow({ where: { id } });
       if (expectedUpdatedAt && current.updatedAt.toISOString() !== expectedUpdatedAt) {
-        throw new AppError('O estoque mudou. Feche a edição e abra o item novamente.', 409);
+        throw new AppError('O item mudou. Feche a edição e abra o item novamente.', 409);
       }
-      if (loanedQuantity !== undefined && loanedQuantity !== current.loanedQuantity) {
-        throw new AppError('A quantidade emprestada é atualizada pelos empréstimos e devoluções.', 409);
+      if (changesStock) {
+        if (loanedQuantity !== undefined && loanedQuantity !== current.loanedQuantity) {
+          throw new AppError('A quantidade emprestada é atualizada pelos empréstimos e devoluções.', 409);
+        }
+
+        const reservations = await tx.loanItem.aggregate({
+          where: { inventoryItemId: id, loan: { status: { in: ['pending', 'in_review'] } } },
+          _sum: { quantity: true },
+        });
+        const reserved = reservations._sum.quantity ?? 0;
+        const total = data.quantity ?? current.quantity;
+        const available = data.availableQuantity ?? current.availableQuantity;
+        const committed = reserved + current.loanedQuantity + current.quarantinedQuantity;
+
+        if (available + committed > total) {
+          throw new AppError('O total deve comportar as unidades disponíveis, reservadas, emprestadas e em quarentena.', 409);
+        }
+
       }
 
-      const reservations = await tx.loanItem.aggregate({
-        where: { inventoryItemId: id, loan: { status: { in: ['pending', 'in_review'] } } },
-        _sum: { quantity: true },
-      });
-      const reserved = reservations._sum.quantity ?? 0;
-      const total = data.quantity ?? current.quantity;
-      const available = data.availableQuantity ?? current.availableQuantity;
-      const committed = reserved + current.loanedQuantity + current.quarantinedQuantity;
-
-      if (available + committed > total) {
-        throw new AppError('O total deve comportar as unidades disponíveis, reservadas, emprestadas e em quarentena.', 409);
+      if (categoryIds) {
+        await tx.inventoryItemCategory.deleteMany({ where: { itemId: id } });
+        if (categoryIds.length > 1) {
+          await tx.inventoryItemCategory.createMany({
+            data: categoryIds.slice(1).map((categoryId, index) => ({ itemId: id, categoryId, position: index + 1 })),
+          });
+        }
+      } else if (categoryId) {
+        await tx.inventoryItemCategory.deleteMany({ where: { itemId: id, categoryId } });
       }
-
       return tx.inventoryItem.update(update);
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }) : await prisma.inventoryItem.update(update);
 
-    sendSuccess(res, updatedItem, 'Item atualizado com sucesso');
+    sendSuccess(res, { ...updatedItem, categories: itemCategories(updatedItem) }, 'Item atualizado com sucesso');
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
       next(new AppError('Item não encontrado', 404));
+    } else if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') {
+      next(new AppError('Uma das categorias selecionadas não existe.', 400));
     } else if (isQuarantineBalanceConflict(err)) {
       next(new AppError('O saldo informado não comporta as unidades em quarentena.', 409));
     } else if (isDuplicateItemName(err)) {

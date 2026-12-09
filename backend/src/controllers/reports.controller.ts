@@ -7,6 +7,7 @@ import type { Prisma } from '../generated/prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import { LOAN_CAMPUS_TIME_ZONE, loanCalendarDay, loanQuerySchema } from '../schemas/loan.schema';
 import { reportLoanPeriod } from '../schemas/report-period';
+import { itemCategories, itemCategoryRelations, itemCategoryWhere } from '../services/inventory-categories';
 import { loanReportActivity } from '../services/loan-report-activity';
 import { demandStatuses, inventoryDemand, inventoryLowStock, lowStockWhere, rankInventoryDemand } from '../services/inventory-demand';
 import { sendPaginated, sendSuccess } from '../utils/response';
@@ -67,16 +68,16 @@ export const listReportInventory = async (req: Request, res: Response, next: Nex
     const parsed = categorySchema.extend({ ...pagination.shape, lowStock: z.enum(['true', 'false']).optional() }).safeParse(req.query);
     if (!parsed.success) throw new AppError('Categoria ou página inválida.', 400);
     const { categoryId, page, limit, lowStock } = parsed.data;
-    const where = lowStock === 'true' ? { categoryId, ...lowStockWhere } : { categoryId };
+    const where = { ...itemCategoryWhere(categoryId), ...(lowStock === 'true' && lowStockWhere) };
     const orderBy = lowStock === 'true' ? [{ availableQuantity: 'asc' as const }, ...stockOrder] : stockOrder;
     const [total, items] = await prisma.$transaction([
       prisma.inventoryItem.count({ where }),
       prisma.inventoryItem.findMany({
         where, orderBy, skip: (page - 1) * limit, take: limit,
-        select: { id: true, name: true, quantity: true, availableQuantity: true, isActive: true, category: { select: { name: true } } },
+        select: { id: true, name: true, quantity: true, availableQuantity: true, isActive: true, ...itemCategoryRelations },
       }),
     ], { isolationLevel: 'RepeatableRead' });
-    sendPaginated(res, items, total, page, limit);
+    sendPaginated(res, items.map(item => ({ ...item, categories: itemCategories(item) })), total, page, limit);
   } catch (error) {
     next(error);
   }
@@ -106,12 +107,23 @@ export const getInventoryReport = async (req: Request, res: Response) => {
   try {
     const snapshotAt = new Date().toISOString();
     const data = await prisma.$transaction(async tx => {
-      const [groups, totalUsers, activeUsers, lowStock, ranked] = await Promise.all([
-        tx.inventoryItem.groupBy({
-          by: ['categoryId'],
-          _sum: { quantity: true, availableQuantity: true },
-          _count: { _all: true },
-        }),
+      const [itemsByCategory, inventoryTotals, totalUsers, activeUsers, lowStock, ranked] = await Promise.all([
+        tx.$queryRaw<{ categoryId: string; categoryName: string; totalItems: number; totalQuantity: number; availableQuantity: number }[]>`
+          WITH memberships AS (
+            SELECT id AS "itemId", "categoryId" FROM inventory_items
+            UNION
+            SELECT "itemId", "categoryId" FROM inventory_item_categories
+          )
+          SELECT c.id AS "categoryId", c.name AS "categoryName", count(*)::int AS "totalItems",
+            sum(i.quantity)::double precision AS "totalQuantity",
+            sum(i."availableQuantity")::double precision AS "availableQuantity"
+          FROM memberships m
+          JOIN inventory_items i ON i.id = m."itemId"
+          JOIN categories c ON c.id = m."categoryId"
+          GROUP BY c.id
+          ORDER BY c.id
+        `,
+        tx.inventoryItem.aggregate({ _count: { _all: true }, _sum: { availableQuantity: true } }),
         tx.user.count(),
         tx.user.count({ where: { isActive: true } }),
         req.query.includeLowStock === 'true' || req.query.includeLowStock === 'counts'
@@ -119,23 +131,11 @@ export const getInventoryReport = async (req: Request, res: Response) => {
           : undefined,
         req.query.includeDemand === 'false' ? [] : rankInventoryDemand(reportLoanPeriod({}), undefined, tx),
       ]);
-      const categories = await tx.category.findMany({
-        where: { id: { in: groups.map(group => group.categoryId) } },
-      });
-      const names = new Map(categories.map(category => [category.id, category.name]));
-      const itemsByCategory = groups.map(group => ({
-        categoryId: group.categoryId,
-        categoryName: names.get(group.categoryId) ?? 'Sem categoria',
-        totalItems: group._count._all,
-        totalQuantity: group._sum.quantity ?? 0,
-        availableQuantity: group._sum.availableQuantity ?? 0,
-      }));
-
       return {
         snapshotAt,
         summary: {
-          totalItems: itemsByCategory.reduce((sum, group) => sum + group.totalItems, 0),
-          availableQuantity: itemsByCategory.reduce((sum, group) => sum + group.availableQuantity, 0),
+          totalItems: inventoryTotals._count._all,
+          availableQuantity: inventoryTotals._sum.availableQuantity ?? 0,
           totalUsers,
           activeUsers,
         },
@@ -214,7 +214,7 @@ export const exportInventoryXlsx = async (req: Request, res: Response, next: Nex
     if (!parsed.success) throw new AppError('Categoria inválida.', 400);
     const { categoryId } = parsed.data;
     const [items, category] = await prisma.$transaction([
-      prisma.inventoryItem.findMany({ where: { categoryId }, include: { category: true }, orderBy: stockOrder }),
+      prisma.inventoryItem.findMany({ where: itemCategoryWhere(categoryId), include: itemCategoryRelations, orderBy: stockOrder }),
       prisma.category.findUnique({ where: { id: categoryId ?? '' }, select: { name: true } }),
     ], { isolationLevel: 'RepeatableRead' });
 
@@ -235,7 +235,7 @@ export const exportInventoryXlsx = async (req: Request, res: Response, next: Nex
 
     sheet.columns = [
       { header: 'Nome', key: 'name', width: 30 },
-      { header: 'Categoria', key: 'category', width: 20 },
+      { header: 'Categorias', key: 'category', width: 32 },
       { header: 'Quantidade Total', key: 'quantity', width: 18 },
       { header: 'Disponível', key: 'available', width: 15 },
       { header: 'Emprestado', key: 'loaned', width: 15 },
@@ -253,7 +253,7 @@ export const exportInventoryXlsx = async (req: Request, res: Response, next: Nex
     items.forEach((item) => {
       sheet.addRow({
         name: item.name,
-        category: item.category?.name || 'Sem categoria',
+        category: itemCategories(item).map(category => category.name).join(' · '),
         quantity: item.quantity,
         available: item.availableQuantity,
         loaned: item.loanedQuantity,

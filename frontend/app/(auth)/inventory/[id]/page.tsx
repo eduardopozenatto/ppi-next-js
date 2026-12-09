@@ -112,7 +112,7 @@ function InventoryItemDetail({ id, catalogo }: { id: string; catalogo?: string |
           />
         </div>
         <div className="min-w-0 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5 xl:p-6">
-          {item.category && <p className="wrap-anywhere text-sm font-medium text-[var(--color-text-subtle)]">{item.category}</p>}
+          {item.category && <p className="wrap-anywhere text-sm font-medium text-[var(--color-text-subtle)]">{item.categories?.map(category => category.name).join(" · ") || item.category}</p>}
           <h1 className="mt-1 wrap-anywhere text-2xl font-semibold tracking-tight sm:text-3xl">{item.name}</h1>
           <dl className="mt-4 grid grid-cols-3 gap-2 rounded-lg bg-[var(--color-bg-subtle)] p-3 sm:gap-4">
             <div>

@@ -1,8 +1,9 @@
 import { z } from "zod";
+import { maxItemCategories } from "@/lib/inventory-categories";
 
 export const newInventoryItemSchema = z.object({
   name: z.string().min(2, "Nome obrigatório"),
-  category: z.string().min(1, "Categoria obrigatória"),
+  categoryIds: z.array(z.string().min(1)).min(1, "Selecione pelo menos uma categoria.").max(maxItemCategories, "Selecione até quatro categorias."),
   description: z.string().optional(),
   totalQuantity: z.number().int().min(0),
   availableQuantity: z.number().int().min(0),
