@@ -56,7 +56,7 @@ export function InventoryCatalogGrid({ items, showImages, catalogQuery }: Invent
                 </div>
               )}
               <div className={cn("min-w-0 space-y-0.5 p-2 sm:p-3", !isImageVisible && "col-span-2")}>
-                <p className="line-clamp-1 break-words text-xs text-[var(--color-text-subtle)]">{item.categories?.map(category => category.name).join(" · ") || item.category}</p>
+                <p className="line-clamp-1 wrap-anywhere text-xs text-[var(--color-text-subtle)]">{item.categories?.map(category => category.name).join(" · ") || item.category}</p>
                 <h2 id={`catalog-item-${item.id}`} className="line-clamp-2 wrap-anywhere text-sm leading-tight font-semibold underline-offset-4 group-hover:underline sm:text-base">
                   {item.name}
                 </h2>

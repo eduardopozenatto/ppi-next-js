@@ -50,7 +50,7 @@ export function CatalogCategoryChoices({ categories, selected, onChange }: Categ
               <input type="checkbox" checked={selected.includes(id)}
                 onChange={event => toggle(id, event.target.checked)}
                 className="size-4 shrink-0 accent-[var(--color-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]" />
-              <span className="min-w-0 break-words">{name}</span>
+              <span className="min-w-0 wrap-anywhere">{name}</span>
             </label>
           ))}
         </div>

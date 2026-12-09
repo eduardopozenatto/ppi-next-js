@@ -121,7 +121,7 @@ function CatalogResults() {
           onChange={selection => navigate({ ...filters, categories: selection, search: searchInput.current?.value.trim() ?? filters.search }, 1)} />
         <section ref={resultsRegion} tabIndex={-1} aria-label="Resultados da busca" className="@container min-w-0 scroll-mt-20 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--color-primary)]">
           {hasFilters && (
-            <div aria-label="Filtros aplicados" className="mb-2 flex flex-wrap items-center gap-1.5">
+            <div aria-label="Filtros aplicados" className="mb-2 flex min-w-0 flex-wrap items-center gap-1.5">
               {activeFilters.map(entry => (
                 <button key={entry.key} type="button" aria-label={`Remover filtro ${entry.label}`}
                   onClick={() => { navigate(entry.clear, 1); searchInput.current?.focus(); }}

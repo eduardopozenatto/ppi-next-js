@@ -258,8 +258,8 @@ function AdminUsersContent() {
           <Button variant="secondary" onClick={retryTags}>Recarregar tags</Button>
         </div>
       )}
-      <div ref={results} role="region" aria-label="Resultados da busca de usuários" tabIndex={-1}
-        className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+      <div ref={results} role="region" aria-label="Resultados da busca de usuários" tabIndex={0}
+        className="lab-scroll-x rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
         <table role="table" aria-label="Usuários cadastrados" className="block w-full text-left text-sm xl:table">
           <thead role="rowgroup" className="sr-only xl:not-sr-only xl:table-header-group border-b border-[var(--color-border)] bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-subtle)]">
             <tr>
@@ -278,33 +278,35 @@ function AdminUsersContent() {
                <tr className="block xl:table-row"><td colSpan={6} className="block p-4 text-center xl:table-cell">Nenhum usuário encontrado.</td></tr>
             ) : users.map((u) => (
               <tr key={u.id} role="row" className="grid grid-cols-2 items-center gap-2 p-3 hover:bg-[var(--color-bg-subtle)]/50 xl:table-row">
-                <td role="cell" className="col-span-2 min-w-0 break-words xl:px-3 xl:py-2.5">
-                  <div className="flex items-center gap-3">
+                <td role="cell" className="col-span-2 min-w-0 wrap-anywhere xl:px-3 xl:py-2.5">
+                  <div className="flex min-w-0 items-center gap-3">
                     <UserAvatarCell name={u.name} avatarUrl={u.avatarUrl} />
-                    <div>
+                    <div className="min-w-0 wrap-anywhere">
                       <p className="font-medium text-[var(--color-text)]">{u.name}</p>
                       <p className="text-xs text-[var(--color-text-subtle)]">{u.email}</p>
                     </div>
                   </div>
                 </td>
-                <td role="cell" className="min-w-0 break-words text-xs tabular-nums text-[var(--color-text-subtle)] xl:px-3 xl:py-2.5"><span aria-hidden="true" className="mr-1 xl:hidden">Matrícula</span>{u.legacyCpfMatricula ? "CPF protegido" : u.matricula ?? "—"}</td>
+                <td role="cell" className="min-w-0 wrap-anywhere text-xs tabular-nums text-[var(--color-text-subtle)] xl:px-3 xl:py-2.5"><span aria-hidden="true" className="mr-1 xl:hidden">Matrícula</span>{u.legacyCpfMatricula ? "CPF protegido" : u.matricula ?? "—"}</td>
                 <td role="cell" className="min-w-0 break-words xl:px-3 xl:py-2.5">
                   <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-2.5 py-1 text-xs font-semibold">
                     {u.tagId && <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: u.tag?.color ?? tags.find(tag => tag.id === u.tagId)?.color }} />}
-                    {tagName(u)}
+                    <span className="min-w-0 wrap-anywhere">{tagName(u)}</span>
                   </span>
                 </td>
-                <td role="cell" className="whitespace-nowrap xl:px-3 xl:py-2.5">
-                  <button type="button" onClick={() => toggleStatus(u)} aria-label={`${u.isActive ? "Desativar" : "Ativar"} ${u.name} (${u.email})`}
-                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${u.isActive ? "bg-[var(--color-primary)]" : "bg-[var(--color-border-strong)]"}`}
-                  >
-                    <span className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-lg transition ${u.isActive ? "translate-x-5" : "translate-x-0"}`} />
-                  </button>
-                  <span className="ml-2 text-xs text-[var(--color-text-subtle)]">{u.isActive ? "Ativo" : "Inativo"}</span>
+                <td role="cell" className="min-w-0 xl:px-3 xl:py-2.5">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <button type="button" onClick={() => toggleStatus(u)} aria-label={`${u.isActive ? "Desativar" : "Ativar"} ${u.name} (${u.email})`}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${u.isActive ? "bg-[var(--color-primary)]" : "bg-[var(--color-border-strong)]"}`}
+                    >
+                      <span className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-lg transition ${u.isActive ? "translate-x-5" : "translate-x-0"}`} />
+                    </button>
+                    <span className="text-xs text-[var(--color-text-subtle)]">{u.isActive ? "Ativo" : "Inativo"}</span>
+                  </div>
                 </td>
                 <td role="cell" className="text-xs tabular-nums text-[var(--color-text-subtle)] xl:px-3 xl:py-2.5"><span aria-hidden="true" className="mr-1 xl:hidden">Desde</span>{formatDate(u.createdAt)}</td>
                 <td role="cell" className="col-span-2 xl:px-3 xl:py-2.5">
-                  <div className="flex justify-end gap-1">
+                  <div className="flex flex-wrap justify-end gap-1">
                     <button type="button" aria-haspopup="dialog" aria-label={`Editar ${u.name} (${u.email})`}
                       onClick={event => {
                         editorTrigger.current = event.currentTarget;

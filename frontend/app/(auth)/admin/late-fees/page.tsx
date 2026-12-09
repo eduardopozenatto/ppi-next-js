@@ -98,7 +98,7 @@ export default function LateFeesPage() {
               {result.total} {result.total === 1 ? "empréstimo" : "empréstimos"} · Total estimado no recorte <strong>{formatCurrency(result.totalEstimatedCents / 100)}</strong>
             </p>
             <div role="region" aria-label="Tabela de atrasos" tabIndex={0}
-              className="overflow-x-auto rounded-lg border border-[var(--color-border)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+              className="lab-scroll-x rounded-lg border border-[var(--color-border)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
               <table className="w-full min-w-[44rem] text-left text-sm">
                 <caption className="sr-only">Empréstimos atrasados e valores estimados</caption>
                 <thead className="bg-[var(--color-bg-subtle)]">
@@ -113,9 +113,9 @@ export default function LateFeesPage() {
                 <tbody className="divide-y divide-[var(--color-border)]">
                   {result.data.map(loan => (
                     <tr key={loan.id}>
-                      <th scope="row" className="px-3 py-2 text-left">
+                      <th scope="row" className="wrap-anywhere px-3 py-2 text-left">
                         {loan.borrowerName}
-                        <span className="block break-words font-normal text-[var(--color-text-subtle)]">{loan.borrowerEmail}</span>
+                        <span className="block wrap-anywhere font-normal text-[var(--color-text-subtle)]">{loan.borrowerEmail}</span>
                       </th>
                       <td className="px-3 py-2 font-mono" title={loan.id}>{loan.id.slice(0, 8)}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{displayReturnDay(loan.dueDay)}</td>

@@ -55,7 +55,7 @@ export function UserDirectoryTagFilter({ tags, selected, ready, onChange }: {
                 {options.map(tag => (
                   <label key={tag.id} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md px-1 text-sm hover:bg-[var(--color-bg-subtle)]">
                     <input type="checkbox" checked={selection.includes(tag.id)} onChange={() => toggle(tag.id)} />
-                    <span className="min-w-0 break-words">{tag.name}</span>
+                    <span className="min-w-0 wrap-anywhere">{tag.name}</span>
                   </label>
                 ))}
                 {options.length === 0 && <p className="px-1 text-sm text-[var(--color-text-subtle)]">Nenhuma tag encontrada.</p>}

@@ -85,7 +85,7 @@ function ReportDetailTable<Row extends { id: string }>({ endpoint, title, column
         <p role="status" className="text-sm text-[var(--color-text-subtle)]">Carregando registros…</p>
       ) : (
         <>
-          <div role="region" aria-label={title} tabIndex={0} className="overflow-x-auto rounded-lg border border-[var(--color-border)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+          <div role="region" aria-label={title} tabIndex={0} className="lab-scroll-x rounded-lg border border-[var(--color-border)] focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
             <table className="w-full min-w-[31rem] text-left text-sm">
               <caption className="border-b border-[var(--color-border)] px-3 py-2.5 text-left font-semibold">{title}</caption>
               <thead className="bg-[var(--color-bg-subtle)] text-xs text-[var(--color-text-subtle)]">

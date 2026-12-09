@@ -113,7 +113,7 @@ function ActivitySeries({ activity, selection, onSelect }: { activity: LoanActiv
               {ticks.map(tick => <span key={tick}>{numberLabel.format(tick)}</span>)}
             </div>
             <div role="region" tabIndex={0} aria-label="Gráfico de barras por período"
-              className="min-w-0 overflow-x-auto pb-2 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
+              className="lab-scroll-x pb-2 focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]">
               <div className="relative" style={{ minWidth: buckets.length * (visibleEvents.length * 44) }}>
                 <div className="pointer-events-none absolute inset-x-0 top-0 flex h-44 flex-col justify-between">
                   {ticks.map(tick => <span key={tick} className="border-t border-[var(--color-border)]" />)}

@@ -176,3 +176,30 @@ html.dark .lab-shell {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
+
+/* Rolagem horizontal das regiões que mantêm colunas lado a lado. */
+.lab-scroll-x {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+@media (forced-colors: none) {
+  .lab-scroll-x {
+    scrollbar-color: var(--color-text-subtle) var(--color-bg-subtle);
+  }
+
+  @supports not (scrollbar-color: auto) {
+    .lab-scroll-x::-webkit-scrollbar-track:horizontal {
+      background-color: var(--color-bg-subtle);
+      border-radius: var(--radius);
+    }
+
+    .lab-scroll-x::-webkit-scrollbar-thumb:horizontal {
+      background-color: var(--color-text-subtle);
+      border: 2px solid var(--color-bg-subtle);
+      border-radius: var(--radius);
+    }
+  }
+}
