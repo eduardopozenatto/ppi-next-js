@@ -6,7 +6,7 @@ import { AppError } from '../middlewares/errorHandler';
 import { LOAN_CAMPUS_TIME_ZONE } from '../schemas/loan.schema';
 import { businessDaysBetweenSql, loanDueDaySql } from '../utils/loan-calendar-sql';
 
-const CENTS_PER_UNIT_PER_DAY = 100;
+const CENTS_PER_EQUIPMENT_PER_DAY = 100;
 const PAGE_SIZE = 10;
 
 const lateLoanQuery = z.object({
@@ -22,7 +22,7 @@ interface LateLoanEstimate {
   dueDay: string;
   returnedDay: string | null;
   lateDays: number;
-  unitCount: number;
+  equipmentCount: number;
   estimatedCents: number;
   borrowerTotalCents: number;
 }
@@ -67,18 +67,22 @@ export async function listLateLoanEstimates(req: Request, res: Response, next: N
         WHERE COALESCE("returnedDay", "today") > "dueDay"
       ), late AS (
         SELECT * FROM elapsed WHERE "lateDays" > 0
-      ), units_by_loan AS (
-        SELECT li."loanId", SUM(GREATEST(li.quantity, 0)) AS "unitCount"
+      ), equipment_by_loan AS (
+        SELECT li."loanId", COUNT(DISTINCT CASE
+          WHEN li."inventoryItemId" IS NOT NULL THEN 'id:' || li."inventoryItemId"
+          ELSE 'nome:' || normalize(lower(btrim(li."inventoryItemName")))
+        END) AS "equipmentCount"
         FROM "loan_items" li
         JOIN late ON late.id = li."loanId"
+        WHERE li.quantity > 0
         GROUP BY li."loanId"
       ), estimates AS (
-        SELECT late.*, COALESCE(units."unitCount", 0) AS "unitCount",
-          late."lateDays"::numeric * COALESCE(units."unitCount", 0) * ${CENTS_PER_UNIT_PER_DAY}::integer AS "estimatedCents"
+        SELECT late.*, COALESCE(equipment."equipmentCount", 0) AS "equipmentCount",
+          late."lateDays"::numeric * COALESCE(equipment."equipmentCount", 0) * ${CENTS_PER_EQUIPMENT_PER_DAY}::integer AS "estimatedCents"
         FROM late
-        LEFT JOIN units_by_loan units ON units."loanId" = late.id
+        LEFT JOIN equipment_by_loan equipment ON equipment."loanId" = late.id
       ), page_rows AS (
-        SELECT "id", "borrowerName", "borrowerEmail", "dueDay", "returnedDay", "lateDays", "unitCount", "estimatedCents",
+        SELECT "id", "borrowerName", "borrowerEmail", "dueDay", "returnedDay", "lateDays", "equipmentCount", "estimatedCents",
           SUM("estimatedCents") OVER (PARTITION BY "borrowerId") AS "borrowerTotalCents"
         FROM estimates
         ORDER BY "lateDays" DESC, "id"
