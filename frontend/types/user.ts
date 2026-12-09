@@ -7,7 +7,8 @@ export interface User {
   name: string;
   email: string;
   role: UserRole;
-  matricula?: string;
+  matricula?: string | null;
+  legacyCpfMatricula?: boolean;
   tagId?: string;
   tag?: { id: string; name: string; color: string } | null;
   avatarUrl?: string;

@@ -7,10 +7,11 @@ import { notifySessionChanged } from '../services/loan-notifications';
 import { canAssignAccess, changeAdministrativeAccess, requireAssignableAccess } from '../services/access-administration';
 import { sendPaginated, sendSuccess } from '../utils/response';
 import { getParam } from '../utils/params';
-import { searchUsersSchema, updateUserSchema, updateUserTagSchema, updatePermissionOverrideSchema, createUserSchema } from '../schemas/user.schema';
+import { searchUsersSchema, updateUserSchema, updateUserTagSchema, updatePermissionOverrideSchema, createUserSchema, confirmInstitutionalLinkSchema } from '../schemas/user.schema';
 import { canonicalGrants, effectivePermissions } from '../utils/permissions';
 import { hashPassword } from '../utils/crypto';
-import { institutionalMatriculas } from '../utils/cpf';
+import { institutionalMatriculas, validCpf } from '../utils/cpf';
+import { confirmInstitutionalLink } from '../services/institutional-link';
 import { sendNewAccountEmail } from '../utils/email';
 
 const directoryTag = { id: true, name: true, color: true } as const;
@@ -19,6 +20,12 @@ const directoryAccess = {
   tag: { select: { ...directoryTag, permissions: true } },
   permissionOverrides: { select: { userId: true, tagId: true, customOverrides: true } },
 } as const;
+
+function protectLegacyMatricula(user: { matricula?: string | null }) {
+  return user.matricula && validCpf(user.matricula)
+    ? { matricula: null, legacyCpfMatricula: true as const }
+    : {};
+}
 
 export const getDirectoryTagOptions = async (req: Request, res: Response) => {
   try {
@@ -62,7 +69,7 @@ export const getUsers = async (req: Request, res: Response) => {
     const total = await prisma.user.count({ where });
 
     // Omit passwords from the response
-    const sanitizedUsers = users.map(({ password, ...user }) => user);
+    const sanitizedUsers = users.map(({ password, ...user }) => ({ ...user, ...protectLegacyMatricula(user) }));
 
     return sendPaginated(res, sanitizedUsers, total, page, limit);
   } catch (error) {
@@ -142,6 +149,7 @@ export const searchUsers = async (req: Request, res: Response) => {
           if (!user) return [];
           return [{
             ...user,
+            ...('matricula' in user ? protectLegacyMatricula(user) : {}),
             ...('permissionOverrides' in user && {
               permissionOverrides: user.permissionOverrides
                 .filter(override => override.tagId === user.tagId)
@@ -179,7 +187,7 @@ export const getUserById = async (req: Request, res: Response) => {
     if (!user) return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
 
     const { password, ...sanitizedUser } = user;
-    return res.json({ success: true, message: 'Usuário encontrado', data: sanitizedUser });
+    return res.json({ success: true, message: 'Usuário encontrado', data: { ...sanitizedUser, ...protectLegacyMatricula(sanitizedUser) } });
   } catch (error) {
     console.error('[getUserById]', error);
     return res.status(500).json({ success: false, message: 'Erro interno ao buscar usuário', errors: [String(error)] });
@@ -274,7 +282,7 @@ export const updateUser = async (req: Request, res: Response) => {
 
     const { password, ...sanitizedUser } = user;
     notifySessionChanged(id);
-    return res.json({ success: true, message: 'Usuário atualizado com sucesso', data: sanitizedUser });
+    return res.json({ success: true, message: 'Usuário atualizado com sucesso', data: { ...sanitizedUser, ...protectLegacyMatricula(sanitizedUser) } });
   } catch (error: any) {
     if (error instanceof AppError) return res.status(error.statusCode).json({ success: false, message: error.message });
     if (error.code === 'P2025') {
@@ -378,7 +386,7 @@ export const createUser = async (req: Request, res: Response) => {
 
     return res.status(201).json({
       success: true, message: 'Usuário criado com sucesso',
-      data: { ...user, accessType: provider ?? 'local', ...(tempPassword && { tempPassword }) },
+      data: { ...user, ...protectLegacyMatricula(user), accessType: provider ?? 'local', ...(tempPassword && { tempPassword }) },
     });
   } catch (error) {
     if (error instanceof AppError) {
@@ -393,6 +401,31 @@ export const createUser = async (req: Request, res: Response) => {
     }
     console.error('[createUser]', error instanceof Error ? error.name : 'Erro');
     return res.status(500).json({ success: false, message: 'Erro interno ao criar usuário.' });
+  }
+};
+
+export const confirmUserInstitutionalLink = async (req: Request, res: Response) => {
+  const actorId = req.user?.id;
+  const userId = getParam(req.params.id);
+  if (!actorId) return res.status(401).json({ success: false, message: 'Usuário não autenticado.' });
+  if (!userId) return res.status(400).json({ success: false, message: 'Usuário não informado.' });
+
+  const parsed = confirmInstitutionalLinkSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ success: false, message: parsed.error.issues[0].message });
+  }
+
+  const { cpf, provider } = parsed.data;
+  try {
+    const result = await confirmInstitutionalLink(actorId, userId, cpf, provider);
+    return sendSuccess(res, result, result.changed ? 'Vínculo institucional confirmado.' : 'Vínculo institucional já confirmado.');
+  } catch (error) {
+    const status = error instanceof AppError ? error.statusCode : 500;
+    console.warn('[confirmUserInstitutionalLink]', { actorId, userId, provider, status });
+    return res.status(status).json({
+      success: false,
+      message: error instanceof AppError ? error.message : 'Não foi possível confirmar o vínculo institucional.',
+    });
   }
 };
 

@@ -90,6 +90,18 @@ model SigaaIdentity {
   @@map("sigaa_identities")
 }
 
+model InstitutionalLinkAudit {
+  id        String                @id @default(cuid())
+  actorId   String
+  userId    String
+  provider  InstitutionalProvider
+  outcome   String
+  createdAt DateTime              @default(now())
+
+  @@index([userId, createdAt])
+  @@map("institutional_link_audits")
+}
+
 /// Tag/Role — maps to frontend/types/settings.ts Tag interface
 /// permissions field stores TagPermissions as JSON (11 boolean keys)
 model Tag {

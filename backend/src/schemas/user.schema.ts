@@ -61,3 +61,10 @@ export const createUserSchema = z.strictObject({
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
 export type UpdatePermissionOverrideInput = z.infer<typeof updatePermissionOverrideSchema>;
 export type CreateUserInput = z.infer<typeof createUserSchema>;
+
+export const confirmInstitutionalLinkSchema = z.strictObject({
+  provider: z.enum(['sigaa', 'ldap'], { message: 'Selecione SIGAA ou LDAP.' }),
+  cpf: z.string().max(14).refine(validCpf, 'Informe um CPF válido.')
+    .transform(value => value.trim().replace(/[.-]/g, '')),
+  confirmed: z.literal(true, { message: 'Confirme a conferência do registro institucional.' }),
+});

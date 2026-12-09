@@ -156,7 +156,7 @@ async function resolveInstitutionalUser(userIdentifier: string, tipo: 'S' | 'L')
 
   const existing = await linkedUser();
   if (existing) return existing;
-  const conflict = 'O vínculo institucional precisa ser confirmado pelo laboratório.';
+  const conflict = 'Seu vínculo institucional precisa ser confirmado. Procure a equipe do laboratório para regularizar o acesso.';
   const legacy = await prisma.user.findFirst({
     where: { matricula: { in: institutionalMatriculas(userIdentifier) } },
     select: { id: true },
@@ -276,6 +276,7 @@ export async function getMe(
     {
       id: req.user.id,
       name: req.user.name,
+      role: req.user.role,
       email: req.user.email,
       phone: req.user.phone,
       emailVerified: req.user.emailVerified,

@@ -7,6 +7,8 @@ import { useSearchParams } from "next/navigation";
 import { AdminGate } from "@/components/layout/AdminGate";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/Button/Button";
+import { InstitutionalLinkDialog } from "@/components/admin/settings/InstitutionalLinkDialog";
+import { useAuth } from "@/hooks/useAuth";
 import { UserAccessDialog } from "@/components/admin/settings/UserAccessDialog";
 import { formatDate } from "@/lib/utils";
 import { api, ApiRequestError } from "@/lib/api/client";
@@ -51,6 +53,7 @@ function UserAvatarCell({ name, avatarUrl }: { name: string; avatarUrl?: string 
 }
 
 function AdminUsersContent() {
+  const { user: operator } = useAuth();
   const searchParams = useSearchParams();
   const filterTags = searchParams.getAll("tag").filter(tag => tag && tag !== "all");
   const [search, setSearch] = useState("");
@@ -63,11 +66,16 @@ function AdminUsersContent() {
   const searchInput = useRef<HTMLInputElement>(null);
   const editorTrigger = useRef<HTMLButtonElement>(null);
   const [formModal, setFormModal] = useState<{ mode: "create" | "edit"; initialTagId?: string; user: Omit<User, "id" | "createdAt"> & { id?: string } } | null>(null);
+  const [confirmingLink, setConfirmingLink] = useState(false);
   const [deleteModal, setDeleteModal] = useState<User | null>(null);
   const [createdTempPasswordModal, setCreatedTempPasswordModal] = useState<{ name: string; email: string; tempPassword: string } | null>(null);
   const [accessType, setAccessType] = useState<UserAccessType>("local");
   const [cpf, setCpf] = useState("");
   const institutional = formModal?.mode === "create" && accessType !== "local";
+  const account = formModal?.mode === "edit" ? formModal.user : undefined;
+  const canConfirmLink = account?.id && account.id !== String(operator?.id) && account.isActive &&
+    !account.sigaaIdentity?.provider && operator?.userPermissions.gerenciar_usuarios === true &&
+    operator.userPermissions.gerenciar_acessos === true && (account.role !== "admin" || operator.role === "admin");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { addToast } = useToast();
 
@@ -87,6 +95,7 @@ function AdminUsersContent() {
 
   function closeForm() {
     setFormModal(null);
+    setConfirmingLink(false);
     setErrors({});
     setDialogError("");
     restoreListFocus();
@@ -169,7 +178,8 @@ function AdminUsersContent() {
         await api.put(`/users/${formModal.user.id}`, {
           name: formModal.user.name.trim(),
           email: formModal.user.email.trim().toLowerCase(),
-          matricula: formModal.user.matricula?.trim() || null,
+          ...(!formModal.user.legacyCpfMatricula || formModal.user.matricula?.trim()
+            ? { matricula: formModal.user.matricula?.trim() || null } : {}),
           ...(formModal.user.tagId !== formModal.initialTagId && { tagId: formModal.user.tagId || null }),
           isActive: formModal.user.isActive,
         });
@@ -277,7 +287,7 @@ function AdminUsersContent() {
                     </div>
                   </div>
                 </td>
-                <td role="cell" className="min-w-0 break-words text-xs tabular-nums text-[var(--color-text-subtle)] xl:px-3 xl:py-2.5"><span aria-hidden="true" className="mr-1 xl:hidden">Matrícula</span>{u.matricula ?? "—"}</td>
+                <td role="cell" className="min-w-0 break-words text-xs tabular-nums text-[var(--color-text-subtle)] xl:px-3 xl:py-2.5"><span aria-hidden="true" className="mr-1 xl:hidden">Matrícula</span>{u.legacyCpfMatricula ? "CPF protegido" : u.matricula ?? "—"}</td>
                 <td role="cell" className="min-w-0 break-words xl:px-3 xl:py-2.5">
                   <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-2.5 py-1 text-xs font-semibold">
                     {u.tagId && <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: u.tag?.color ?? tags.find(tag => tag.id === u.tagId)?.color }} />}
@@ -317,13 +327,20 @@ function AdminUsersContent() {
       <Pagination label="Páginas de usuários" page={page} totalPages={totalPages}
         onPageChange={next => { results.current?.focus(); setPage(next); }} />
 
-      {formModal && (
+      {formModal && !confirmingLink && (
         <UserAccessDialog title={formModal.mode === "create" ? "Novo usuário" : "Editar usuário"} busy={saving} onClose={closeForm}>
           {formModal.mode === "edit" && (
             <div className="mt-2 break-words border-b border-[var(--color-border)] pb-3 text-sm text-[var(--color-text-subtle)]">
               {formModal.user.sigaaIdentity
-                ? (formModal.user.sigaaIdentity.provider ? ACCESS_LABELS[formModal.user.sigaaIdentity.provider] : "Conta institucional")
-                : "Conta local"}
+                ? (formModal.user.sigaaIdentity.provider ? ACCESS_LABELS[formModal.user.sigaaIdentity.provider] : "Provedor institucional a confirmar")
+                : "Sem vínculo institucional registrado"}
+              {canConfirmLink && (
+                <div className="mt-2">
+                  <Button type="button" variant="secondary" disabled={saving} onClick={() => setConfirmingLink(true)}>
+                    Confirmar vínculo institucional
+                  </Button>
+                </div>
+              )}
             </div>
           )}
           <form noValidate onSubmit={event => { event.preventDefault(); void handleSave(); }}>
@@ -372,6 +389,9 @@ function AdminUsersContent() {
               {formModal.mode === "edit" && (
                 <div>
                   <label htmlFor="user-matricula" className="mb-1 block text-sm font-medium">Matrícula (opcional)</label>
+                  {formModal.user.legacyCpfMatricula && (
+                    <p className="mb-1 text-xs text-[var(--color-text-subtle)]">O cadastro antigo contém um CPF neste campo. Informe uma matrícula institucional apenas se precisar atualizá-la.</p>
+                  )}
                   <input id="user-matricula" type="text" value={formModal.user.matricula ?? ""} onChange={event => setFormModal({ ...formModal, user: { ...formModal.user, matricula: event.target.value } })} className={inputClass("matricula")} />
                 </div>
               )}
@@ -400,6 +420,19 @@ function AdminUsersContent() {
             </div>
           </form>
         </UserAccessDialog>
+      )}
+
+      {confirmingLink && account?.id && (
+        <InstitutionalLinkDialog
+          account={{ id: account.id, name: account.name, email: account.email }}
+          onClose={() => setConfirmingLink(false)}
+          onConfirmed={provider => {
+            setFormModal(current => current ? { ...current, user: { ...current.user, sigaaIdentity: { provider } } } : null);
+            setConfirmingLink(false);
+            refresh();
+            addToast({ title: "Vínculo confirmado", message: `A conta pode entrar com ${ACCESS_LABELS[provider]}.`, variant: "success" });
+          }}
+        />
       )}
 
       {createdTempPasswordModal && !formModal && (

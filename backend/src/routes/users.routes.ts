@@ -8,6 +8,7 @@ import {
   updateUser,
   updateUserTag,
   createUser,
+  confirmUserInstitutionalLink,
   deleteUser,
   updateUserPermissionOverride,
 } from '../controllers/users.controller';
@@ -26,6 +27,7 @@ router.get('/tag-options', readDirectory, getDirectoryTagOptions);
 router.get('/:id', manageUsers, getUserById);
 router.put('/:id', manageUsers, updateUser);
 router.delete('/:id', manageUsers, deleteUser);
+router.post('/:id/institutional-link', manageUsers, manageAccess, confirmUserInstitutionalLink);
 router.put('/:id/tag', manageAccess, updateUserTag);
 router.put('/:id/permissions/:tagId', manageAccess, updateUserPermissionOverride);
 
