@@ -5,7 +5,8 @@ export function inventoryReturnPath(value: string | null): string | null {
 }
 
 export function authenticatedReturnPath(value: string | null): string | null {
-  if (value === "/notifications" || value === "/notifications#avisos-de-novos-itens") return value;
+  if (value === "/notifications#avisos-de-novos-itens") return "/settings?aba=notificacoes";
+  if (value === "/notifications" || value === "/settings?aba=notificacoes") return value;
   return inventoryReturnPath(value);
 }
 

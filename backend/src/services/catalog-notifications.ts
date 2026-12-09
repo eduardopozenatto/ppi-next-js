@@ -112,7 +112,7 @@ async function deliverOne(origin: string) {
   }
 
   const detail = new URL(`/inventory/${encodeURIComponent(key.itemId)}?catalogo=`, origin);
-  const preferences = new URL('/notifications#avisos-de-novos-itens', origin);
+  const preferences = new URL('/settings?aba=notificacoes', origin);
   try {
     await sendCatalogItemEmail(user.email, item.name, detail.href, preferences.href);
   } catch (error) {

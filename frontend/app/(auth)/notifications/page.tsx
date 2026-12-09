@@ -13,7 +13,6 @@ import { useNotificationList, useUnreadNotifications } from "@/contexts/Notifica
 import type { ApiResponse } from "@/types/api";
 import type { LabNotification, NotificationType } from "@/types/notification";
 import { AnnouncementComposer } from "./AnnouncementComposer";
-import { NewItemPreferences } from "./NewItemPreferences";
 
 type FilterTab = "all" | "unread" | "loans" | "system" | "catalog";
 
@@ -185,7 +184,6 @@ export default function NotificationsPage() {
           composeAction.current?.querySelector("button")?.focus();
         }} />
       )}
-      {permissions?.ver_notificacoes && <NewItemPreferences />}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--color-border)]">
         <div ref={filtersRef} role="group" aria-label="Filtrar notificações" className="flex flex-wrap items-center gap-x-3">
           {FILTERS.map(filter => (

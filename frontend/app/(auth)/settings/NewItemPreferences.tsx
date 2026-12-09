@@ -48,8 +48,8 @@ export function NewItemPreferences() {
   }
 
   return (
-    <section id="avisos-de-novos-itens" aria-labelledby="new-item-heading" className="mb-4 scroll-mt-4 rounded-lg border border-[var(--color-border)] px-4 py-3">
-      <h2 id="new-item-heading" className="text-sm font-semibold">Avisos de novos itens</h2>
+    <section aria-labelledby="new-item-heading" className="space-y-3 rounded-lg border border-[var(--color-border)] p-4 sm:p-5">
+      <h2 id="new-item-heading" className="font-semibold">Avisos de novos itens</h2>
       {!preferences && (loadError ? (
         <div className="flex flex-wrap items-center gap-2">
           <p role="status" className="text-sm">Não foi possível carregar suas preferências.</p>
@@ -57,8 +57,8 @@ export function NewItemPreferences() {
         </div>
       ) : <p role="status" className="text-sm">Carregando preferências…</p>)}
       {preferences && (
-        <form onSubmit={save}>
-          <fieldset disabled={saving} className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1">
+        <form onSubmit={save} className="space-y-2">
+          <fieldset disabled={saving}>
             <legend className="sr-only">Canais de avisos de novos itens</legend>
             <label className="flex min-h-9 items-center gap-2 text-sm">
               <input type="checkbox" className="size-4 accent-[var(--color-primary)]" checked={draft.inApp}
@@ -71,16 +71,16 @@ export function NewItemPreferences() {
                 onChange={event => setDraft({ ...draft, email: event.target.checked })} />
               Por e-mail
             </label>
-            <Button type="submit" variant="secondary" className="w-auto px-3 py-1.5 text-sm"
-              disabled={saving || (draft.inApp === preferences.inApp && draft.email === preferences.email)}>
-              {saving ? "Salvando…" : "Salvar preferências"}
-            </Button>
           </fieldset>
           {!preferences.emailVerified && (
             <p id="new-item-email-help" className="mt-1 text-sm text-[var(--color-text-subtle)]">
               <Link href="/settings" className="underline">Verifique seu e-mail nas configurações</Link> para ativar esse canal.
             </p>
           )}
+          <Button type="submit" variant="secondary" className="w-auto px-3 py-2 text-sm"
+            disabled={saving || (draft.inApp === preferences.inApp && draft.email === preferences.email)}>
+            {saving ? "Salvando…" : "Salvar preferências"}
+          </Button>
           <p role="status" className="text-sm">{message}</p>
         </form>
       )}

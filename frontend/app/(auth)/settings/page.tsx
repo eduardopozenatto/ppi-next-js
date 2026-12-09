@@ -1,13 +1,13 @@
 "use client";
 
 import { Suspense, useState } from "react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { setLoanPopups, useLoanPopups } from "@/lib/loan-popups";
 import { canOpenAdminPage } from "@/lib/navigation";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { useAuth } from "@/hooks/useAuth";
 import { ProfileSummary } from "./profile/ProfileSummary";
+import { NewItemPreferences } from "./NewItemPreferences";
 import { CategoriesList } from "@/components/admin/settings/CategoriesList";
 import { TagsList } from "@/components/admin/settings/TagsList";
 import { PermissionsList } from "@/components/admin/settings/PermissionsList";
@@ -100,14 +100,7 @@ function NotificationPreferences() {
           </p>
         )}
       </section>
-      {user?.userPermissions.ver_notificacoes && (
-        <section aria-labelledby="catalog-preferences" className="space-y-2 rounded-lg border border-[var(--color-border)] p-4 sm:p-5">
-          <h2 id="catalog-preferences" className="font-semibold">Avisos de novos itens</h2>
-          <Link href="/notifications#avisos-de-novos-itens" className="text-sm font-medium text-[var(--color-primary)] underline">
-            Escolher canais de aviso em Notificações
-          </Link>
-        </section>
-      )}
+      {user?.userPermissions.ver_notificacoes && <NewItemPreferences />}
     </div>
   );
 }

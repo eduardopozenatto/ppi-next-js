@@ -27,10 +27,19 @@ export function AuthGate({ children }: AuthGateProps) {
 
   useEffect(() => {
     if (status === "guest") {
-      const returnTo = authenticatedReturnPath(path + window.location.hash) ?? authenticatedReturnPath(path);
+      const target = path + window.location.search + window.location.hash;
+      const returnTo = authenticatedReturnPath(target) ?? authenticatedReturnPath(path);
       router.replace(returnTo ? `/login?${new URLSearchParams({ retorno: returnTo })}` : "/login");
     } else if (denied) {
       router.replace("/dashboard");
+    } else if (status === "authenticated" && path === "/notifications") {
+      function redirectLegacyPreferences() {
+        const returnTo = authenticatedReturnPath(path + window.location.hash);
+        if (returnTo && returnTo !== path) router.replace(returnTo);
+      }
+      redirectLegacyPreferences();
+      window.addEventListener("hashchange", redirectLegacyPreferences);
+      return () => window.removeEventListener("hashchange", redirectLegacyPreferences);
     }
   }, [denied, path, status, router]);
 
