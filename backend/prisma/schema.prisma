@@ -71,6 +71,7 @@ model User {
   permissionOverrides UserPermissionOverride[]
   passwordResetCodes  PasswordResetCode[]
   passwordRecovery    PasswordRecovery?
+  photo               StoredPhoto?
 
   @@map("users")
 }
@@ -139,8 +140,21 @@ model InventoryItem {
   categoryId String
 
   loanItems LoanItem[]
+  photo     StoredPhoto?
 
   @@map("inventory_items")
+}
+
+model StoredPhoto {
+  id          String @id @db.Uuid
+  contentType String
+  contents    Bytes
+  userId      String? @unique
+  itemId      String? @unique
+  user        User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  item        InventoryItem? @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@map("stored_photos")
 }
 
 /// Loan request — maps to frontend/types/loan.ts Loan interface

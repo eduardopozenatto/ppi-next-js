@@ -436,6 +436,7 @@ export const deleteUser = async (req: Request, res: Response) => {
           emailVerifiedAt: null, phoneVerifiedAt: null, mustChangePassword: false, mustCompleteProfile: false,
         },
       });
+      await tx.storedPhoto.deleteMany({ where: { userId: id } });
       await tx.sigaaIdentity.deleteMany({ where: { userId: id } });
       await tx.notification.deleteMany({ where: { userId: id } });
       await tx.userPermissionOverride.deleteMany({ where: { userId: id } });

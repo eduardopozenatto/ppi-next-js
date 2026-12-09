@@ -13,10 +13,10 @@ import { useCart } from "@/contexts/CartContext";
 import { useUnreadNotifications } from "@/contexts/NotificationsContext";
 
 function SidebarUserAvatar({ name, avatarUrl }: { name: string; avatarUrl?: string | null }) {
-  const [imgError, setImgError] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const src = getStaticUrl(avatarUrl);
 
-  if (!src || imgError) {
+  if (!src || src === failedSrc) {
     return (
       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)]/10 font-semibold text-[var(--color-primary)] text-sm">
         {name?.charAt(0).toUpperCase() || "U"}
@@ -30,7 +30,7 @@ function SidebarUserAvatar({ name, avatarUrl }: { name: string; avatarUrl?: stri
       width={40}
       height={40}
       alt={name}
-      onError={() => setImgError(true)}
+      onError={() => setFailedSrc(src)}
       className="h-10 w-10 shrink-0 rounded-full object-cover border border-[var(--color-border)]"
     />
   );

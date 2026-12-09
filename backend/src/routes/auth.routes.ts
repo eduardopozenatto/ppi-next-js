@@ -17,31 +17,19 @@ import {
 } from '../controllers/auth.controller';
 import { requireAuth } from '../middlewares/auth';
 import multer from 'multer';
-import path from 'path';
+import { avatarImageTypes } from '../services/storage.service';
 import { AppError } from '../middlewares/errorHandler';
 
 const router: RouterType = Router();
 
 // ─── Avatar upload config ────────────────────────────
-const avatarStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, path.join(__dirname, '../../public/uploads/avatars'));
-  },
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
-    cb(null, `avatar-${uniqueSuffix}${ext}`);
-  },
-});
-
-const AVATAR_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_AVATAR_SIZE = 2 * 1024 * 1024; // 2 MB
 
 const uploadAvatar = multer({
-  storage: avatarStorage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: MAX_AVATAR_SIZE },
   fileFilter: (_req, file, cb) => {
-    if (AVATAR_MIME_TYPES.includes(file.mimetype)) {
+    if (avatarImageTypes.includes(file.mimetype)) {
       cb(null, true);
     } else {
       cb(new AppError('Tipo de arquivo não permitido. Use JPEG, PNG ou WebP.', 400));
@@ -59,7 +47,17 @@ router.post('/reset-password', resetPassword);
 router.post('/logout', requireAuth, logout);
 router.get('/me', requireAuth, getMe);
 router.patch('/me', requireAuth, updateProfile);
-router.post('/avatar', requireAuth, uploadAvatar.single('avatar'), uploadAvatarHandler);
+router.post('/avatar', requireAuth, (req, res, next) => {
+  uploadAvatar.single('avatar')(req, res, error => {
+    if (error instanceof multer.MulterError) {
+      next(error.code === 'LIMIT_FILE_SIZE'
+        ? new AppError('A foto de perfil deve ter no máximo 2 MB.', 413)
+        : new AppError('Envie apenas um arquivo no campo de foto de perfil.', 400));
+      return;
+    }
+    next(error);
+  });
+}, uploadAvatarHandler);
 router.post('/change-password', requireAuth, changePassword);
 router.post('/request-email-change', requireAuth, requestEmailChange);
 router.post('/confirm-email-change', requireAuth, confirmEmailChange);

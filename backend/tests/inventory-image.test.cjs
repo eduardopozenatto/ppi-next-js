@@ -4,18 +4,19 @@ const { randomUUID } = require('node:crypto');
 const { createServer } = require('node:http');
 const { test } = require('node:test');
 
-test('envia fotos de estoque e preserva o item e a foto anterior quando o envio falha', {
+test('persiste fotos de perfil e estoque no Storage ou no banco, inclusive em uma nova sessão', {
   skip: !process.env.TEST_DATABASE_URL,
 }, async t => {
   const objects = new Map();
   let readable = true;
   let beforeUploadReply;
   const key = 'sb_secret_storage_fixture';
-  const bucket = '/storage/v1/object/items/items/';
-  const publicBucket = '/storage/v1/object/public/items/items/';
+  const objectPrefix = '/storage/v1/object/';
+  const publicPrefix = objectPrefix + 'public/';
+  const publicBucket = publicPrefix + 'items/items/';
   const storage = createServer(async (req, res) => {
-    if (req.url.startsWith(publicBucket) && ['GET', 'HEAD'].includes(req.method)) {
-      const file = objects.get(req.url.slice(publicBucket.length));
+    if (req.url.startsWith(publicPrefix) && ['GET', 'HEAD'].includes(req.method)) {
+      const file = objects.get(req.url.slice(publicPrefix.length));
       if (!readable || !file || req.headers.authorization || req.headers.apikey) {
         res.writeHead(404).end();
         return;
@@ -23,11 +24,11 @@ test('envia fotos de estoque e preserva o item e a foto anterior quando o envio 
       res.writeHead(200, { 'Content-Type': file.mime }).end(file.contents);
       return;
     }
-    if (!req.url.startsWith(bucket) || req.headers.apikey !== key || req.headers.authorization) {
+    if (!req.url.startsWith(objectPrefix) || req.headers.apikey !== key || req.headers.authorization) {
       res.writeHead(401).end();
       return;
     }
-    const file = req.url.slice(bucket.length);
+    const file = req.url.slice(objectPrefix.length);
     if (req.method === 'POST') {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
@@ -49,6 +50,8 @@ test('envia fotos de estoque e preserva o item e a foto anterior quando o envio 
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
   const { prisma } = require('../src/config/database.ts');
   const { signToken } = require('../src/utils/jwt.ts');
+  const { hashPassword } = require('../src/utils/crypto.ts');
+  const password = 'senha-local-das-fotos';
   const app = require('../src/app.ts').default.listen(0, '127.0.0.1');
   await once(app, 'listening');
   const prefix = randomUUID();
@@ -67,11 +70,14 @@ test('envia fotos de estoque e preserva o item e a foto anterior quando o envio 
   });
   async function account(name, permissions) {
     const tag = await prisma.tag.create({ data: { name: prefix + name, color: '#123456', description: '', permissions } });
-    return prisma.user.create({ data: { name, email: prefix + name + '@example.test', password: 'fixture', tagId: tag.id } });
+    return prisma.user.create({ data: { name, email: prefix + name + '@example.test', password: await hashPassword(password), tagId: tag.id } });
   }
   const editor = await account('estoque', { manipular_estoque: true });
   const reader = await account('aluno', {});
-  const api = `http://127.0.0.1:${app.address().port}/api/inventory`;
+  const base = `http://127.0.0.1:${app.address().port}`;
+  const authApi = base + '/api/auth';
+  const api = base + '/api/inventory';
+  const publicUrl = path => new URL(path, base);
   const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Kv0sAAAAASUVORK5CYII=', 'base64');
   function upload({ user = editor, id = item.id, mime = 'image/png', contents = photo } = {}) {
     const body = new FormData();
@@ -96,18 +102,62 @@ test('envia fotos de estoque e preserva o item e a foto anterior quando o envio 
   assert.equal(objects.size, 1);
 
   readable = false;
-  const failed = await upload();
-  assert.equal(failed.status, 502);
-  assert.match((await failed.json()).message, /acesso público/);
+  const fallback = await upload();
+  assert.equal(fallback.status, 200);
+  const { data: stored } = await fallback.json();
+  assert.match(stored.image, /^\/uploads\/photos\//);
+  const downloaded = await fetch(publicUrl(stored.image));
+  assert.equal(downloaded.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), photo);
   assert.equal(objects.size, 1);
-  assert.equal((await prisma.inventoryItem.findUniqueOrThrow({ where: { id: item.id } })).image, first.image);
+  assert.equal((await (await fetch(`${api}/${item.id}`)).json()).data.image, stored.image);
+
+  async function login(user) {
+    const response = await fetch(authApi + '/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user: user.email, pass: password, tipo: 'local' }),
+    });
+    assert.equal(response.status, 200);
+    return response.headers.get('set-cookie').split(';')[0];
+  }
+  function uploadAvatar(cookie, bytes = photo) {
+    const body = new FormData();
+    body.append('avatar', new Blob([bytes], { type: 'image/png' }), 'Foto de perfil.png');
+    return fetch(authApi + '/avatar', { method: 'POST', body, headers: cookie ? { Cookie: cookie } : {} });
+  }
+
+  assert.equal((await uploadAvatar()).status, 401);
+  let cookie = await login(reader);
+  assert.equal((await uploadAvatar(cookie, Buffer.alloc(2 * 1024 * 1024 + 1))).status, 413);
+  const portrait = await uploadAvatar(cookie);
+  assert.equal(portrait.status, 200);
+  const { data: { avatarUrl } } = await portrait.json();
+  assert.match(avatarUrl, /^\/uploads\/photos\//);
+  assert.deepEqual(Buffer.from(await (await fetch(publicUrl(avatarUrl))).arrayBuffer()), photo);
+  assert.equal(await prisma.storedPhoto.count({ where: { userId: reader.id } }), 1);
+  assert.equal(objects.size, 1);
+
+  const logout = await fetch(authApi + '/logout', { method: 'POST', headers: { Cookie: cookie } });
+  assert.equal(logout.status, 200);
+  cookie = await login(reader);
+  const profile = await fetch(authApi + '/me', { headers: { Cookie: cookie } });
+  assert.equal((await profile.json()).data.avatarUrl, avatarUrl);
+  assert.equal((await (await fetch(`${api}/${item.id}`, { headers: { Cookie: cookie } })).json()).data.image, stored.image);
 
   readable = true;
+  const cloudPortrait = await uploadAvatar(cookie);
+  assert.equal(cloudPortrait.status, 200);
+  const { data: cloudUser } = await cloudPortrait.json();
+  assert.match(cloudUser.avatarUrl, /\/public\/avatars\/avatars\//);
+  assert.deepEqual(Buffer.from(await (await fetch(cloudUser.avatarUrl)).arrayBuffer()), photo);
+  assert.equal((await fetch(publicUrl(avatarUrl))).status, 404);
+
   beforeUploadReply = async () => {
-    await prisma.inventoryItem.update({ where: { id: item.id }, data: { image: first.image + '?atualizada=1' } });
+    await prisma.inventoryItem.update({ where: { id: item.id }, data: { image: stored.image + '?atualizada=1' } });
   };
   assert.equal((await upload()).status, 409);
-  assert.equal(objects.size, 1);
+  assert.equal(objects.size, 2);
+  assert.equal((await fetch(publicUrl(stored.image))).status, 200);
   beforeUploadReply = undefined;
 
   const retry = await upload();
@@ -118,5 +168,6 @@ test('envia fotos de estoque e preserva o item e a foto anterior quando o envio 
   assert.equal(saved.quantity, 5);
   assert.equal(saved.availableQuantity, 4);
   assert.equal((await fetch(saved.image)).status, 200);
+  assert.equal((await fetch(publicUrl(stored.image))).status, 404);
   assert.equal((await (await fetch(`${api}/${item.id}`)).json()).data.image, saved.image);
 });

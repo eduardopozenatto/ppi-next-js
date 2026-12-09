@@ -23,12 +23,13 @@ export function InventoryCatalogGrid({ items, showImages, catalogQuery }: Invent
   const canBorrow = user?.userPermissions.pedir_emprestimos === true;
   const { addToast } = useToast();
   const [expandedImages, setExpandedImages] = useState<Record<string, boolean>>({});
-  const [imageErrors, setImageErrors] = useState<Record<string, boolean>>({});
+  const [imageErrors, setImageErrors] = useState<Record<string, string>>({});
 
   return (
     <section aria-label="Equipamentos encontrados" className="grid min-w-0 grid-cols-1 gap-2.5 @min-[20rem]:grid-cols-2 @min-[38rem]:grid-cols-3 @min-[38rem]:gap-3 @min-[60rem]:grid-cols-4">
       {items.map(item => {
-        const photo = imageErrors[item.id] ? "" : getStaticUrl(item.image);
+        const src = getStaticUrl(item.image);
+        const photo = src === imageErrors[item.id] ? null : src;
         const available = item.availableQuantity > 0;
         const cartItem = cartItems.find(line => line.id === item.id);
         const canAdd = available && (!cartItem ||
@@ -47,7 +48,7 @@ export function InventoryCatalogGrid({ items, showImages, catalogQuery }: Invent
                     <Image src={photo} alt="" fill
                       sizes="(min-width: 1536px) 260px, (min-width: 768px) 230px, (min-width: 360px) 50vw, 72px"
                       className="object-contain p-2" unoptimized loading="lazy"
-                      onError={() => setImageErrors(previous => ({ ...previous, [item.id]: true }))} />
+                      onError={() => setImageErrors(previous => ({ ...previous, [item.id]: photo }))} />
                   ) : (
                     <Image src="/buttonIcons/box.svg" alt="" width={40} height={40}
                       className="theme-icon opacity-60" />

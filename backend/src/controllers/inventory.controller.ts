@@ -334,18 +334,23 @@ export async function uploadImage(
     const previous = await prisma.inventoryItem.findUnique({ where: { id }, select: { image: true } });
     if (!previous) throw new AppError('Item não encontrado.', 404);
 
-    const imagePath = await storageService.uploadItemImage(req.file);
+    const photo = await storageService.preparePhoto(req.file, 'item');
+    const imagePath = photo.url;
     let updatedItem;
     try {
-      updatedItem = await prisma.inventoryItem.update({
-        where: { id, image: previous.image },
-        data: { image: imagePath },
+      updatedItem = await prisma.$transaction(async tx => {
+        const item = await tx.inventoryItem.update({
+          where: { id, image: previous.image },
+          data: { image: imagePath },
+        });
+        await storageService.persistPhoto(tx, photo, { itemId: id });
+        return item;
       });
     } catch (error) {
       // Releia em caso de falha ambígua da conexão antes de remover o arquivo.
       const current = await prisma.inventoryItem.findUnique({ where: { id }, select: { image: true } })
         .catch(() => undefined);
-      if (current !== undefined && current?.image !== imagePath) await storageService.removeItemImage(imagePath);
+      if (current !== undefined && current?.image !== imagePath) await storageService.discardPhoto(photo);
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         if (current === null) throw new AppError('Item não encontrado.', 404);
         throw new AppError('A foto do item foi alterada em outra sessão. Confira a foto atual antes de tentar novamente.', 409);

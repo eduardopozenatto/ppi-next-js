@@ -33,10 +33,10 @@ type EditableItem = {
 };
 
 function ItemThumbnail({ name, image }: { name: string; image?: string | null }) {
-  const [imgError, setImgError] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const src = getStaticUrl(image);
 
-  if (!src || imgError) {
+  if (!src || src === failedSrc) {
     return (
       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-bg-subtle)] text-[10px] font-bold text-[var(--color-text-subtle)] border border-[var(--color-border)]">
         <svg className="h-4 w-4 text-[var(--color-text-subtle)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -52,7 +52,7 @@ function ItemThumbnail({ name, image }: { name: string; image?: string | null })
       width={32}
       height={32}
       alt={name}
-      onError={() => setImgError(true)}
+      onError={() => setFailedSrc(src)}
       className="h-8 w-8 shrink-0 rounded-lg object-cover border border-[var(--color-border)]"
     />
   );

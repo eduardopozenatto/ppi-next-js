@@ -27,10 +27,10 @@ const EMPTY_USER: Omit<User, "id" | "createdAt"> = {
 const ACCESS_LABELS: Record<UserAccessType, string> = { local: "Conta local", sigaa: "SIGAA", ldap: "LDAP" };
 
 function UserAvatarCell({ name, avatarUrl }: { name: string; avatarUrl?: string | null }) {
-  const [imgError, setImgError] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const src = getStaticUrl(avatarUrl);
 
-  if (!src || imgError) {
+  if (!src || src === failedSrc) {
     return (
       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] text-xs font-bold text-white shadow-xs">
         {name?.charAt(0).toUpperCase() || "U"}
@@ -44,7 +44,7 @@ function UserAvatarCell({ name, avatarUrl }: { name: string; avatarUrl?: string 
       width={36}
       height={36}
       alt={name}
-      onError={() => setImgError(true)}
+      onError={() => setFailedSrc(src)}
       className="h-9 w-9 shrink-0 rounded-full object-cover border border-[var(--color-border)]"
     />
   );

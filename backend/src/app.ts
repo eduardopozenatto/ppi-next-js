@@ -1,25 +1,16 @@
 import express, { type Express } from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
-import fs from 'fs';
 import path from 'path';
 import { env } from './config/env';
+import { prisma } from './config/database';
+import { storedPhotoPath } from './services/storage.service';
 import { requestLogger } from './middlewares/requestLogger';
 import { notFoundHandler } from './middlewares/notFound';
 import { AppError, errorHandler } from './middlewares/errorHandler';
 import apiRouter from './routes/index';
 
 const app: Express = express();
-
-// ─── Ensure Upload Directories Exist ──────────
-const uploadsDir = path.join(__dirname, '../public/uploads');
-const avatarsDir = path.join(__dirname, '../public/uploads/avatars');
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
-}
-if (!fs.existsSync(avatarsDir)) {
-  fs.mkdirSync(avatarsDir, { recursive: true });
-}
 
 // ─── Core middleware ──────────────────────────
 const allowedOrigins = new Set(env.CORS_ORIGIN.split(',').map(origin => origin.trim()).filter(Boolean));
@@ -53,6 +44,16 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 // ─── Static files ─────────────────────────────
+app.get(`${storedPhotoPath}/:id`, async (req, res) => {
+  const { id } = req.params;
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)) {
+    throw new AppError('Foto não encontrada.', 404);
+  }
+  const photo = await prisma.storedPhoto.findUnique({ where: { id }, select: { contentType: true, contents: true } });
+  if (!photo) throw new AppError('Foto não encontrada.', 404);
+  res.set({ 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff' });
+  res.type(photo.contentType).send(Buffer.from(photo.contents));
+});
 app.use('/uploads', express.static(path.join(__dirname, '../public/uploads')));
 
 // ─── Request logging ──────────────────────────

@@ -36,7 +36,7 @@ function InventoryItemDetail({ id, catalogo }: { id: string; catalogo?: string |
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<"missing" | "unavailable" | null>(null);
   const [revision, setRevision] = useState(0);
-  const [imgError, setImgError] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [selectedQty, setSelectedQty] = useState(1);
 
   const { addItem, totalCount } = useCart();
@@ -85,7 +85,7 @@ function InventoryItemDetail({ id, catalogo }: { id: string; catalogo?: string |
   const canBorrow = user?.userPermissions.pedir_emprestimos === true;
   const canRequest = canBorrow && item.isActive && item.availableQuantity > 0;
   const rawSrc = getStaticUrl(item.image);
-  const src = imgError || !rawSrc ? "/buttonIcons/box.svg" : rawSrc;
+  const src = !rawSrc || rawSrc === failedSrc ? "/buttonIcons/box.svg" : rawSrc;
 
   return (
     <div className="@container mx-auto max-w-6xl">
@@ -108,7 +108,7 @@ function InventoryItemDetail({ id, catalogo }: { id: string; catalogo?: string |
             )}
             sizes="(min-width: 640px) 45vw, 100vw"
             unoptimized
-            onError={() => setImgError(true)}
+            onError={() => setFailedSrc(src)}
           />
         </div>
         <div className="min-w-0 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] p-4 sm:p-5 xl:p-6">

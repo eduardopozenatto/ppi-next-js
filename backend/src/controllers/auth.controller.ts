@@ -329,12 +329,24 @@ export async function uploadAvatarHandler(
       throw new AppError('Usuário não autenticado', 401);
     }
 
-    const avatarUrl = await storageService.uploadAvatar(req.file);
+    const { id, avatarUrl: previous } = req.user;
+    const photo = await storageService.preparePhoto(req.file, 'avatar');
+    const avatarUrl = photo.url;
 
-    await prisma.user.update({
-      where: { id: req.user.id },
-      data: { avatarUrl },
-    });
+    try {
+      await prisma.$transaction(async tx => {
+        const updated = await tx.user.updateMany({
+          where: { id, avatarUrl: previous, isActive: true, deletedAt: null },
+          data: { avatarUrl },
+        });
+        if (updated.count !== 1) throw new AppError('Seu perfil foi alterado em outra sessão. Atualize a página e tente novamente.', 409);
+        await storageService.persistPhoto(tx, photo, { userId: id });
+      });
+    } catch (error) {
+      const current = await prisma.user.findUnique({ where: { id }, select: { avatarUrl: true } }).catch(() => undefined);
+      if (current !== undefined && current?.avatarUrl !== avatarUrl) await storageService.discardPhoto(photo);
+      throw error;
+    }
 
     sendSuccess(res, { avatarUrl }, 'Foto de perfil atualizada');
   } catch (err) {
