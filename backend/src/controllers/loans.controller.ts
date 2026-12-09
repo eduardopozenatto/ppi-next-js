@@ -369,9 +369,10 @@ export async function createLoan(
         await tx.notification.createMany({
           data: approvers.map(user => ({
             userId: user.id,
+            loanId: newLoan.id,
             type: 'loan_request',
             title: 'Novo pedido de empréstimo',
-            body: `O pedido ${newLoan.id.slice(0, 8)} aguarda análise em Pedidos.`,
+            body: 'O pedido aguarda análise.',
           })),
         });
       }
@@ -633,8 +634,9 @@ export async function updateLoanStatus(
           data: {
             title: approved ? 'Empréstimo Aprovado' : 'Empréstimo Rejeitado',
             body: approved
-              ? `Seu pedido de empréstimo (ID: ${loan.id.slice(0, 8)}) foi aprovado.`
-              : `Seu pedido de empréstimo (ID: ${loan.id.slice(0, 8)}) foi rejeitado. Observação: ${labObservation || 'Nenhuma'}`,
+              ? 'Seu pedido de empréstimo foi aprovado.'
+              : `Seu pedido de empréstimo foi rejeitado.${labObservation ? ` Motivo da rejeição: ${labObservation}` : ''}`,
+            loanId: loan.id,
             type: approved ? 'approval' : 'rejection',
             userId: loan.borrowerId,
           },

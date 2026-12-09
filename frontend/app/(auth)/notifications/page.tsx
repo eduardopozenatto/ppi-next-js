@@ -95,13 +95,16 @@ export default function NotificationsPage() {
     }
   });
 
-  function notificationLink(type: NotificationType) {
+  function notificationLink({ type, loan }: LabNotification) {
     if (type === "loan_request") {
-      return permissions?.aprovar_emprestimos ? { href: "/approvals", label: "Ver pedidos" } : null;
+      if (!permissions?.aprovar_emprestimos) return null;
+      return loan ? { href: `/approvals?pedido=${encodeURIComponent(loan.id)}`, label: "Ver pedido" }
+        : { href: "/approvals", label: "Ver pedidos" };
     }
     if (type === "new_item") {
       return permissions?.ver_itens ? { href: "/items", label: "Ver catálogo" } : null;
     }
+    if (loan) return { href: `/loans/${encodeURIComponent(loan.id)}`, label: "Ver pedido" };
     return permissions?.pedir_emprestimos ? { href: "/loans", label: "Ver Meus Empréstimos" } : null;
   }
 
@@ -192,7 +195,8 @@ export default function NotificationsPage() {
         <ul ref={listRef} className="divide-y divide-[var(--color-border)]">
           {filteredNotifications.map(n => {
             const { Icon, label } = TYPE_CONFIG[n.type] ?? TYPE_CONFIG.new_item;
-            const link = notificationLink(n.type);
+            const link = notificationLink(n);
+            const loan = link ? n.loan : null;
 
             return (
               <li key={n.id} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
@@ -202,6 +206,17 @@ export default function NotificationsPage() {
                     {label}{!n.read && <strong className="ml-2 font-semibold text-[var(--color-primary)]">Não lida</strong>}
                   </p>
                   <h2 className="mt-0.5 text-sm font-semibold">{n.title}</h2>
+                  {loan && (
+                    <div className="mt-1 wrap-anywhere text-sm">
+                      <p className="font-medium">Pedido de {loan.requesterName || "usuário sem nome"}</p>
+                      {loan.items.length > 0 && (
+                        <p className="text-[var(--color-text-subtle)]">
+                          {loan.items.map(item => `${item.quantity} × ${item.inventoryItemName}`).join(" · ")}
+                          {loan.additionalItemCount > 0 && ` · +${loan.additionalItemCount} ${loan.additionalItemCount === 1 ? "item" : "itens"}`}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   <p className="mt-1 text-sm text-[var(--color-text-subtle)]">{n.type === "loan_request" ? n.body.replace(/ na aba Aprovações\.$/, " em Pedidos.") : n.body}</p>
                 </div>
                 <time dateTime={n.createdAt} className="col-start-2 text-xs tabular-nums text-[var(--color-text-subtle)] sm:col-start-3 sm:text-right">

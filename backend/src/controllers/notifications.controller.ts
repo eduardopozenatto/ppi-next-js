@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { prisma } from '../config/database';
+import type { Prisma } from '../generated/prisma/client';
 import { sendPaginated } from '../utils/response';
 import { notifyNotificationsChanged } from '../services/loan-notifications';
 import { getParam } from '../utils/params';
@@ -22,24 +23,61 @@ export const getNotifications = async (req: Request, res: Response) => {
     const unreadOnly = getParam(req.query.unreadOnly) === 'true';
     const type = getParam(req.query.type);
 
-    const where: any = { userId };
+    const where: Prisma.NotificationWhereInput = { userId };
     if (unreadOnly) {
       where.read = false;
     }
     if (type) {
-      where.type = type;
+      where.type = type as Prisma.NotificationWhereInput['type'];
     }
 
     const notifications = await prisma.notification.findMany({
       where,
       skip: (page - 1) * limit,
       take: limit,
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      omit: { loanId: true },
+      include: {
+        loan: {
+          select: {
+            id: true,
+            borrowerId: true,
+            borrower: { select: { name: true } },
+            items: {
+              select: { inventoryItemName: true, quantity: true },
+              orderBy: { id: 'asc' },
+              take: 2,
+            },
+            _count: { select: { items: true } },
+          },
+        },
+      },
     });
 
     const total = await prisma.notification.count({ where });
 
-    return sendPaginated(res, notifications, total, page, limit);
+    const canReview = req.user!.userPermissions.aprovar_emprestimos === true;
+    const data = notifications.map(({ loan, ...notification }) => {
+      const isQueueNotice = notification.type === 'loan_request';
+      const canOpen = isQueueNotice ? canReview : notification.type !== 'new_item' && loan?.borrowerId === userId;
+      if (!loan || !canOpen) return { ...notification, loan: null };
+
+      const body = isQueueNotice
+        ? notification.body.replace(/^O pedido [a-z0-9]{8} aguarda análise (em Pedidos|na aba Aprovações)\.$/, 'O pedido aguarda análise.')
+        : notification.body.replace(/^Seu pedido de empréstimo \(ID: [a-z0-9]{8}\) foi /, 'Seu pedido de empréstimo foi ');
+      return {
+        ...notification,
+        body,
+        loan: {
+          id: loan.id,
+          requesterName: loan.borrower.name,
+          items: loan.items,
+          additionalItemCount: loan._count.items - loan.items.length,
+        },
+      };
+    });
+
+    return sendPaginated(res, data, total, page, limit);
   } catch (error) {
     console.error('[getNotifications]', error);
     return res.status(500).json({ success: false, message: 'Erro interno ao buscar notificações', errors: [String(error)] });
@@ -83,6 +121,7 @@ export const markAsRead = async (req: Request, res: Response) => {
     const notification = await prisma.notification.update({
       where: { id },
       data: { read: validatedData.read },
+      omit: { loanId: true },
     });
 
     notifyNotificationsChanged(userId);

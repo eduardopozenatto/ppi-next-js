@@ -207,7 +207,8 @@ model Loan {
   borrower   User   @relation(fields: [borrowerId], references: [id])
   borrowerId String
 
-  items LoanItem[]
+  items         LoanItem[]
+  notifications Notification[]
 
   @@index([confirmedPickupAt])
   @@index([confirmedReturnAt])
@@ -255,6 +256,10 @@ model Notification {
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   userId String
 
+  loan   Loan?   @relation(fields: [loanId], references: [id], onDelete: SetNull)
+  loanId String?
+
+  @@index([loanId])
   @@map("notifications")
 }
 

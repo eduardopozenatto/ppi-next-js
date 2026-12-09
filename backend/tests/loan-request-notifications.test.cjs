@@ -46,7 +46,7 @@ test('pedido com dois itens notifica uma vez por aprovador efetivo', async t => 
   }
   assert.equal(await request(), undefined);
   assert.deepEqual(notices.map(n => [n.userId, n.type]), [['pela-tag', 'loan_request'], ['concedido', 'loan_request']]);
-  assert.ok(notices.every(n => n.body === 'O pedido pedido aguarda análise em Pedidos.'));
+  assert.ok(notices.every(n => n.loanId === 'pedido' && n.body === 'O pedido aguarda análise.'));
   stock = 0;
   assert.equal((await request()).statusCode, 400);
   assert.equal(notices.length, 2);

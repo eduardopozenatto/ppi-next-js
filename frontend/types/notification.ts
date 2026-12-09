@@ -9,4 +9,10 @@ export interface LabNotification {
   read: boolean;
   type: NotificationType;
   createdAt: string;
+  loan?: {
+    id: string;
+    requesterName: string;
+    items: { inventoryItemName: string; quantity: number }[];
+    additionalItemCount: number;
+  } | null;
 }
