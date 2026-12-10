@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/Button/Button";
 import { useLoanUpdate } from "@/contexts/LiveUpdatesContext";
 import { formatAppointment } from "@/lib/loan-appointment";
-import { Input } from "@/components/Input/Input";
+import { DateField } from "@/components/DateTime/DateField";
 import { loanDateAfter } from "@/lib/validations/loan";
 import { cn } from "@/lib/utils";
 import { CalendarDaySummary, CalendarMonth, CalendarWeek, CalendarYear } from "./CalendarViews";
@@ -233,11 +233,11 @@ export function LoanRequestCalendar({ onAccessDenied }: { onAccessDenied: () => 
       {selecting && (
         <section aria-label="Seleção de datas" className="space-y-2 rounded-lg border border-[var(--color-border)] p-3">
           <form onSubmit={addRange} className="flex flex-wrap items-end gap-2">
-            <div className="grid min-w-0 grid-cols-2 gap-2">
-              <Input type="date" label="De" value={range.from} required
-                onChange={event => setRange({ ...range, from: event.target.value })} />
-              <Input type="date" label="Até" value={range.to} required
-                onChange={event => setRange({ ...range, to: event.target.value })} />
+            <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+              <DateField label="De" value={range.from} required
+                onChange={value => setRange({ ...range, from: value })} />
+              <DateField label="Até" value={range.to} required
+                onChange={value => setRange({ ...range, to: value })} />
             </div>
             <Button type="submit" variant="secondary" className={button}>Adicionar intervalo</Button>
           </form>

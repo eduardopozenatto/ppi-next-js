@@ -1,5 +1,8 @@
 "use client";
 
+import { AppointmentField } from "@/components/DateTime/AppointmentField";
+import { TimeField } from "@/components/DateTime/TimeField";
+
 import { useLoanUpdate } from "@/contexts/LiveUpdatesContext";
 import { Input } from "@/components/Input/Input";
 import { loanPopupsEnabled } from "@/lib/loan-popups";
@@ -613,18 +616,18 @@ function ApprovalsQueue() {
                     onChange={value => { setDueDate(value); setDueDateError(""); }} />
                 </div>
                 <div>
-                  <Input id="approve-return-time" type="time" label="Hora da devolução (horário de Brasília)"
+                  <TimeField id="approve-return-time" label="Hora da devolução (horário de Brasília)"
                     value={returnTime} required={Boolean(approveModal.proposedReturnAt)} aria-invalid={Boolean(returnTimeError)}
                     aria-describedby={returnTimeError ? "approve-return-time-error" : undefined}
-                    onChange={event => { setReturnTime(event.target.value); setReturnTimeError(""); }} />
+                    onChange={value => { setReturnTime(value); setReturnTimeError(""); }} />
                   {returnTimeError && <p id="approve-return-time-error" role="alert" className="mt-1 text-sm text-[var(--color-danger)]">{returnTimeError}</p>}
                 </div>
                 <div>
                   {approveModal.proposedPickupAt && <p className="mb-1 text-sm">Retirada sugerida: {formatAppointment(approveModal.proposedPickupAt)}</p>}
-                  <Input id="approve-pickup" type="datetime-local" label="Confirmar retirada (horário de Brasília)"
+                  <AppointmentField id="approve-pickup" label="Confirmar retirada (horário de Brasília)"
                     value={pickupInput} required={Boolean(approveModal.proposedPickupAt)} aria-invalid={Boolean(pickupError)}
                     aria-describedby={pickupError ? "approve-pickup-error" : undefined}
-                    onChange={event => { setPickupInput(event.target.value); setPickupError(""); }} />
+                    onChange={value => { setPickupInput(value); setPickupError(""); }} />
                   {pickupError && <p id="approve-pickup-error" role="alert" className="mt-1 text-sm text-[var(--color-danger)]">{pickupError}</p>}
                 </div>
                 <div>

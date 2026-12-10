@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/Button/Button";
 import { Input } from "@/components/Input/Input";
+import { DateField } from "@/components/DateTime/DateField";
+import { TimeField } from "@/components/DateTime/TimeField";
+import { isTime24 } from "@/lib/local-date-time";
 import { api, ApiRequestError } from "@/lib/api/client";
 import type { ApiResponse } from "@/types/api";
 import {
@@ -63,10 +66,10 @@ function TimeWindowFields({ window, onChange }: {
 }) {
   return (
     <div className="grid grid-cols-2 gap-3">
-      <Input type="time" label="Início" value={window.start} required
-        onChange={event => onChange({ ...window, start: event.target.value })} />
-      <Input type="time" label="Término" value={window.end} aria-description="Em branco, termina à meia-noite"
-        onChange={event => onChange({ ...window, end: event.target.value })} />
+      <TimeField label="Início" value={window.start} required
+        onChange={value => onChange({ ...window, start: value })} />
+      <TimeField label="Término" value={window.end} aria-description="Em branco, termina à meia-noite"
+        onChange={value => onChange({ ...window, end: value })} />
       <p className="col-span-2 text-xs text-[var(--color-text-subtle)]">Término em branco significa meia-noite.</p>
     </div>
   );
@@ -77,6 +80,7 @@ function timeFields(window?: CalendarWindow | null) {
 }
 
 function toWindow(fields: { start: string; end: string }) {
+  if (!isTime24(fields.start) || (fields.end && !isTime24(fields.end))) return null;
   const opening = minutesFromTime(fields.start);
   const closing = fields.end ? minutesFromTime(fields.end) : 1440;
   return Number.isFinite(opening) && Number.isFinite(closing) && opening < closing ? { opening, closing } : null;
@@ -368,8 +372,8 @@ export function CalendarEventEditor({ date, initial, opening, weekly, periodEven
   return (
     <form onSubmit={save} aria-busy={busy} className="space-y-4">
       <fieldset disabled={busy} className="space-y-4">
-        <Input type="date" label="Data" value={selectedDate} required min="0001-01-01" max="9998-12-31"
-          onChange={event => { setSelectedDate(event.target.value); setConfirmDelete(false); }} />
+        <DateField label="Data" value={selectedDate} required min="0001-01-01" max="9998-12-31"
+          onChange={value => { setSelectedDate(value); setConfirmDelete(false); }} />
         {validCalendarDate(selectedDate) && (
           <p className="text-sm text-[var(--color-text-subtle)]">Horário padrão em {formatCalendarDate(selectedDate)}: {windowsLabel(standard)}</p>
         )}
@@ -496,13 +500,13 @@ export function CalendarBulkEditor({ date, weekly, initialDates, onClose, onDeni
       <fieldset disabled={busy} className="space-y-4">
         {!initialDates && (
           <>
-            <div className="grid grid-cols-2 gap-3">
-              <Input type="date" label="Data inicial" value={from} required data-calendar-focus="" onChange={event => {
-                setFrom(event.target.value);
+            <div className="grid gap-3 sm:grid-cols-2">
+              <DateField label="Data inicial" value={from} required data-calendar-focus="" onChange={value => {
+                setFrom(value);
                 setOverrides({});
               }} />
-              <Input type="date" label="Data final" value={to} required onChange={event => {
-                setTo(event.target.value);
+              <DateField label="Data final" value={to} required onChange={value => {
+                setTo(value);
                 setOverrides({});
               }} />
             </div>

@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { parseAppointment } from "../loan-appointment";
+import { parseReturnDay } from "../local-date-time";
+
+export { displayReturnDay, parseReturnDay } from "../local-date-time";
 
 const campusDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" });
 
@@ -20,17 +23,6 @@ export function isWeekday(date: string): boolean {
 
 export function requestedReturnDay(iso: string) {
   return iso.endsWith("T00:00:00.000Z") ? iso.slice(0, 10) : campusDate.format(new Date(iso));
-}
-
-export function displayReturnDay(day: string) {
-  return day.split("-").reverse().join("/");
-}
-
-export function parseReturnDay(value: string) {
-  const parts = /^(\d{2})(\/?)(\d{2})\2(\d{4})$/.exec(value);
-  if (!parts) return "";
-  const day = parts[4] + "-" + parts[3] + "-" + parts[1];
-  return z.iso.date().safeParse(day).success ? day : "";
 }
 
 export const returnWeekdayError = "Escolha uma data de segunda a sexta-feira.";

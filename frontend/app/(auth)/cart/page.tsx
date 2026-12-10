@@ -1,9 +1,11 @@
 "use client";
 
+import { AppointmentField } from "@/components/DateTime/AppointmentField";
+import { TimeField } from "@/components/DateTime/TimeField";
+
 import { useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { PageHeader } from "@/components/shared/PageHeader";
-import { Input } from "@/components/Input/Input";
 import { parseAppointment } from "@/lib/loan-appointment";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/Button/Button";
@@ -197,10 +199,10 @@ export default function CartPage() {
             <section aria-labelledby="cart-request" className="space-y-4 rounded-lg border border-[var(--color-border)] p-4 sm:p-5">
               <h2 id="cart-request" className="font-semibold">Dados do pedido</h2>
               <div>
-                <Input ref={pickupField} type="datetime-local" label="Retirada sugerida (horário de Brasília)"
+                <AppointmentField ref={pickupField} label="Retirada sugerida (horário de Brasília)"
                   value={pickup} required aria-invalid={pickupError}
                   aria-describedby={pickupError ? "cart-pickup-error" : undefined}
-                  onChange={event => { setPickup(event.target.value); setPickupError(false); }} />
+                  onChange={value => { setPickup(value); setPickupError(false); }} />
                 {pickupError && <p id="cart-pickup-error" role="alert" className="mt-1 text-sm text-[var(--color-danger)]">
                   Informe a data e hora da retirada.
                 </p>}
@@ -215,10 +217,10 @@ export default function CartPage() {
                 min={loanDateAfter(7)} max={loanDateAfter(30)} error={returnDateError} />
 
               <div>
-                <Input ref={returnTimeField} type="time" label="Hora da devolução sugerida (horário de Brasília)" required
+                <TimeField ref={returnTimeField} label="Hora da devolução sugerida (horário de Brasília)" required
                   value={returnTime} aria-invalid={returnTimeError}
                   aria-describedby={returnTimeError ? "cart-return-time-error" : undefined}
-                  onChange={event => { setReturnTime(event.target.value); setReturnTimeError(false); }} />
+                  onChange={value => { setReturnTime(value); setReturnTimeError(false); }} />
                 {returnTimeError && <p id="cart-return-time-error" role="alert" className="mt-1 text-sm text-[var(--color-danger)]">Informe a hora da devolução.</p>}
               </div>
 

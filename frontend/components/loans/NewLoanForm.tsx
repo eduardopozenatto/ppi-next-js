@@ -1,5 +1,8 @@
 "use client";
 
+import { AppointmentField } from "@/components/DateTime/AppointmentField";
+import { TimeField } from "@/components/DateTime/TimeField";
+
 import { useEffect, useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -200,9 +203,10 @@ export function NewLoanForm() {
           </div>
         </div>
         <div>
-          <Input type="datetime-local" label="Retirada sugerida (horário de Brasília)" required
-            aria-invalid={Boolean(errors.pickup)} aria-describedby={errors.pickup ? "loan-appointment-error" : undefined}
-            {...register("pickup")} />
+          <Controller name="pickup" control={control} render={({ field }) => (
+            <AppointmentField {...field} label="Retirada sugerida (horário de Brasília)" required
+              aria-invalid={Boolean(errors.pickup)} aria-describedby={errors.pickup ? "loan-appointment-error" : undefined} />
+          )} />
           {errors.pickup && <p id="loan-appointment-error" role="alert" className="mt-1 text-sm text-[var(--color-danger)]">{errors.pickup.message}</p>}
         </div>
         <Controller name="dueDate" control={control} render={({ field }) => (
@@ -210,9 +214,10 @@ export function NewLoanForm() {
             min={loanDateAfter(7)} max={loanDateAfter(30)} error={errors.dueDate?.message} />
         )} />
         <div>
-          <Input type="time" label="Hora da devolução sugerida (horário de Brasília)" required
-            aria-invalid={Boolean(errors.returnTime)} aria-describedby={errors.returnTime ? "loan-return-time-error" : undefined}
-            {...register("returnTime")} />
+          <Controller name="returnTime" control={control} render={({ field }) => (
+            <TimeField {...field} label="Hora da devolução sugerida (horário de Brasília)" required
+              aria-invalid={Boolean(errors.returnTime)} aria-describedby={errors.returnTime ? "loan-return-time-error" : undefined} />
+          )} />
           {errors.returnTime && <p id="loan-return-time-error" role="alert" className="mt-1 text-sm text-[var(--color-danger)]">{errors.returnTime.message}</p>}
         </div>
         <div>
