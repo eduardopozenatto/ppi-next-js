@@ -6,6 +6,7 @@ import {
   markAsRead,
   markAllAsRead,
   deleteNotification,
+  deleteAllNotifications,
 } from '../controllers/notifications.controller';
 import {
   getAnnouncementTags, getNotificationPreferences, previewAnnouncement, sendAnnouncement, updateNotificationPreferences,
@@ -29,6 +30,7 @@ router.use('/announcements', announcements);
 router.get('/', getNotifications);
 router.put('/read-all', markAllAsRead);
 router.put('/:id/read', markAsRead);
+router.delete('/', deleteAllNotifications);
 router.delete('/:id', deleteNotification);
 
 export default router;

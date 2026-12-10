@@ -135,6 +135,14 @@ export const markAsRead = async (req: Request, res: Response) => {
   }
 };
 
+export const deleteAllNotifications = async (req: Request, res: Response) => {
+  const userId = req.user!.id;
+  const { count } = await prisma.notification.deleteMany({ where: { userId } });
+
+  if (count) notifyNotificationsChanged(userId);
+  return res.json({ success: true, message: 'Notificações excluídas', data: { count } });
+};
+
 export const deleteNotification = async (req: Request, res: Response) => {
   try {
     const id = getParam(req.params.id);

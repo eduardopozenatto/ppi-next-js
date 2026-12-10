@@ -76,7 +76,7 @@ const FILTERS: { id: FilterTab; label: string; empty: string }[] = [
 
 const rowButtonStyle = "w-auto px-2 py-1.5 text-sm sm:min-w-0";
 const announcementDate = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" });
-type NotificationAction = { kind: "read" | "delete"; id: string } | { kind: "readAll" };
+type NotificationAction = { kind: "read" | "delete"; id: string } | { kind: "readAll" } | { kind: "deleteAll" };
 
 export default function NotificationsPage() {
   const { user } = useAuth();
@@ -87,6 +87,8 @@ export default function NotificationsPage() {
   const [action, setAction] = useState<NotificationAction>();
   const [composing, setComposing] = useState(false);
   const composeAction = useRef<HTMLDivElement>(null);
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  const [deleteError, setDeleteError] = useState("");
   const listRef = useRef<HTMLUListElement>(null);
   const filtersRef = useRef<HTMLDivElement>(null);
   const { addToast } = useToast();
@@ -123,7 +125,14 @@ export default function NotificationsPage() {
     if (action || (next.kind === "readAll" && !unreadCount)) return;
     setAction(next);
     try {
-      if (next.kind === "readAll") {
+      if (next.kind === "deleteAll") {
+        setDeleteError("");
+        await api.del("/notifications");
+        deleteDialog.current?.close();
+        filtersRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+        notifyChange();
+        addToast({ title: "Notificações excluídas", variant: "success" });
+      } else if (next.kind === "readAll") {
         await api.put("/notifications/read-all", {});
         notifyChange();
         addToast({ title: "Notificações marcadas como lidas", variant: "success" });
@@ -156,7 +165,9 @@ export default function NotificationsPage() {
         }
       }
     } catch (err) {
-      addToast({ title: "Erro", message: err instanceof Error ? err.message : "Falha ao atualizar notificações", variant: "error" });
+      const message = err instanceof Error ? err.message : "Falha ao atualizar notificações";
+      if (next.kind === "deleteAll") setDeleteError(message);
+      else addToast({ title: "Erro", message, variant: "error" });
     } finally {
       setAction(undefined);
     }
@@ -199,16 +210,42 @@ export default function NotificationsPage() {
             </button>
           ))}
         </div>
-        <Button
-          variant="ghost"
-          className={`mb-1 ${rowButtonStyle} aria-disabled:opacity-50`}
-          disabled={!unreadCount && !data?.length}
-          aria-disabled={!!action || !unreadCount}
-          onClick={event => void runAction({ kind: "readAll" }, event.currentTarget)}
-        >
-          {action?.kind === "readAll" ? "Atualizando…" : "Marcar todas como lidas"}
-        </Button>
+        <div className="flex flex-wrap gap-x-1">
+          <Button
+            variant="ghost"
+            className={`mb-1 ${rowButtonStyle} aria-disabled:opacity-50`}
+            disabled={!unreadCount && !data?.length}
+            aria-disabled={!!action || !unreadCount}
+            onClick={event => void runAction({ kind: "readAll" }, event.currentTarget)}
+          >
+            {action?.kind === "readAll" ? "Atualizando…" : "Marcar todas como lidas"}
+          </Button>
+          <Button variant="ghost" className={`mb-1 ${rowButtonStyle} text-[var(--color-danger)]`}
+            disabled={!data?.length || !!action} onClick={() => {
+              setDeleteError("");
+              deleteDialog.current?.showModal();
+            }}>
+            Excluir todas
+          </Button>
+        </div>
       </div>
+      <dialog ref={deleteDialog} aria-labelledby="delete-notifications-title" aria-describedby="delete-notifications-description"
+        onCancel={event => { if (action?.kind === "deleteAll") event.preventDefault(); }}
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] p-5 text-[var(--color-text)] backdrop:bg-black/50">
+        <h2 id="delete-notifications-title" className="text-base font-semibold">Excluir todas as notificações?</h2>
+        <p id="delete-notifications-description" className="mt-2 text-sm text-[var(--color-text-subtle)]">
+          Isso apaga todos os avisos da sua conta, mesmo os que ficaram fora do filtro atual. A exclusão é definitiva.
+        </p>
+        {deleteError && <p role="alert" className="mt-2 text-sm text-[var(--color-danger)]">{deleteError}</p>}
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <Button autoFocus variant="secondary" disabled={action?.kind === "deleteAll"}
+            onClick={() => deleteDialog.current?.close()}>Cancelar</Button>
+          <Button variant="ghost" className="text-[var(--color-danger)]" disabled={!!action}
+            onClick={event => void runAction({ kind: "deleteAll" }, event.currentTarget)}>
+            {action?.kind === "deleteAll" ? "Excluindo…" : "Excluir todas"}
+          </Button>
+        </div>
+      </dialog>
 
       {(error || unread.error) && (
         <div className="flex flex-wrap items-center gap-2 py-3 text-sm">
